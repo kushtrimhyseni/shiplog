@@ -770,11 +770,26 @@ function relPath(file, root) {
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : path.basename(file);
 }
 
+/** Where a session's folder sits inside its repository: '' at the top, 'packages/api' in a subfolder. */
+function insideRepo(cwd, root) {
+  if (!root) return '';
+  const tries = [cwd];
+  // git names the repository with links and short names resolved, so compare the resolved folder first.
+  try { tries.unshift(fs.realpathSync.native(cwd)); } catch { /* the folder is gone */ }
+  for (const from of tries) {
+    const rel = path.relative(root, from);
+    if (!rel) return '';
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+  }
+  return '';
+}
+
 function buildGroups(rawGroups, day, opts, warnings) {
   const merged = new Map();
   for (const g of rawGroups.values()) {
     const info = opts.git ? repoRoot(g.cwd) : { exists: fs.existsSync(g.cwd), root: null };
     const base = info.root || g.cwd;
+    const sub = insideRepo(g.cwd, info.root);
     const branch = g.branch && g.branch !== 'HEAD' ? g.branch : '';
     const key = base + '\u0000' + branch;
     let m = merged.get(key);
@@ -784,7 +799,12 @@ function buildGroups(rawGroups, day, opts, warnings) {
     m.prompts.push(...g.prompts);
     m.promptCount += g.promptCount;
     m.notes.push(...g.notes);
-    g.files.forEach((f) => m.files.add(f));
+    g.files.forEach((f) => {
+      // A session can reach its project through a link (on macOS, anything under /tmp or /var), while git
+      // reports the resolved folder. Re-anchor each file on the folder git named so the two always line up.
+      const within = path.relative(g.cwd, f);
+      m.files.add(within && !within.startsWith('..') && !path.isAbsolute(within) ? path.join(base, sub, within) : f);
+    });
     m.gitCommands.push(...g.gitCommands);
   }
 

@@ -33,9 +33,10 @@ const ok = (name, fn) => { fn(); passed++; console.log('  ok  ' + name); };
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
-// Tests that replace the environment still pass on the variables Windows needs to start a program at all.
+// Tests that replace the environment still pass on the time zone, so "today" means the same day in the
+// child as it does here, and the variables Windows needs to start a program at all.
 const baseEnv = { HOME: os.homedir() };
-for (const k of ['USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'SYSTEMROOT', 'windir', 'PATHEXT', 'TEMP', 'TMP']) if (process.env[k] !== undefined) baseEnv[k] = process.env[k];
+for (const k of ['TZ', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'SYSTEMROOT', 'windir', 'PATHEXT', 'TEMP', 'TMP']) if (process.env[k] !== undefined) baseEnv[k] = process.env[k];
 const windows = process.platform === 'win32';
 
 /* ---- builders ---- */
@@ -115,6 +116,21 @@ try {
     ok('ignores sidechain prompts', () => assert.ok(!JSON.stringify(d).includes('side prompt')));
     ok('redacts secrets in prompts', () => { assert.ok(!g.prompts[0].includes('abcd1234efgh5678')); assert.ok(!g.prompts[0].includes('ghp_0123')); assert.ok(g.prompts[0].includes('VAT id')); });
     ok('keeps a long file path readable', () => assert.deepEqual(g.filesEdited, ['app/Http/Controllers/Api/V2/InvoiceExportController.php']));
+    {
+      // A project reached through a link, and a session started in a subfolder: paths are still shown from the top of the repository.
+      const real = makeRepo('linked-real');
+      fs.mkdirSync(path.join(real, 'packages', 'api'), { recursive: true });
+      const link = path.join(tmp, 'linked');
+      fs.symlinkSync(real, link, 'junction');
+      const sub = path.join(link, 'packages', 'api');
+      const edit = (cwd, file) => asst(at(10, 0), cwd, 'main', [{ type: 'tool_use', id: 'l' + (++uid), name: 'Edit', input: { file_path: file, old_string: 'a', new_string: 'b' } }]);
+      const lroot = sessions('linked-sessions', {
+        '-l/a.jsonl': [user(at(10, 0), link, 'main', 'hello'), edit(link, path.join(link, 'src', 'deep', 'a.js'))],
+        '-l/b.jsonl': [user(at(10, 5), sub, 'main', 'hello again'), edit(sub, path.join(sub, 'routes.js'))]
+      });
+      const ld = digest(lroot);
+      ok('a project reached through a link keeps its file paths', () => { assert.equal(ld.groups.length, 1); assert.deepEqual([...ld.groups[0].filesEdited].sort(), ['packages/api/routes.js', 'src/deep/a.js']); });
+    }
     ok('records git commands', () => assert.equal(g.gitCommands.length, 1));
     ok('keeps Claude\'s closing note', () => assert.ok(g.closingNotes[0].includes('left join')));
     ok('finds the commit made on the branch', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('ALPHA-7244')); assert.equal(g.git.commitScope, 'branch-history'); });
