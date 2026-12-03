@@ -12,7 +12,11 @@ private Work Log artifact on claude.ai with a day-by-day log and charts.
 /shiplog:today 2026-12-03
 ```
 
-![The Log tab of a Work Log page: one day with two tickets, each showing the problem, the fix and the reason](docs/work-log-entries.png)
+Each finished ticket becomes one entry:
+
+![One day in the log with two tickets, each showing the problem, the fix and the reason](docs/work-log-entries.png)
+
+The same page has a Stats tab:
 
 ![The Stats tab of a Work Log page: totals, tickets per day, a daily activity grid, and tickets by project and by type](docs/work-log-stats.png)
 
