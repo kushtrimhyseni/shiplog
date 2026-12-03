@@ -33,6 +33,10 @@ const ok = (name, fn) => { fn(); passed++; console.log('  ok  ' + name); };
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
+// Tests that replace the environment still pass on the variables Windows needs to start a program at all.
+const baseEnv = { HOME: os.homedir() };
+for (const k of ['USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'SYSTEMROOT', 'windir', 'PATHEXT', 'TEMP', 'TMP']) if (process.env[k] !== undefined) baseEnv[k] = process.env[k];
+const windows = process.platform === 'win32';
 
 /* ---- builders ---- */
 const now = new Date();
@@ -181,7 +185,8 @@ try {
     const gone = path.join(tmp, 'repos', 'removed-worktree');
     const root = sessions('failures', { '-x/a.jsonl': [user(at(14, 0), repo, 'main', 'hello there'), user(at(14, 5), gone, 'feature/ALPHA-1-x', 'work in a worktree'), bash(at(14, 6), gone, 'feature/ALPHA-1-x', 'git commit -m x')] });
     const d = digest(root);
-    {
+    if (windows) console.log('  --  skipped on Windows: the check plants a shell script named git on the PATH, which Windows will not run');
+    else {
       // git is given a named set of variables only. A token sitting in the shell must not reach it.
       const probe = makeRepo('envprobe');
       const seen = path.join(tmp, 'env-seen.txt');
@@ -189,12 +194,12 @@ try {
       fs.mkdirSync(spy);
       fs.writeFileSync(path.join(spy, 'git'), '#!/bin/sh\nenv >> "' + seen + '"\nexit 1\n', { mode: 0o755 });
       const proot = sessions('envprobe', { '-e/a.jsonl': [user(at(9, 0), probe, 'main', 'hello')] });
-      node(['--root', proot], { env: { HOME: os.homedir(), PATH: spy + path.delimiter + process.env.PATH, MY_SERVICE_TOKEN: 'made-up-value-123' } });
+      node(['--root', proot], { env: { ...baseEnv, PATH: spy + path.delimiter + process.env.PATH, MY_SERVICE_TOKEN: 'made-up-value-123' } });
       const dump = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8') : '';
       ok('git is started, and without the shell\'s other variables', () => { assert.ok(dump.includes('GIT_NO_LAZY_FETCH=1')); assert.ok(!dump.includes('made-up-value-123')); });
     }
     ok('a folder that no longer exists is reported, not treated as no commits', () => { assert.equal(group(d, 'removed-worktree').evidence, 'folder-missing'); assert.ok(d.warnings.some((w) => w.includes('no longer exists'))); });
-    const noGit = JSON.parse(node(['--root', root], { env: { HOME: os.homedir(), PATH: path.dirname(process.execPath) } }));
+    const noGit = JSON.parse(node(['--root', root], { env: { ...baseEnv, PATH: path.dirname(process.execPath) } }));
     ok('missing git is reported, not treated as no commits', () => { assert.equal(group(noGit, 'nogit').evidence, 'git-unavailable'); assert.ok(noGit.warnings.some((w) => w.includes('git was not found'))); });
   }
 
@@ -326,7 +331,7 @@ try {
     const dir = path.join(tmp, 'tz'); fs.mkdirSync(dir);
     const e = (iso, text) => JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: iso, message: { role: 'user', content: text } });
     const root = sessions('tz', { '-t/a.jsonl': [e('2026-01-15T07:55:00.000Z', 'before midnight'), e('2026-01-15T08:05:00.000Z', 'just after midnight'), e('2026-01-16T07:55:00.000Z', 'just before midnight'), e('2026-01-16T08:05:00.000Z', 'next day')] });
-    const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { HOME: os.homedir(), PATH: process.env.PATH, TZ: 'America/Los_Angeles' } }));
+    const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { ...baseEnv, PATH: process.env.PATH, TZ: 'America/Los_Angeles' } }));
     ok('a day is the local day, not the UTC day', () => assert.deepEqual(d.groups[0].prompts, ['just after midnight', 'just before midnight']));
   }
 
