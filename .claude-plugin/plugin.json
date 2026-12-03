@@ -6,11 +6,11 @@
     "name": "Kushtrim Hyseni",
     "url": "https://github.com/kushtrimhyseni"
   },
-  "homepage": "https://github.com/kushtrimhyseni/worklog",
-  "repository": "https://github.com/kushtrimhyseni/worklog",
-  "documentationUrl": "https://github.com/kushtrimhyseni/worklog#readme",
-  "supportUrl": "https://github.com/kushtrimhyseni/worklog/issues",
-  "privacyPolicyUrl": "https://github.com/kushtrimhyseni/worklog/blob/main/PRIVACY.md",
+  "homepage": "https://github.com/kushtrimhyseni/shiplog",
+  "repository": "https://github.com/kushtrimhyseni/shiplog",
+  "documentationUrl": "https://github.com/kushtrimhyseni/shiplog#readme",
+  "supportUrl": "https://github.com/kushtrimhyseni/shiplog/issues",
+  "privacyPolicyUrl": "https://github.com/kushtrimhyseni/shiplog/blob/main/PRIVACY.md",
   "license": "MIT",
   "keywords": [
     "shiplog",

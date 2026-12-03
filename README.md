@@ -12,6 +12,12 @@ private Work Log artifact on claude.ai with a day-by-day log and charts.
 /shiplog:today 2026-12-03
 ```
 
+![The Log tab of a Work Log page: one day with two tickets, each showing the problem, the fix and the reason](docs/work-log-entries.png)
+
+![The Stats tab of a Work Log page: totals, tickets per day, a daily activity grid, and tickets by project and by type](docs/work-log-stats.png)
+
+Both pictures show invented sample data. Your own page starts empty.
+
 ## What counts as finished
 
 A conversation about a ticket is not a finished ticket, so the plugin looks for
@@ -51,7 +57,7 @@ Claude Code with its `--plugin-dir` option pointing at the clone.
 From the marketplace in this repository:
 
 ```bash
-claude plugin marketplace add kushtrimhyseni/worklog
+claude plugin marketplace add kushtrimhyseni/shiplog
 claude plugin install shiplog@kushtrimhyseni
 ```
 

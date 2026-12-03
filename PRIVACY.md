@@ -72,4 +72,4 @@ details in your claude.ai account before you post them.
 
 ## Contact
 
-Questions and reports: https://github.com/kushtrimhyseni/worklog/issues
+Questions and reports: https://github.com/kushtrimhyseni/shiplog/issues
