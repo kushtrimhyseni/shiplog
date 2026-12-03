@@ -50,6 +50,9 @@ agreement with Anthropic, not by this policy.
 
 Nothing is posted without your approval of the draft in the conversation.
 
+The Work Log page itself is self-contained. Opening it loads nothing from any
+other site: no fonts, scripts, images or trackers.
+
 ## What is sent to anyone else
 
 Nothing. The plugin does not send data to its author or to any third party,
