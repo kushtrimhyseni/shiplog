@@ -142,8 +142,9 @@ node scripts/digest.mjs --inspect
 - The charts count tickets, not time. `hours` is recorded only when you state
   it, or when you turn on `recordSessionTime`, which measures activity in
   Claude Code and not time worked. Such entries are labelled "in session".
-- Tested on Linux with Node 22. macOS, Windows and Node 18 are expected to work
-  but have not been run.
+- The tests run on Linux, macOS and Windows with Node 18, 22 and the current LTS
+  on every change. One check, that git is not handed the shell's other
+  variables, is skipped on Windows.
 
 ## Settings
 
