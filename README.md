@@ -1,4 +1,4 @@
-# worklog
+# shiplog
 
 A Claude Code plugin that writes your ticket log for you. At the end of the day
 you run one command. It reads that day's Claude Code sessions and git history on
@@ -7,9 +7,9 @@ fixed it, and why), shows you the draft, and posts the entries you approve to a
 private Work Log artifact on claude.ai with a day-by-day log and charts.
 
 ```text
-/worklog:today
-/worklog:today yesterday
-/worklog:today 2026-12-03
+/shiplog:today
+/shiplog:today yesterday
+/shiplog:today 2026-12-03
 ```
 
 ## What counts as finished
@@ -45,21 +45,17 @@ machine and offered again on the next run.
 
 ## Install
 
-To try it for one session from a clone:
-
-```bash
-git clone https://github.com/kushtrimhyseni/worklog.git
-claude --plugin-dir ./worklog
-```
+To try it for one session without installing, clone this repository and start
+Claude Code with its `--plugin-dir` option pointing at the clone.
 
 From the marketplace in this repository:
 
 ```bash
 claude plugin marketplace add kushtrimhyseni/worklog
-claude plugin install worklog@kushtrimhyseni
+claude plugin install shiplog@kushtrimhyseni
 ```
 
-To pick up a new version later, run `claude plugin update worklog@kushtrimhyseni`.
+To pick up a new version later, run `claude plugin update shiplog@kushtrimhyseni`.
 
 On the first run the command asks whether to create a new Work Log artifact from
 the bundled template or to use one you already have. The artifact is created in
@@ -69,11 +65,12 @@ access to it.
 ## What the plugin runs
 
 The plugin has one command and no hooks, MCP servers or background processes.
-When you run `/worklog:today`, Claude runs the bundled script
+When you run `/shiplog:today`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `config --get`). It never changes a repository, never contacts the network and
-installs nothing. After you approve the draft, Claude publishes the approved
+installs nothing. git is started with only the environment variables it needs
+to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See
 [PRIVACY.md](PRIVACY.md).
 
@@ -164,7 +161,7 @@ Layout:
 ```text
 .claude-plugin/plugin.json        manifest
 .claude-plugin/marketplace.json   lets the repository be added as a marketplace
-skills/today/SKILL.md             the /worklog:today command
+skills/today/SKILL.md             the /shiplog:today command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy

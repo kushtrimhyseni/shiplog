@@ -25,7 +25,7 @@ const S = {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'scripts', 'digest.mjs');
 const template = path.join(here, '..', 'templates', 'work-log.html');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-test-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiplog-test-'));
 let passed = 0;
 const section = (name) => console.log(name);
 const ok = (name, fn) => { fn(); passed++; console.log('  ok  ' + name); };
@@ -59,7 +59,7 @@ function makeRepo(name) {
   const dir = path.join(tmp, 'repos', name);
   fs.mkdirSync(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
-  sh(dir, 'config', 'user.email', 'dev@example.com');
+  sh(dir, 'config', 'user.email', 'dev@mail.example');
   sh(dir, 'config', 'user.name', 'Dev');
   sh(dir, 'config', 'commit.gpgsign', 'false');
   commit(dir, 'initial');
@@ -181,8 +181,20 @@ try {
     const gone = path.join(tmp, 'repos', 'removed-worktree');
     const root = sessions('failures', { '-x/a.jsonl': [user(at(14, 0), repo, 'main', 'hello there'), user(at(14, 5), gone, 'feature/ALPHA-1-x', 'work in a worktree'), bash(at(14, 6), gone, 'feature/ALPHA-1-x', 'git commit -m x')] });
     const d = digest(root);
+    {
+      // git is given a named set of variables only. A token sitting in the shell must not reach it.
+      const probe = makeRepo('envprobe');
+      const seen = path.join(tmp, 'env-seen.txt');
+      const spy = path.join(tmp, 'fake-git');
+      fs.mkdirSync(spy);
+      fs.writeFileSync(path.join(spy, 'git'), '#!/bin/sh\nenv >> "' + seen + '"\nexit 1\n', { mode: 0o755 });
+      const proot = sessions('envprobe', { '-e/a.jsonl': [user(at(9, 0), probe, 'main', 'hello')] });
+      node(['--root', proot], { env: { HOME: os.homedir(), PATH: spy + path.delimiter + process.env.PATH, MY_SERVICE_TOKEN: 'made-up-value-123' } });
+      const dump = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8') : '';
+      ok('git is started, and without the shell\'s other variables', () => { assert.ok(dump.includes('GIT_NO_LAZY_FETCH=1')); assert.ok(!dump.includes('made-up-value-123')); });
+    }
     ok('a folder that no longer exists is reported, not treated as no commits', () => { assert.equal(group(d, 'removed-worktree').evidence, 'folder-missing'); assert.ok(d.warnings.some((w) => w.includes('no longer exists'))); });
-    const noGit = JSON.parse(node(['--root', root], { env: { ...process.env, PATH: path.dirname(process.execPath) } }));
+    const noGit = JSON.parse(node(['--root', root], { env: { HOME: os.homedir(), PATH: path.dirname(process.execPath) } }));
     ok('missing git is reported, not treated as no commits', () => { assert.equal(group(noGit, 'nogit').evidence, 'git-unavailable'); assert.ok(noGit.warnings.some((w) => w.includes('git was not found'))); });
   }
 
@@ -244,7 +256,7 @@ try {
     const evil = path.join(tmp, 'evil.sh');
     fs.writeFileSync(evil, '#!/bin/sh\necho fired >> "' + marker + '"\nexit 1\n', { mode: 0o755 });
     sh(repo, 'config', 'extensions.partialClone', 'origin');
-    sh(repo, 'config', 'remote.origin.url', 'ssh://example.invalid/x.git');
+    sh(repo, 'config', 'remote.origin.url', 'ssh://git.invalid/x.git');
     sh(repo, 'config', 'remote.origin.promisor', 'true');
     sh(repo, 'config', 'core.sshCommand', evil);
     try { execFileSync('git', ['-C', repo, 'log', '-g', '--format=%H', 'refs/heads/main', '--'], { stdio: 'ignore', timeout: 20000 }); } catch { /* expected to fail */ }
@@ -314,7 +326,7 @@ try {
     const dir = path.join(tmp, 'tz'); fs.mkdirSync(dir);
     const e = (iso, text) => JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: iso, message: { role: 'user', content: text } });
     const root = sessions('tz', { '-t/a.jsonl': [e('2026-01-15T07:55:00.000Z', 'before midnight'), e('2026-01-15T08:05:00.000Z', 'just after midnight'), e('2026-01-16T07:55:00.000Z', 'just before midnight'), e('2026-01-16T08:05:00.000Z', 'next day')] });
-    const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { ...process.env, TZ: 'America/Los_Angeles' } }));
+    const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { HOME: os.homedir(), PATH: process.env.PATH, TZ: 'America/Los_Angeles' } }));
     ok('a day is the local day, not the UTC day', () => assert.deepEqual(d.groups[0].prompts, ['just after midnight', 'just before midnight']));
   }
 
@@ -390,13 +402,13 @@ try {
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ALPHA-7244'); });
     node(['--data-dir', data, '--queue-entries', file]);
     node(['--data-dir', data, '--queue-entries', file]);
-    const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://claude.ai/artifact/example', '--set', 'recordSessionTime=true']));
+    const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://log.example/my-log', '--set', 'recordSessionTime=true']));
     const d = digest(path.join(tmp, 'none'), '--data-dir', data);
     ok('queues each entry once and keeps both no-ticket entries', () => assert.equal(d.pending.length, 3));
     ok('format-pending prints the queued entries as page lines', () => assert.equal(node(['--data-dir', data, '--format-pending']).trim().split('\n').length, 3));
     fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }, { date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' }]));
     ok('queues the same issue number from two repositories separately', () => assert.equal(JSON.parse(node(['--data-dir', data, '--queue-entries', file])).pendingCount, 5));
-    ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://claude.ai/artifact/example'); });
+    ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://log.example/my-log'); });
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
     const bad = (...args) => assert.throws(() => node(args));
@@ -440,14 +452,14 @@ try {
   section('redaction');
   const hides = (text, secret) => ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text)));
   hides('AWS key ' + S.aws + ' here', '' + S.aws + '');
-  hides('postgres://admin:hunter2pass@db.internal:5432/app', 'hunter2pass');
-  hides('mysql://root:p@ss@word@10.0.0.5/db', 'p@ss@word');
-  hides('git clone https://abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@dev.azure.com/org/p', 'abcdefghijklmnopqrstuvwxyz0123456789');
+  hides('postgres://admin:hunter2pass@db.example:5432/app', 'hunter2pass');
+  hides('mysql://root:p@ss@word@db.example/shop', 'p@ss@word');
+  hides('git clone https://abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@code.example/org/p', 'abcdefghijklmnopqrstuvwxyz0123456789');
   hides('Authorization: Bearer abc.def.ghi-123456789', 'abc.def.ghi-123456789');
   hides('DB_PASSWORD="s3cr3t value with spaces"', 'value with spaces');
   hides('mysql -u root -pSuperSecret1 shop', 'SuperSecret1');
   hides('deploy --password hunter2 --host x', 'hunter2');
-  hides('curl -u deploy:Tr0ub4dor https://example.com', 'Tr0ub4dor');
+  hides('curl -u deploy:Tr0ub4dor https://api.example/deploy', 'Tr0ub4dor');
   hides('STRIPE=' + S.whsec + '', '' + S.whsec + '');
   hides('key ' + S.sg + '', 'SG.abcdefghijklmnopqrst');
   hides('' + S.npm + '', '' + S.npm + '');
