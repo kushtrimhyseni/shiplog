@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * worklog digest
+ * shiplog digest
  *
  * Reads one day of Claude Code session files on this machine and prints a
  * compact, redacted JSON summary grouped by repository and branch. It has no
@@ -63,7 +63,7 @@ function parseArgs(argv) {
 
 function printHelp() {
   process.stdout.write([
-    'worklog digest: summarise one day of Claude Code sessions on this machine.',
+    'shiplog digest: summarise one day of Claude Code sessions on this machine.',
     '',
     '  --date today|yesterday|YYYY-MM-DD   day to read, in local time (default today)',
     '  --data-dir DIR                      where config.json and pending.jsonl live',
@@ -85,7 +85,7 @@ function printHelp() {
 }
 
 function fail(msg) {
-  process.stderr.write(`worklog: ${msg}\n`);
+  process.stderr.write(`shiplog: ${msg}\n`);
   process.exit(2);
 }
 
@@ -346,7 +346,7 @@ const SECRET_RULES = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '[redacted]'],
   // user:password@host, where the password may itself contain @
   [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@]+:[^\s/]*@/gi, '$1[redacted]@'],
-  // a bare token before @host, as in https://TOKEN@dev.azure.com
+  // a bare token in front of the host name of a web address
   [/\b(https?:\/\/)[^\s/:@]{16,}@/gi, '$1[redacted]@'],
   [/\b(authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s"',;]+/gi, '$1[redacted]'],
   [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[redacted]'],
@@ -583,7 +583,12 @@ const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false',
 // A repository set up as a partial clone makes git fetch missing objects on demand, which would run the
 // transport commands named in that repository's config. Fetching is switched off twice over: newer git obeys
 // GIT_NO_LAZY_FETCH, and GIT_ALLOW_PROTOCOL with no real protocol in it stops every transport on older git.
-const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
+// git is started with only the variables it needs to find itself, the home folder and its own config.
+// Nothing else from the shell, such as an access token kept in a variable, is handed to it.
+const GIT_NEEDS = ['PATH', 'Path', 'PATHEXT', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'ProgramData',
+  'SystemRoot', 'SYSTEMROOT', 'windir', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'XDG_CONFIG_HOME', 'GIT_EXEC_PATH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM'];
+const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
+for (const name of GIT_NEEDS) if (process.env[name] !== undefined) GIT_ENV[name] = process.env[name];
 
 function git(cwd, args) {
   if (gitState.missing) return null;

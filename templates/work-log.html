@@ -3,11 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="4">
+<meta name="worklog-template" content="5">
 <title>Work Log</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* Layout idea: a ledger. One filter row, a strip of figures, then two views (Log, Stats) of the same slice. */
 :root {
@@ -29,8 +26,8 @@
   --tip-bg: #15181c;
   --tip-ink: #f5f6f8;
   --tip-ink-2: #b3b9c2;
-  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -239,7 +236,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 # delete existing lines.
 #
 # Lines must be page-safe: write the less-than, greater-than and ampersand
-# characters as \u003c, \u003e and \u0026. The worklog plugin prints such
+# characters as \u003c, \u003e and \u0026. The shiplog plugin prints such
 # lines with: node scripts/digest.mjs --format-entries FILE
 #
 # Fields: date (YYYY-MM-DD, the day the work was finished), ticket ("" when
@@ -576,7 +573,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var box = el('div', 'empty');
     box.appendChild(el('h2', null, 'No entries yet'));
     box.appendChild(el('p', null, 'Entries are added by Claude. At the end of the day, run this in Claude Code on each machine you worked on:'));
-    box.appendChild(el('div', 'say', '/worklog:today'));
+    box.appendChild(el('div', 'say', '/shiplog:today'));
     box.appendChild(el('p', null, 'It reads the day\u2019s sessions and git history, drafts one entry per finished ticket, and posts the ones you approve.'));
     box.appendChild(el('p', 'label', 'Example of how an entry will look. It is not part of the log and is not counted.'));
     box.appendChild(entryNode({

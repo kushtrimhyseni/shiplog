@@ -1,14 +1,14 @@
-# Privacy policy for the worklog plugin
+# Privacy policy for the shiplog plugin
 
 Last updated: 3 December 2026
 
-The worklog plugin runs entirely on your computer and inside your own Claude
+The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
 has no access to your Work Log.
 
 ## What the plugin reads
 
-When you run `/worklog:today`, a script bundled with the plugin
+When you run `/shiplog:today`, a script bundled with the plugin
 (`scripts/digest.mjs`) reads, on the computer where you run it:
 
 - the Claude Code session files for the chosen day, under
@@ -49,6 +49,9 @@ agreement with Anthropic, not by this policy.
   and short descriptions of the problem, the fix and the reason.
 
 Nothing is posted without your approval of the draft in the conversation.
+
+The Work Log page itself is self-contained. Opening it loads nothing from any
+other site: no fonts, scripts, images or trackers.
 
 ## What is sent to anyone else
 
