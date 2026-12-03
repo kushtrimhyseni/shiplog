@@ -36,6 +36,9 @@ evidence:
   another branch are not counted as yours, and neither is a stash.
 - A branch that is fully pushed is marked as such.
 - Work with no commits is listed separately and not logged unless you say so.
+- Commits you made that day without a Claude Code session are found too: on
+  other branches, and in other repositories you used with Claude Code in the
+  last 30 days. They are offered separately and logged only if you say so.
 - Work on `main`, or on a branch with no id, is offered with a question about
   its ticket.
 - If git is missing, or a folder no longer exists, the plugin says so. It does
@@ -78,7 +81,7 @@ The plugin has one command and no hooks, MCP servers or background processes.
 When you run `/shiplog:today`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
-`config --get`). It never changes a repository, never contacts the network and
+`merge-base`, `symbolic-ref`, `config --get`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
 to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See
@@ -87,8 +90,8 @@ entries to your own Work Log artifact with Claude Code's artifact tool. See
 ## What it reads, and what leaves your machine
 
 `scripts/digest.mjs` reads the session files Claude Code keeps under
-`~/.claude/projects/` and runs read-only git commands in the repositories those
-sessions touched. It has no network code and no dependencies.
+`~/.claude/projects/` and runs read-only git commands in the repositories your
+sessions touched in the last 30 days. It has no network code and no dependencies.
 
 Those session files hold everything from your sessions, including anything a
 tool printed. The script passes Claude a reduced summary only:
@@ -121,7 +124,8 @@ node scripts/digest.mjs --inspect
 ## Limits
 
 - It sees Claude Code sessions on the machine where you run it, and commits
-  made on that machine. Run it on each machine you worked on; entries with the
+  made on that machine. A repository you have never opened in Claude Code, or
+  not in the last 30 days, is not looked at. Run it on each machine you worked on; entries with the
   same date and ticket are not posted twice.
 - It cannot see work done outside Claude Code. Add reviews, meetings and manual
   commits by telling Claude when it shows the draft.

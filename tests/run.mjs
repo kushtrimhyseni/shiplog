@@ -289,6 +289,63 @@ try {
     else console.log('  --  skipped: this git version does not fetch missing objects on demand');
   }
 
+  /* ============================================================ commits outside sessions */
+  section('commits made outside sessions');
+  {
+    // Repository A: a session on one branch, and work by hand on others. Repository B: its only session was yesterday.
+    const a = makeRepo('outside-a');
+    const withSession = 'feature/ALPHA-10-with-session';
+    sh(a, 'checkout', '-q', '-b', withSession);
+    commit(a, 'ALPHA-10 done in a session');
+    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-11-by-hand', 'main');
+    commit(a, 'ALPHA-11 done by hand token=abcd1234efgh5678');
+    commit(a, 'ALPHA-11 thrown away');
+    sh(a, 'reset', '-q', '--hard', 'HEAD~1');
+    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-12-merged', 'main');
+    commit(a, 'ALPHA-12 merged and deleted');
+    sh(a, 'checkout', '-q', 'main');
+    sh(a, 'merge', '-q', '--ff-only', 'feature/ALPHA-12-merged');
+    sh(a, 'branch', '-q', '-D', 'feature/ALPHA-12-merged');
+    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-13-dropped', 'main');
+    commit(a, 'ALPHA-13 dropped with its branch');
+    sh(a, 'checkout', '-q', 'main');
+    sh(a, 'branch', '-q', '-D', 'feature/ALPHA-13-dropped');
+    const elsewhere = makeRepo('outside-elsewhere');
+    commit(elsewhere, 'written by someone else');
+    sh(a, 'checkout', '-q', '-b', 'only-merged-into', 'main');
+    sh(a, 'fetch', '-q', elsewhere, 'main');
+    sh(a, 'merge', '-q', '--allow-unrelated-histories', '--no-edit', 'FETCH_HEAD');
+    const b = makeRepo('outside-b');
+    commit(b, 'hotfix by hand');
+    const root = sessions('outside', {
+      '-a/s.jsonl': [user(at(9, 0), a, withSession, 'do the thing')],
+      '-b/s.jsonl': [user(yesterday(15, 0), b, 'main', 'an older session')]
+    });
+    const d = digest(root);
+    const other = (repo, branch) => d.otherCommits.find((o) => o.repo === repo && o.branch === branch);
+    const titles = (o) => o.commits.map((c) => c.subject);
+    ok('a branch with a session is not repeated', () => { assert.equal(group(d, 'outside-a', withSession).evidence, 'committed'); assert.equal(other('outside-a', withSession), undefined); });
+    ok('work committed by hand on another branch is found', () => { const o = other('outside-a', 'feature/ALPHA-11-by-hand'); assert.ok(o); assert.equal(o.ticket, 'ALPHA-11'); assert.equal(o.evidence, 'committed'); assert.equal(o.commitCount, 1); assert.ok(titles(o)[0].startsWith('ALPHA-11 done by hand')); });
+    ok('a commit that was reset away is not', () => assert.ok(!JSON.stringify(d.otherCommits).includes('thrown away')));
+    ok('secrets in its commit subjects are redacted', () => assert.ok(!JSON.stringify(d.otherCommits).includes('abcd1234efgh5678')));
+    ok('a branch merged and deleted the same day is found', () => { const o = other('outside-a', 'feature/ALPHA-12-merged'); assert.ok(o); assert.equal(o.branchExists, false); assert.deepEqual(titles(o), ['ALPHA-12 merged and deleted']); });
+    ok('work deleted with its branch is not', () => assert.ok(!JSON.stringify(d.otherCommits).includes('ALPHA-13')));
+    ok('commits that arrived through a merge are not', () => { assert.equal(other('outside-a', 'only-merged-into'), undefined); assert.ok(!JSON.stringify(d.otherCommits).includes('someone else')); });
+    ok('a repository with no session today, but one this month, is looked at', () => { const o = other('outside-b', 'main'); assert.ok(o); assert.ok(titles(o).includes('hotfix by hand')); });
+    ok('a repository never opened in a session is not', () => assert.ok(!d.otherCommits.some((o) => o.repo === 'outside-elsewhere')));
+    ok('no commit is shown twice', () => {
+      const all = [...d.groups.flatMap((g) => (g.git ? g.git.commits : [])), ...d.otherCommits.flatMap((o) => o.commits)].map((c) => c.hash);
+      assert.equal(new Set(all).size, all.length);
+    });
+    ok('nothing is looked up when git checks are off', () => assert.deepEqual(digest(root, '--no-git').otherCommits, []));
+
+    const many = { warnings: [], groups: [], otherCommits: [] };
+    for (let i = 0; i < 8; i++) many.otherCommits.push({ repo: 'r' + i, branch: 'feature/' + 'x'.repeat(150), evidence: 'committed', commitCount: 5, commits: Array.from({ length: 5 }, (_, k) => ({ hash: 'abcdef0' + k, time: '10:00', subject: 'y'.repeat(110) })) });
+    for (let i = 0; i < 40; i++) many.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: Array.from({ length: 20 }, () => 'f'.repeat(120)), gitCommands: ['git commit'], git: { commits: [] } });
+    const fittedMany = fitToBudget(many);
+    ok('a long list of them still fits the output limit', () => { assert.ok(JSON.stringify(fittedMany).length <= 24000, String(JSON.stringify(fittedMany).length)); assert.ok(fittedMany.truncated); });
+  }
+
   /* ============================================================ order, size, format */
   section('order, size and format');
   {

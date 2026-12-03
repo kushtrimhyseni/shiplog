@@ -30,6 +30,8 @@ const IDLE_GAP_MS = 5 * 60 * 1000;      // a gap longer than this is not counted
 const REDACT_INPUT_CHARS = 4000;        // text is cut to this before redaction, so no pattern sees a huge input
 const OUTPUT_BUDGET = 24000;            // Claude Code's Bash tool returns about 30,000 characters
 const LIMITS = { prompts: 10, promptChars: 240, notes: 2, noteChars: 500, files: 20, gitCommands: 10, commits: 20 };
+// Commits made outside Claude Code sessions: how far back a repository is remembered, and how much is looked at and printed.
+const OUTSIDE = { days: 30, folders: 40, branches: 8, commits: 5, subjectChars: 110, timeMs: 5000 };
 
 /* ---------------------------------------------------------------- args */
 
@@ -454,6 +456,51 @@ function listSessionFiles(root, sinceMs) {
   return files.sort();
 }
 
+/** The working folder recorded in a session file, read from its first lines. */
+async function folderOf(file) {
+  const input = fs.createReadStream(file, { encoding: 'utf8', end: 512 * 1024 });
+  const rl = readline.createInterface({ input, crlfDelay: Infinity });
+  let seen = 0, found = '';
+  try {
+    for await (const line of rl) {
+      if (++seen > 200) break;
+      if (!line.includes('"cwd"')) continue;
+      try {
+        const o = JSON.parse(line);
+        if (o && typeof o.cwd === 'string' && o.cwd) { found = o.cwd; break; }
+      } catch { /* a cut or unreadable line */ }
+    }
+  } catch { /* unreadable file */ } finally { rl.close(); input.destroy(); }
+  return found;
+}
+
+/** Working folders of projects with a session since `sinceMs`, most recent first. One session file is opened per project. */
+async function recentFolders(root, sinceMs) {
+  let dirs;
+  try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
+  const newest = [];
+  for (const d of dirs) {
+    const dir = path.join(root, d.name);
+    let best = null;
+    let items;
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const it of items) {
+      if (!it.isFile() || !it.name.endsWith('.jsonl')) continue;
+      let st;
+      try { st = fs.statSync(path.join(dir, it.name)); } catch { continue; }
+      if (st.mtimeMs >= sinceMs && (!best || st.mtimeMs > best.mtimeMs)) best = { file: path.join(dir, it.name), mtimeMs: st.mtimeMs };
+    }
+    if (best) newest.push(best);
+  }
+  newest.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const folders = [];
+  for (const n of newest.slice(0, OUTSIDE.folders)) {
+    const cwd = await folderOf(n.file);
+    if (cwd && !folders.includes(cwd)) folders.push(cwd);
+  }
+  return folders;
+}
+
 const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|task-notification|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)\b|Caveat:|\[Request interrupted|This session is being continued from a previous conversation)/i;
 
 function humanText(content) {
@@ -682,6 +729,93 @@ function movedHere(root, branch, ref, day) {
   });
 }
 
+/** Whether a branch is fully pushed: true, false, or null when that cannot be told. */
+function pushedState(root, ref) {
+  const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
+  if (!upstream) return false;
+  const ahead = git(root, ['rev-list', '--count', upstream + '..' + ref, '--']);
+  return ahead === null ? null : ahead === '0';
+}
+
+/**
+ * Commits made that day on this machine on branches that had no session that day. They are worked out from
+ * each repository's record of what was checked out when, so merges, pulls and rebases are not counted.
+ * `covered` holds "root\0branch" for the branches the sessions already account for, `listed` the commits
+ * already shown for them.
+ */
+function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) {
+  const out = [];
+  const started = Date.now();
+  let looked = 0;
+  for (const root of roots) {
+    if (Date.now() - started > OUTSIDE.timeMs) break;
+    looked++;
+    const h = headHistory(root);
+    if (!h) continue;
+    const made = ownCommits(h.entries, day, () => true);
+    if (!made.length) continue;
+    // A repository where no branch was ever switched records no checkout: its branch is the one checked out now.
+    let only;
+    const byBranch = new Map();
+    for (const c of made) {
+      let branch = h.current[c.index];
+      if (branch === null) {
+        if (only === undefined) only = git(root, ['symbolic-ref', '--short', '-q', 'HEAD']) || '';
+        branch = only;
+      }
+      if (!byBranch.has(branch)) byBranch.set(branch, []);
+      byBranch.get(branch).push(c);
+    }
+    for (const [name, commits] of byBranch) {
+      if (covered.has(root + '\u0000' + name)) continue;
+      const usable = safeBranch(name);
+      const ref = usable ? 'refs/heads/' + name : null;
+      const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
+      let kept;
+      if (exists) {
+        // Still part of the branch, as itself or, after a rebase, under the same subject.
+        const subjects = new Set((git(root, ['log', ref, '--format=%s', '-n', '300', '--']) || '').split('\n'));
+        kept = commits.slice(-30).filter((c) => gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref]) || subjects.has(c.subject));
+      } else {
+        // The branch is gone, or nothing was checked out by name. The work counts only if some branch still holds it.
+        kept = commits.slice(-30).filter((c) => !!git(root, ['for-each-ref', '--count=1', '--contains', c.hash, '--format=%(refname)', 'refs/heads', 'refs/remotes']));
+      }
+      const seenSubjects = new Set();
+      const list = [];
+      for (const c of kept.slice().reverse()) {
+        if (listed.has(String(c.hash).slice(0, 8)) || seenSubjects.has(c.subject)) continue;
+        seenSubjects.add(c.subject);
+        list.push({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
+      }
+      if (!list.length) continue;
+      // A name that is a commit id means the work was done with no branch checked out.
+      const branch = usable && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
+      const pushed = exists ? pushedState(root, ref) : null;
+      const info = ticketInfo(branch || '', pattern);
+      out.push({
+        repo: path.basename(root) || root,
+        path: root,
+        branch,
+        branchExists: exists,
+        ticket: info.ticket,
+        ticketGuess: info.guess || undefined,
+        evidence: pushed === true ? 'committed-and-pushed' : 'committed',
+        commitCount: list.length,
+        commits: list.slice(0, OUTSIDE.commits),
+        _sort: kept[0].time.getTime()
+      });
+    }
+  }
+  if (looked < roots.length) warnings.push(`Commits outside sessions were looked for in ${looked} of ${roots.length} known repositories before the time limit was reached.`);
+  out.sort((a, b) => a._sort - b._sort);
+  out.forEach((o) => delete o._sort);
+  if (out.length > OUTSIDE.branches) {
+    warnings.push(`${out.length - OUTSIDE.branches} more branch(es) with commits outside sessions were left out of "otherCommits".`);
+    out.length = OUTSIDE.branches;
+  }
+  return out;
+}
+
 function gitEvidence(root, branch, day) {
   const usable = safeBranch(branch);
   const ref = usable ? 'refs/heads/' + branch : null;
@@ -727,16 +861,7 @@ function gitEvidence(root, branch, day) {
   }
   if (commits === null) commits = [];
 
-  let pushed = null;
-  if (exists) {
-    const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
-    if (upstream) {
-      const ahead = git(root, ['rev-list', '--count', upstream + '..' + ref, '--']);
-      if (ahead !== null) pushed = ahead === '0';
-    } else {
-      pushed = false;
-    }
-  }
+  const pushed = exists ? pushedState(root, ref) : null;
   const seenSubjects = new Set();
   const list = [];
   for (const c of commits.slice().reverse()) {          // newest first; a rebase can leave the same subject twice
@@ -888,8 +1013,17 @@ export function fitToBudget(result, budget = OUTPUT_BUDGET) {
   ];
   result.truncated = true;
   result.warnings.unshift('The day was too large to print in full: some prompts, notes or groups were shortened. See "omittedGroups" for any group left out.');
+  if (result.otherCommits && result.otherCommits.length) {
+    result.otherCommits.forEach((o) => { o.commits = o.commits.slice(0, 2).map((c) => ({ ...c, subject: clip(c.subject, 70) })); });
+    if (size() <= budget) return result;
+  }
   for (const step of steps) {
     result.groups.forEach(step);
+    if (size() <= budget) return result;
+  }
+  if (result.otherCommits && result.otherCommits.length) {
+    result.otherCommits = result.otherCommits.map((o) => `${o.repo} @ ${o.branch ? clip(o.branch, 60) : '(no branch)'}: ${o.commitCount} commit(s), ${o.evidence}`);
+    result.otherCommitsNote = 'Branches with commits outside sessions are listed in short form.';
     if (size() <= budget) return result;
   }
   // Still too large: leave out whole groups, unfinished ones first, and name them where the reader will see it.
@@ -995,6 +1129,22 @@ async function main() {
   if (files.length && !stats.entries && !drift.length) warnings.push('Session files exist but none had activity on this date.');
 
   const built = buildGroups(groups, day, { git: args.git, pattern }, warnings);
+
+  // Work committed without a Claude Code session that day: other branches of today's repositories, and
+  // repositories that had a session in the last weeks.
+  let other = [];
+  if (args.git && !gitState.missing) {
+    const sinceMs = day.start.getTime() - OUTSIDE.days * 24 * 60 * 60 * 1000;
+    const started = Date.now();
+    for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs) : []) {
+      if (gitState.missing || Date.now() - started > OUTSIDE.timeMs) break;
+      repoRoot(cwd);
+    }
+    const roots = [...new Set([...rootCache.values()].map((i) => i.root).filter(Boolean))];
+    const covered = new Set(built.filter((g) => g.git).map((g) => g.path + '\u0000' + (g.branch || '')));
+    const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
+    other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings);
+  }
   if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
   if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
 
@@ -1011,9 +1161,12 @@ async function main() {
     filesScanned: files.length,
     entriesRead: stats.entries,
     groups: built,
+    otherCommits: other,
+    otherCommitsNote: undefined,
     notes: [
       'Only Claude Code sessions run on this machine are included.',
       'git.commits lists commits made on that branch on this machine today, read from git\'s local history.',
+      'otherCommits lists branches with commits made that day on this machine but no session that day, in repositories that had a session in the last ' + OUTSIDE.days + ' days.',
       'activeMinutes is time with session activity (gaps over 5 minutes are not counted). It is not time worked.',
       'Text is truncated and passed through best-effort secret redaction. Review before posting.'
     ]
