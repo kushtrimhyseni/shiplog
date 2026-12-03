@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="worklog-template" content="4">
+<title>Work Log</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a ledger. One filter row, a strip of figures, then two views (Log, Stats) of the same slice. */
+:root {
+  color-scheme: light;
+  --page: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #15181c;
+  --ink-2: #5c636d;
+  --line: #e2e5e9;
+  --axis: #c2c7ce;
+  --accent: #1b64be;
+  --wash: rgba(37, 125, 224, 0.08);
+  --series: #257de0;
+  --seq-0: #eceef2;
+  --seq-1: #84b9f3;
+  --seq-2: #519ced;
+  --seq-3: #2370cd;
+  --seq-4: #0f4a96;
+  --tip-bg: #15181c;
+  --tip-ink: #f5f6f8;
+  --tip-ink-2: #b3b9c2;
+  --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0c0e11;
+    --surface: #171a1e;
+    --ink: #eceef1;
+    --ink-2: #9aa1ab;
+    --line: #2a2f36;
+    --axis: #454b54;
+    --accent: #6aabf1;
+    --wash: rgba(51, 140, 237, 0.14);
+    --series: #338ced;
+    --seq-0: #22262c;
+    --seq-1: #1757ac;
+    --seq-2: #257de0;
+    --seq-3: #6aabf1;
+    --seq-4: #b6d5f8;
+    --tip-bg: #eceef1;
+    --tip-ink: #15181c;
+    --tip-ink-2: #5c636d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0c0e11;
+  --surface: #171a1e;
+  --ink: #eceef1;
+  --ink-2: #9aa1ab;
+  --line: #2a2f36;
+  --axis: #454b54;
+  --accent: #6aabf1;
+  --wash: rgba(51, 140, 237, 0.14);
+  --series: #338ced;
+  --seq-0: #22262c;
+  --seq-1: #1757ac;
+  --seq-2: #257de0;
+  --seq-3: #6aabf1;
+  --seq-4: #b6d5f8;
+  --tip-bg: #eceef1;
+  --tip-ink: #15181c;
+  --tip-ink-2: #5c636d;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* Header */
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
+.top h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.top .sub { color: var(--ink-2); }
+.top .meta { color: var(--ink-2); font-size: 13px; text-align: right; }
+.top .meta b { color: var(--ink); font-weight: 500; }
+
+/* Filter row */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 2px; gap: 2px; }
+.seg button {
+  border: 0; background: transparent; padding: 5px 11px; border-radius: 6px;
+  font-size: 13px; color: var(--ink-2); cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { background: var(--wash); color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.field {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  padding: 6px 10px; font-size: 13px; min-height: 34px;
+}
+select.field { padding-right: 6px; cursor: pointer; }
+input.field { flex: 1 1 180px; min-width: 140px; }
+input.field::placeholder { color: var(--ink-2); }
+.btn {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  padding: 6px 12px; font-size: 13px; cursor: pointer; min-height: 34px; white-space: nowrap;
+}
+.btn:hover { background: var(--wash); }
+
+/* Figures */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.tile .k { font-size: 12.5px; color: var(--ink-2); }
+.tile .v { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.tile .d { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* Tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs a {
+  padding: 8px 14px; text-decoration: none; color: var(--ink-2); font-weight: 500;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+
+/* Log */
+.days { display: flex; flex-direction: column; gap: 24px; }
+.day { display: flex; flex-direction: column; gap: 8px; }
+.day-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.day-head h2 { font-size: 15px; font-weight: 600; }
+.day-head .n { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.entry { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.entry.sample { border-style: dashed; }
+.e-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.ticket { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--accent); background: var(--wash); padding: 1px 7px; border-radius: 5px; white-space: nowrap; }
+.e-title { font-weight: 600; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.pill { font-size: 12px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.e-repo { font-family: var(--mono); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.e-hours { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.e-body { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.e-body dt { font-size: 12.5px; color: var(--ink-2); padding-top: 2px; }
+.e-body dd { margin: 0; max-width: 72ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+.more { align-self: flex-start; }
+
+.empty { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.empty h2 { font-size: 17px; font-weight: 600; }
+.empty p { color: var(--ink-2); max-width: 68ch; }
+.empty .say { font-family: var(--mono); font-size: 13px; background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink); overflow-wrap: anywhere; }
+.empty .label { font-size: 12.5px; color: var(--ink-2); }
+
+/* Stats */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h2 { font-size: 15px; font-weight: 600; }
+.card .note { font-size: 12.5px; color: var(--ink-2); }
+.chart { position: relative; border-radius: 6px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font-family: var(--font); font-size: 11px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chart text.val { fill: var(--ink); font-weight: 600; }
+.grid-line { stroke: var(--line); stroke-width: 1; }
+.base-line { stroke: var(--axis); stroke-width: 1; }
+.bar { fill: var(--series); }
+.chart.hovering .bar:not(.hot) { opacity: 0.4; }
+.scroll-x { overflow-x: auto; }
+.heat rect.c0 { fill: var(--seq-0); }
+.heat rect.c1 { fill: var(--seq-1); }
+.heat rect.c2 { fill: var(--seq-2); }
+.heat rect.c3 { fill: var(--seq-3); }
+.heat rect.c4 { fill: var(--seq-4); }
+.heat rect.hot { stroke: var(--ink); stroke-width: 1.5; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.rank { display: grid; grid-template-columns: minmax(64px, max-content) minmax(0, 1fr) max-content; gap: 8px 12px; align-items: center; }
+.rank .name { font-size: 13px; overflow-wrap: anywhere; }
+.rank .name.mono { font-family: var(--mono); }
+.rank .track { height: 14px; display: flex; align-items: center; }
+.rank .fill { height: 12px; min-width: 2px; background: var(--series); border-radius: 0 4px 4px 0; }
+.rank .num { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+details.tbl summary { font-size: 12.5px; color: var(--ink-2); cursor: pointer; width: max-content; }
+details.tbl table { border-collapse: collapse; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+details.tbl th, details.tbl td { text-align: left; padding: 3px 20px 3px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+details.tbl th { color: var(--ink-2); }
+details.tbl .tscroll { max-height: 240px; overflow: auto; }
+
+.tip {
+  position: fixed; z-index: 10; pointer-events: none; background: var(--tip-bg); color: var(--tip-ink);
+  border-radius: 6px; padding: 6px 9px; font-size: 12.5px; line-height: 1.35; max-width: 240px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.tip b { display: block; font-weight: 600; font-size: 13.5px; }
+.tip span { color: var(--tip-ink-2); }
+
+.notice { background: var(--surface); border: 1px solid var(--axis); border-left: 4px solid var(--ink); border-radius: 8px; padding: 12px 16px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.notice b { font-weight: 600; }
+.notice ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.foot { color: var(--ink-2); font-size: 12.5px; max-width: 80ch; }
+.copy-out { width: 100%; min-height: 160px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 10px; }
+
+@media (max-width: 720px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .top .meta { text-align: left; }
+  .e-body { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .e-body dt { padding-top: 6px; }
+}
+</style>
+</head>
+<body>
+
+<script type="application/x-ndjson" id="worklog-data">
+# WORK LOG DATA. The page reads only this block. Lines starting with # are notes.
+#
+# One entry per line, as a JSON object. To add entries, insert the new lines
+# directly above the marker line at the end of this block and republish this
+# same artifact. Do not create a new artifact, and do not rewrite, reorder or
+# delete existing lines.
+#
+# Lines must be page-safe: write the less-than, greater-than and ampersand
+# characters as \u003c, \u003e and \u0026. The worklog plugin prints such
+# lines with: node scripts/digest.mjs --format-entries FILE
+#
+# Fields: date (YYYY-MM-DD, the day the work was finished), ticket ("" when
+# there is none), repo (the repository folder name), title, type (bug |
+# feature | refactor | chore | review | other), problem, fix, why, hours
+# (optional: time the user stated, or session time when hoursSource is
+# "session"; never an estimate).
+#
+# No secrets, credentials or customer data.
+#APPEND-NEW-ENTRIES-ABOVE
+</script>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Work Log</h1>
+      <p class="sub">Every ticket finished, by day.</p>
+    </div>
+    <p class="meta" id="meta"></p>
+  </header>
+
+  <div class="notice" id="notice" role="alert" hidden></div>
+
+  <div class="filters" id="filters">
+    <div class="seg" role="group" aria-label="Date range" id="f-range">
+      <button type="button" data-v="30">30 days</button>
+      <button type="button" data-v="90">90 days</button>
+      <button type="button" data-v="365">12 months</button>
+      <button type="button" data-v="all">All time</button>
+    </div>
+    <select class="field" id="f-project" aria-label="Project"></select>
+    <select class="field" id="f-type" aria-label="Type"></select>
+    <div class="seg" role="group" aria-label="Measure" id="f-metric" hidden>
+      <button type="button" data-v="tickets">Tickets</button>
+      <button type="button" data-v="hours">Hours</button>
+    </div>
+    <input class="field" id="f-q" type="search" placeholder="Search ticket, title or text" aria-label="Search entries">
+    <button class="btn" type="button" id="copy">Copy as text</button>
+  </div>
+  <textarea class="copy-out" id="copy-out" aria-label="Entries as text" readonly hidden></textarea>
+
+  <section class="tiles" id="tiles" aria-label="Summary of the selected range"></section>
+
+  <nav class="tabs" aria-label="Views">
+    <a href="#log" id="tab-log">Log</a>
+    <a href="#stats" id="tab-stats">Stats</a>
+  </nav>
+
+  <main id="view-log"></main>
+
+  <main id="view-stats" hidden>
+    <div class="empty" id="stats-empty" hidden>
+      <h2>No figures yet</h2>
+      <p>Charts for tickets per day, daily activity, projects and types appear here once the first entry is logged.</p>
+    </div>
+    <div class="grid" id="stats-grid">
+      <section class="card wide">
+        <h2 id="trend-title">Tickets per day</h2>
+        <div class="chart" id="trend" tabindex="0" role="group"></div>
+        <details class="tbl" id="trend-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
+      </section>
+      <section class="card wide">
+        <h2 id="heat-title">Daily activity</h2>
+        <p class="note" id="heat-note"></p>
+        <div class="scroll-x" id="heat-scroll"><div class="chart heat" id="heat" tabindex="0" role="group"></div></div>
+        <div class="legend" id="heat-legend"></div>
+        <details class="tbl" id="heat-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
+      </section>
+      <section class="card">
+        <h2 id="proj-title">By project</h2>
+        <div class="rank" id="proj"></div>
+      </section>
+      <section class="card">
+        <h2 id="type-title">By type</h2>
+        <div class="rank" id="type"></div>
+      </section>
+    </div>
+  </main>
+
+  <p class="foot" id="foot">Figures count the tickets logged here. They measure output that was written down, and say nothing about time unless an entry records its hours.</p>
+</div>
+
+<div class="tip" id="tip" hidden></div>
+<div class="sr" id="live" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var SVG = 'http://www.w3.org/2000/svg';
+  var TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
+  var DAY = 86400000;
+  var WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var WDL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  /* ---------- dates ---------- */
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function parseDate(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return (d.getMonth() === +m[2] - 1 && d.getDate() === +m[3]) ? d : null;
+  }
+  function keyOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function wdIndex(d) { return (d.getDay() + 6) % 7; }           /* Monday = 0 */
+  function monday(d) { return addDays(d, -wdIndex(d)); }
+  function dayDiff(a, b) { return Math.round((b - a) / DAY); }
+  function fmtShort(d) { return d.getDate() + ' ' + MON[d.getMonth()]; }
+  function fmtMed(d) { return WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function fmtLong(d) { return WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
+
+  /* ---------- data ---------- */
+  function str(v) { return (v === null || v === undefined) ? '' : String(v).trim(); }
+  function normalize(r) {
+    if (!r || typeof r !== 'object') return null;
+    var d = parseDate(r.date);
+    if (!d) return null;
+    var ticket = str(r.ticket);
+    var pm = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    var type = str(r.type).toLowerCase();
+    var h = Number(r.hours);
+    return {
+      date: d, key: keyOf(d), ticket: ticket,
+      /* A ticket's letters name the project (ALPHA-7244). Issue numbers such as #486 have none, so the repository does. */
+      repo: str(r.repo),
+      project: pm ? pm[1].toUpperCase() : (str(r.repo) || (ticket ? 'Other' : 'No ticket')),
+      title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
+      problem: str(r.problem), fix: str(r.fix), why: str(r.why),
+      hours: (isFinite(h) && h > 0) ? h : null,
+      session: r.hoursSource === 'session'
+    };
+  }
+  /* The log is one JSON object per line in a block the browser does not run. A bad line costs that line only. */
+  var PROBLEMS = [];
+  function readRows() {
+    var node = document.getElementById('worklog-data');
+    if (!node) { PROBLEMS.push('The data block is missing from this page, so there is nothing to show.'); return []; }
+    var rows = [];
+    node.textContent.split('\n').forEach(function (line, i) {
+      var t = line.trim();
+      if (!t || t.charAt(0) === '#') return;
+      if (t.charAt(t.length - 1) === ',') t = t.slice(0, -1);
+      var o = null;
+      try { o = JSON.parse(t); } catch (err) { o = null; }
+      if (o && typeof o === 'object' && !Array.isArray(o)) rows.push({ line: i + 1, data: o });
+      else PROBLEMS.push('Line ' + (i + 1) + ' of the data block could not be read and was skipped.');
+    });
+    return rows;
+  }
+
+  var now = new Date();
+  var TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var HORIZON = addDays(TODAY, 1);            /* allow for a time zone ahead of this one */
+  var byKey = {}, order = [], future = [];
+  readRows().forEach(function (row) {
+    var e = normalize(row.data);
+    if (!e) { PROBLEMS.push('Line ' + row.line + ' was skipped: its date "' + str(row.data.date).slice(0, 20) + '" is not a real date.'); return; }
+    if (e.date > HORIZON) { future.push((e.ticket || e.title || 'an entry').slice(0, 40) + ' (' + e.key + ')'); return; }
+    /* Same day and ticket is the same work, and the later line wins. An issue number such as #12 also has to be in
+       the same repository, and an entry with no ticket has to have the same title. */
+    var k = e.key + '|' + (e.ticket ? 't:' + e.ticket.toUpperCase() + (e.ticket.charAt(0) === '#' ? '@' + e.repo.toLowerCase() : '') : 'n:' + e.title.toLowerCase());
+    if (!(k in byKey)) order.push(k);
+    byKey[k] = e;
+  });
+  if (future.length) PROBLEMS.push(future.length + (future.length === 1 ? ' entry is' : ' entries are') + ' dated in the future and left out, probably a typo: ' + future.slice(0, 3).join(', ') + (future.length > 3 ? ' and more' : '') + '.');
+  var ALL = order.map(function (k) { return byKey[k]; });
+  var HAS_HOURS = ALL.some(function (e) { return e.hours !== null; });
+
+  var LATEST = ALL.reduce(function (m, e) { return e.date > m ? e.date : m; }, new Date(0));
+  var EARLIEST = ALL.reduce(function (m, e) { return e.date < m ? e.date : m; }, TODAY);
+  var END = LATEST > TODAY ? LATEST : TODAY;
+
+  var state = { range: '90', project: 'all', type: 'all', q: '', metric: 'tickets', shown: 40 };
+
+  function bounds(range) {
+    if (range === 'all') return { start: EARLIEST, end: END, days: dayDiff(EARLIEST, END) + 1 };
+    var n = +range;
+    return { start: addDays(END, -(n - 1)), end: END, days: n };
+  }
+  function matches(e) {
+    if (state.project !== 'all' && e.project !== state.project) return false;
+    if (state.type !== 'all' && e.type !== state.type) return false;
+    if (state.q) {
+      var hay = (e.ticket + ' ' + e.repo + ' ' + e.title + ' ' + e.problem + ' ' + e.fix + ' ' + e.why).toLowerCase();
+      var words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
+      for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
+    }
+    return true;
+  }
+  function slice(b) { return ALL.filter(function (e) { return e.date >= b.start && e.date <= b.end && matches(e); }); }
+  function val(e) { return state.metric === 'hours' ? (e.hours || 0) : 1; }
+  function sum(list) { return list.reduce(function (s, e) { return s + val(e); }, 0); }
+
+  /* ---------- formatting ---------- */
+  function num(v) { return (Math.round(v * 10) / 10).toLocaleString('en-GB', { maximumFractionDigits: 1 }); }
+  function unit(v) {
+    if (state.metric === 'hours') return num(v) + ' h';
+    return num(v) + (v === 1 ? ' ticket' : ' tickets');
+  }
+  function noun() { return state.metric === 'hours' ? 'Hours' : 'Tickets'; }
+
+  /* ---------- dom helpers ---------- */
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function s(tag, attrs, text) {
+    var n = document.createElementNS(SVG, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]);
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+
+  /* ---------- tooltip ---------- */
+  var tip = $('tip');
+  function showTip(strong, sub, x, y) {
+    clear(tip);
+    tip.appendChild(el('b', null, strong));
+    if (sub) tip.appendChild(el('span', null, sub));
+    tip.hidden = false;
+    var r = tip.getBoundingClientRect();
+    var left = Math.min(Math.max(8, x + 12), window.innerWidth - r.width - 8);
+    var top = y - r.height - 12;
+    if (top < 8) top = y + 16;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function hideTip() { tip.hidden = true; }
+
+  /* Hover and arrow-key reading for a set of marks inside one focusable chart. */
+  function wire(host, marks, opts) {
+    var cur = -1;
+    function set(i, x, y) {
+      if (cur >= 0 && marks[cur]) marks[cur].node.classList.remove('hot');
+      cur = i;
+      if (i < 0) { host.classList.remove('hovering'); hideTip(); return; }
+      var m = marks[i];
+      m.node.classList.add('hot');
+      host.classList.add('hovering');
+      if (x === undefined) {
+        var r = m.node.getBoundingClientRect();
+        x = r.left + r.width / 2; y = r.top;
+        $('live').textContent = m.strong + (m.sub ? ', ' + m.sub : '');
+      }
+      showTip(m.strong, m.sub, x, y);
+    }
+    marks.forEach(function (m, i) {
+      m.hit.addEventListener('pointermove', function (ev) { set(i, ev.clientX, ev.clientY); });
+    });
+    host.onpointerleave = function () { set(-1); };
+    host.onblur = function () { set(-1); };
+    host.onkeydown = function (ev) {
+      if (!marks.length) return;
+      var step = opts && opts.keys ? opts.keys[ev.key] : ({ ArrowLeft: -1, ArrowRight: 1 })[ev.key];
+      if (!step) { if (ev.key === 'Escape') set(-1); return; }
+      ev.preventDefault();
+      var next = cur < 0 ? (step > 0 ? 0 : marks.length - 1) : cur + step;
+      if (next < 0 || next >= marks.length) return;
+      set(next);
+    };
+  }
+
+  /* ---------- tiles ---------- */
+  function tile(k, v, d) {
+    var t = el('div', 'tile');
+    t.appendChild(el('div', 'k', k));
+    t.appendChild(el('div', 'v', v));
+    t.appendChild(el('div', 'd', d || ' '));
+    return t;
+  }
+  function byDay(list) {
+    var map = {};
+    list.forEach(function (e) { (map[e.key] = map[e.key] || { date: e.date, list: [] }).list.push(e); });
+    return map;
+  }
+  function renderTiles(b, list) {
+    var host = $('tiles'); clear(host);
+    var days = byDay(list);
+    var keys = Object.keys(days);
+    var count = list.length;
+
+    var delta = '';
+    if (!ALL.length) {
+      delta = '';
+    } else if (state.range !== 'all') {
+      var pb = { start: addDays(b.start, -b.days), end: addDays(b.start, -1) };
+      var prev = slice(pb).length;
+      var diff = count - prev;
+      delta = (diff > 0 ? '+' + diff : diff < 0 ? '−' + Math.abs(diff) : 'Same') + (diff === 0 ? ' as' : ' vs') + ' the previous ' + b.days + ' days';
+    } else if (count) {
+      delta = 'since ' + fmtShort(EARLIEST) + ' ' + EARLIEST.getFullYear();
+    }
+    host.appendChild(tile('Tickets logged', num(count), delta));
+    host.appendChild(tile('Active days', num(keys.length), 'of ' + num(b.days) + (b.days === 1 ? ' day' : ' days') + ' in range'));
+    host.appendChild(tile('Tickets per active day', keys.length ? num(count / keys.length) : '0', keys.length ? 'average on days with an entry' : ''));
+
+    var best = null;
+    keys.forEach(function (k) { if (!best || days[k].list.length > best.list.length || (days[k].list.length === best.list.length && days[k].date > best.date)) best = days[k]; });
+    host.appendChild(tile('Busiest day', best ? num(best.list.length) : '0', best ? fmtMed(best.date) : ''));
+
+    if (HAS_HOURS) {
+      var withH = list.filter(function (e) { return e.hours !== null; });
+      var hrs = withH.reduce(function (t, e) { return t + e.hours; }, 0);
+      host.appendChild(tile('Hours recorded', num(hrs), 'on ' + withH.length + ' of ' + count + (count === 1 ? ' entry' : ' entries')));
+    }
+  }
+
+  /* ---------- log ---------- */
+  function entryNode(e, sample) {
+    var a = el('article', 'entry' + (sample ? ' sample' : ''));
+    var h = el('div', 'e-head');
+    if (e.ticket) h.appendChild(el('span', 'ticket', e.ticket));
+    h.appendChild(el('span', 'e-title', e.title || '(no title)'));
+    if (e.repo) h.appendChild(el('span', 'e-repo', e.repo));
+    h.appendChild(el('span', 'pill', e.type));
+    if (e.hours !== null) h.appendChild(el('span', 'e-hours', num(e.hours) + (e.session ? ' h in session' : ' h')));
+    a.appendChild(h);
+    var rows = [['Problem', e.problem], ['Fix', e.fix], ['Why', e.why]].filter(function (r) { return r[1]; });
+    if (rows.length) {
+      var dl = el('dl', 'e-body');
+      rows.forEach(function (r) { dl.appendChild(el('dt', null, r[0])); dl.appendChild(el('dd', null, r[1])); });
+      a.appendChild(dl);
+    }
+    return a;
+  }
+  function emptyLog() {
+    var box = el('div', 'empty');
+    box.appendChild(el('h2', null, 'No entries yet'));
+    box.appendChild(el('p', null, 'Entries are added by Claude. At the end of the day, run this in Claude Code on each machine you worked on:'));
+    box.appendChild(el('div', 'say', '/worklog:today'));
+    box.appendChild(el('p', null, 'It reads the day\u2019s sessions and git history, drafts one entry per finished ticket, and posts the ones you approve.'));
+    box.appendChild(el('p', 'label', 'Example of how an entry will look. It is not part of the log and is not counted.'));
+    box.appendChild(entryNode({
+      ticket: 'ALPHA-7244', repo: '', title: 'One line on what the ticket was about', type: 'bug', hours: null,
+      problem: 'What was wrong, or what was asked for.',
+      fix: 'What was changed to resolve it.',
+      why: 'The root cause, or the reason this approach was chosen.'
+    }, true));
+    return box;
+  }
+  function renderLog(b, list) {
+    var host = $('view-log'); clear(host);
+    if (!ALL.length && PROBLEMS.length) {
+      var bad = el('div', 'empty');
+      bad.appendChild(el('h2', null, 'The log could not be shown'));
+      bad.appendChild(el('p', null, 'No entry could be read from this page. The entries are still in the page source: see the note at the top for what went wrong.'));
+      host.appendChild(bad);
+      return;
+    }
+    if (!ALL.length) { host.appendChild(emptyLog()); return; }
+    if (!list.length) {
+      var box = el('div', 'empty');
+      box.appendChild(el('h2', null, 'No entries match'));
+      box.appendChild(el('p', null, 'Nothing was logged for this range and these filters. The log holds ' + ALL.length + (ALL.length === 1 ? ' entry' : ' entries') + ' in total.'));
+      var reset = el('button', 'btn more', 'Show all entries');
+      reset.type = 'button';
+      reset.addEventListener('click', function () {
+        state.range = 'all'; state.project = 'all'; state.type = 'all'; state.q = '';
+        $('f-q').value = ''; syncControls(); render();
+      });
+      box.appendChild(reset);
+      host.appendChild(box);
+      return;
+    }
+    var days = byDay(list);
+    var keys = Object.keys(days).sort().reverse();
+    var wrap = el('div', 'days');
+    keys.slice(0, state.shown).forEach(function (k) {
+      var d = days[k];
+      var sec = el('section', 'day');
+      var head = el('div', 'day-head');
+      head.appendChild(el('h2', null, fmtLong(d.date)));
+      var n = d.list.length + (d.list.length === 1 ? ' ticket' : ' tickets');
+      var hrs = d.list.reduce(function (t, e) { return t + (e.hours || 0); }, 0);
+      if (hrs > 0) n += ' · ' + num(hrs) + ' h';
+      head.appendChild(el('span', 'n', n));
+      sec.appendChild(head);
+      d.list.forEach(function (e) { sec.appendChild(entryNode(e)); });
+      wrap.appendChild(sec);
+    });
+    host.appendChild(wrap);
+    if (keys.length > state.shown) {
+      var more = el('button', 'btn more', 'Show ' + Math.min(40, keys.length - state.shown) + ' more days');
+      more.type = 'button';
+      more.style.marginTop = '20px';
+      more.addEventListener('click', function () { state.shown += 40; render(); });
+      host.appendChild(more);
+    }
+  }
+
+  /* ---------- trend chart ---------- */
+  function niceStep(max, whole) {
+    var raw = max / 4;
+    if (raw <= 0) return 1;
+    var p = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var c = [1, 2, 5, 10];
+    var stp = 10 * p;
+    for (var i = 0; i < c.length; i++) if (c[i] * p >= raw) { stp = c[i] * p; break; }
+    if (whole) stp = Math.max(1, Math.round(stp));
+    return stp;
+  }
+  function makeBins(b, list, plotW) {
+    var unitName = 'day', bins = [], i, d;
+    var weeks = Math.ceil((dayDiff(monday(b.start), b.end) + 1) / 7);
+    if (plotW / b.days < 7) unitName = (plotW / weeks >= 7) ? 'week' : 'month';
+    if (unitName === 'day') {
+      for (i = 0; i < b.days; i++) { d = addDays(b.start, i); bins.push({ id: keyOf(d), from: d, label: fmtMed(d), tick: fmtShort(d), v: 0 }); }
+    } else if (unitName === 'week') {
+      var w = monday(b.start);
+      for (i = 0; i < weeks; i++) { d = addDays(w, i * 7); bins.push({ id: keyOf(d), from: d, label: 'Week of ' + fmtShort(d) + ' ' + d.getFullYear(), tick: fmtShort(d), v: 0 }); }
+    } else {
+      d = new Date(b.start.getFullYear(), b.start.getMonth(), 1);
+      while (d <= b.end) {
+        bins.push({ id: d.getFullYear() + '-' + pad(d.getMonth() + 1), from: d, label: MONL[d.getMonth()] + ' ' + d.getFullYear(), tick: MON[d.getMonth()] + (d.getMonth() === 0 ? ' ' + d.getFullYear() : ''), v: 0 });
+        d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+      }
+    }
+    var index = {};
+    bins.forEach(function (x, n) { index[x.id] = n; });
+    list.forEach(function (e) {
+      var id = unitName === 'day' ? e.key : unitName === 'week' ? keyOf(monday(e.date)) : e.date.getFullYear() + '-' + pad(e.date.getMonth() + 1);
+      if (index[id] !== undefined) bins[index[id]].v += val(e);
+    });
+    return { unit: unitName, bins: bins };
+  }
+  function renderTrend(b, list) {
+    var host = $('trend'); clear(host);
+    var W = Math.max(280, Math.floor(host.clientWidth || 600));
+    var mL = 30, mR = 10, mT = 18, plotH = 180, axisH = 24;
+    var H = mT + plotH + axisH;
+    var plotW = W - mL - mR;
+    var res = makeBins(b, list, plotW);
+    var bins = res.bins;
+    $('trend-title').textContent = noun() + ' per ' + res.unit;
+
+    var max = bins.reduce(function (m, x) { return Math.max(m, x.v); }, 0);
+    var stp = niceStep(max, state.metric !== 'hours');
+    var yMax = Math.max(stp, Math.ceil(max / stp - 1e-9) * stp);
+    var svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
+    function y(v) { return mT + plotH - (v / yMax) * plotH; }
+
+    for (var t = 0; t <= yMax + 1e-9; t += stp) {
+      svg.appendChild(s('line', { x1: mL, x2: W - mR, y1: y(t), y2: y(t), 'class': t === 0 ? 'base-line' : 'grid-line' }));
+      svg.appendChild(s('text', { x: mL - 6, y: y(t) + 4, 'text-anchor': 'end' }, num(t)));
+    }
+
+    var slot = plotW / bins.length;
+    var bw = Math.max(2, Math.min(24, slot - 2));
+    var every = Math.max(1, Math.ceil(58 / slot));
+    var peak = -1;
+    bins.forEach(function (x, i) { if (x.v > 0 && x.v >= max) peak = i; });
+    var marks = [];
+
+    bins.forEach(function (x, i) {
+      var cx = mL + slot * (i + 0.5);
+      if (i % every === 0 && cx + 24 < W) {
+        svg.appendChild(s('text', { x: cx, y: mT + plotH + 16, 'text-anchor': 'middle' }, x.tick));
+      }
+      var top = y(x.v), x0 = cx - bw / 2, y0 = mT + plotH;
+      var hgt = y0 - top;
+      var r = Math.min(4, bw / 2, hgt);
+      var path = hgt > 0
+        ? 'M' + x0 + ',' + y0 + 'V' + (top + r) + 'Q' + x0 + ',' + top + ' ' + (x0 + r) + ',' + top + 'H' + (x0 + bw - r) + 'Q' + (x0 + bw) + ',' + top + ' ' + (x0 + bw) + ',' + (top + r) + 'V' + y0 + 'Z'
+        : 'M' + x0 + ',' + y0 + 'h' + bw;
+      var bar = s('path', { d: path, 'class': 'bar' });
+      svg.appendChild(bar);
+      if (i === peak) {
+        var lx = Math.min(Math.max(cx, mL + 10), W - mR - 10);
+        svg.appendChild(s('text', { x: lx, y: top - 5, 'text-anchor': 'middle', 'class': 'val' }, num(x.v)));
+      }
+      var hit = s('rect', { x: mL + slot * i, y: mT, width: slot, height: plotH + axisH, fill: 'transparent' });
+      svg.appendChild(hit);
+      marks.push({ node: bar, hit: hit, strong: unit(x.v), sub: x.label });
+    });
+
+    host.appendChild(svg);
+    host.setAttribute('aria-label', noun() + ' per ' + res.unit + ' from ' + fmtMed(b.start) + ' to ' + fmtMed(b.end) + '. Total ' + unit(sum(list)) + ', highest ' + unit(max) + '. Use the left and right arrow keys to read each bar.');
+    wire(host, marks);
+
+    var rows = bins.filter(function (x) { return x.v > 0; }).reverse().map(function (x) { return [x.label, num(x.v)]; });
+    table($('trend-tbl'), [res.unit.charAt(0).toUpperCase() + res.unit.slice(1), noun()], rows, 'Only ' + res.unit + 's with entries are listed.');
+  }
+
+  /* ---------- daily activity grid ---------- */
+  function renderHeat(b, list) {
+    var host = $('heat'); clear(host);
+    var start = b.start, capped = false;
+    var first = monday(start);
+    var weeks = Math.ceil((dayDiff(first, b.end) + 1) / 7);
+    if (weeks > 53) { first = addDays(monday(b.end), -52 * 7); start = first; weeks = 53; capped = true; }
+
+    var totals = {};
+    list.forEach(function (e) { if (e.date >= start) totals[e.key] = (totals[e.key] || 0) + val(e); });
+    var max = 0;
+    Object.keys(totals).forEach(function (k) { if (totals[k] > max) max = totals[k]; });
+    var whole = state.metric !== 'hours';
+    var stp = whole ? Math.max(1, Math.ceil(max / 4)) : (max / 4 || 1);
+    function level(v) { return v <= 0 ? 0 : Math.min(4, Math.ceil(v / stp - 1e-9)); }
+
+    var gap = 3, mL = 30, mT = 18;
+    var avail = ($('heat-scroll').clientWidth || 600) - mL;
+    var cell = Math.max(13, Math.min(20, Math.floor(avail / weeks) - gap));
+    var pitch = cell + gap;
+    var W = mL + weeks * pitch, H = mT + 7 * pitch;
+    var svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
+    svg.style.width = W + 'px';
+    [0, 2, 4].forEach(function (r) { svg.appendChild(s('text', { x: 0, y: mT + r * pitch + cell / 2 + 4 }, WD[r])); });
+
+    var marks = [], lastLabelX = -100;
+    for (var w = 0; w < weeks; w++) {
+      var wk = addDays(first, w * 7);
+      for (var r = 0; r < 7; r++) {
+        var d = addDays(wk, r);
+        if (d < start || d > b.end) continue;
+        if (d.getDate() === 1 || (w === 0 && r === wdIndex(start))) {
+          var lx = mL + w * pitch;
+          if (lx - lastLabelX >= 30 && lx + 20 <= W) {
+            svg.appendChild(s('text', { x: lx, y: 10 }, MON[d.getMonth()]));
+            lastLabelX = lx;
+          }
+        }
+        var v = totals[keyOf(d)] || 0;
+        var rect = s('rect', { x: mL + w * pitch, y: mT + r * pitch, width: cell, height: cell, rx: 3, 'class': 'c' + level(v) });
+        svg.appendChild(rect);
+        marks.push({ node: rect, hit: rect, strong: v ? unit(v) : 'Nothing logged', sub: fmtMed(d) });
+      }
+    }
+    host.appendChild(svg);
+    host.style.width = W + 'px';
+    host.setAttribute('aria-label', 'Grid of days from ' + fmtMed(start) + ' to ' + fmtMed(b.end) + ', darker where more was logged. ' + Object.keys(totals).length + ' days have entries. Use the arrow keys to read each day.');
+    wire(host, marks, { keys: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 } });
+    var sc = $('heat-scroll'); sc.scrollLeft = sc.scrollWidth;
+
+    $('heat-title').textContent = 'Daily activity';
+    $('heat-note').textContent = (capped ? 'Last 53 weeks of the range. ' : '') + 'One square per day, weeks run left to right and start on Monday. ' + (state.metric === 'hours' ? 'Shade shows hours recorded.' : 'Shade shows tickets logged.');
+
+    var lg = $('heat-legend'); clear(lg);
+    var top = max > 0 ? level(max) : 0;
+    for (var i = 0; i <= Math.max(top, 1); i++) {
+      var lo, hi, text;
+      if (i === 0) text = '0';
+      else if (whole) { lo = (i - 1) * stp + 1; hi = i * stp; text = lo === hi ? String(lo) : lo + '–' + hi; if (i === 4 && hi < max) text = lo + '+'; }
+      else text = 'up to ' + num(i * stp) + ' h';
+      var item = el('span');
+      var sw = el('i'); sw.style.background = 'var(--seq-' + i + ')';
+      item.appendChild(sw); item.appendChild(document.createTextNode(text));
+      lg.appendChild(item);
+    }
+
+    var rows = Object.keys(totals).sort().reverse().map(function (k) { return [fmtMed(parseDate(k)), num(totals[k])]; });
+    table($('heat-tbl'), ['Day', noun()], rows, 'Only days with entries are listed.');
+  }
+
+  /* ---------- ranked bars ---------- */
+  function renderRank(id, list, field, mono) {
+    var host = $(id); clear(host);
+    var totals = {};
+    list.forEach(function (e) { totals[e[field]] = (totals[e[field]] || 0) + val(e); });
+    var rows = Object.keys(totals).map(function (k) { return { name: k, v: totals[k] }; })
+      .filter(function (r) { return r.v > 0; })
+      .sort(function (a, c) { return c.v - a.v || (a.name < c.name ? -1 : 1); });
+    if (rows.length > 8) {
+      var rest = rows.slice(7).reduce(function (t, r) { return t + r.v; }, 0);
+      rows = rows.slice(0, 7).concat([{ name: 'Other (' + (rows.length - 7) + ')', v: rest, other: true }]);
+    }
+    if (!rows.length) { host.appendChild(el('p', 'note', 'Nothing to show for this range.')); return; }
+    var max = rows[0].v, total = rows.reduce(function (t, r) { return t + r.v; }, 0);
+    rows.forEach(function (r) { if (r.v > max) max = r.v; });
+    rows.forEach(function (r) {
+      var name = el('div', 'name' + (mono && !r.other && r.name !== 'No ticket' ? ' mono' : ''), r.name);
+      var track = el('div', 'track');
+      var fill = el('div', 'fill');
+      fill.style.width = (r.v / max * 100) + '%';
+      track.appendChild(fill);
+      var n = el('div', 'num', num(r.v) + (state.metric === 'hours' ? ' h' : ''));
+      var share = Math.round(r.v / total * 100) + '% of ' + unit(total);
+      n.setAttribute('aria-label', unit(r.v) + ', ' + share);
+      [name, track, n].forEach(function (c) {
+        c.addEventListener('pointermove', function (ev) { showTip(unit(r.v), r.name + ' · ' + share, ev.clientX, ev.clientY); });
+        c.addEventListener('pointerleave', hideTip);
+      });
+      host.appendChild(name); host.appendChild(track); host.appendChild(n);
+    });
+  }
+
+  function table(details, heads, rows, note) {
+    var box = details.querySelector('.tscroll'); clear(box);
+    if (!rows.length) { box.appendChild(el('p', 'note', 'No values in this range.')); return; }
+    var t = el('table'), tr = el('tr');
+    heads.forEach(function (h) { var th = el('th', null, h); th.scope = 'col'; tr.appendChild(th); });
+    var thead = el('thead'); thead.appendChild(tr); t.appendChild(thead);
+    var tb = el('tbody');
+    rows.forEach(function (r) { var row = el('tr'); r.forEach(function (c) { row.appendChild(el('td', null, c)); }); tb.appendChild(row); });
+    t.appendChild(tb); box.appendChild(t);
+    if (note) box.appendChild(el('p', 'note', note));
+  }
+
+  /* ---------- controls ---------- */
+  function fillSelect(id, allLabel, values, labelOf) {
+    var sel = $(id); clear(sel);
+    var o = el('option', null, allLabel); o.value = 'all'; sel.appendChild(o);
+    values.forEach(function (v) { var x = el('option', null, labelOf ? labelOf(v) : v); x.value = v; sel.appendChild(x); });
+  }
+  function counts(field) {
+    var c = {};
+    ALL.forEach(function (e) { c[e[field]] = (c[e[field]] || 0) + 1; });
+    return Object.keys(c).sort(function (a, b) { return c[b] - c[a] || (a < b ? -1 : 1); });
+  }
+  function syncControls() {
+    Array.prototype.forEach.call($('f-range').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.range)); });
+    Array.prototype.forEach.call($('f-metric').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.metric)); });
+    $('f-project').value = state.project;
+    $('f-type').value = state.type;
+  }
+  function initControls() {
+    fillSelect('f-project', 'All projects', counts('project'));
+    fillSelect('f-type', 'All types', counts('type'), function (v) { return v.charAt(0).toUpperCase() + v.slice(1); });
+    $('f-metric').hidden = !HAS_HOURS;
+    $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; syncControls(); render(); });
+    $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
+    $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
+    $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
+    $('f-q').addEventListener('input', function () { state.q = this.value.trim(); state.shown = 40; render(); });
+    $('copy').addEventListener('click', copyText);
+    /* Open on a range that has something in it. */
+    if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
+    syncControls();
+  }
+
+  function asText(list) {
+    var days = byDay(list);
+    return Object.keys(days).sort().reverse().map(function (k) {
+      var d = days[k];
+      return fmtLong(d.date) + '\n' + d.list.map(function (e) {
+        var line = '- ' + (e.ticket ? e.ticket + ': ' : '') + e.title + ' [' + e.type + ']' + (e.hours !== null ? ' (' + num(e.hours) + ' h)' : '');
+        if (e.problem) line += '\n  Problem: ' + e.problem;
+        if (e.fix) line += '\n  Fix: ' + e.fix;
+        if (e.why) line += '\n  Why: ' + e.why;
+        return line;
+      }).join('\n');
+    }).join('\n\n');
+  }
+  function copyText() {
+    var btn = $('copy'), out = $('copy-out');
+    var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
+    function fallback() { out.value = text; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Select and copy below'; }
+    try {
+      navigator.clipboard.writeText(text).then(function () {
+        out.hidden = true; btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = 'Copy as text'; }, 1600);
+      }, fallback);
+    } catch (err) { fallback(); }
+  }
+
+  /* ---------- render ---------- */
+  function view() { return location.hash === '#stats' ? 'stats' : 'log'; }
+  function render() {
+    var b = bounds(state.range);
+    var list = slice(b);
+    var v = view();
+    $('view-log').hidden = v !== 'log';
+    $('view-stats').hidden = v !== 'stats';
+    ['log', 'stats'].forEach(function (name) {
+      if (name === v) $('tab-' + name).setAttribute('aria-current', 'page');
+      else $('tab-' + name).removeAttribute('aria-current');
+    });
+
+    var meta = $('meta'); clear(meta);
+    if (ALL.length) {
+      meta.appendChild(el('b', null, ALL.length + (ALL.length === 1 ? ' entry' : ' entries')));
+      meta.appendChild(document.createTextNode(' · last on ' + fmtMed(LATEST)));
+    } else {
+      meta.textContent = 'Nothing logged yet';
+    }
+
+    renderTiles(b, list);
+    $('stats-empty').hidden = !!ALL.length;
+    $('stats-grid').hidden = !ALL.length;
+    if (v === 'log') renderLog(b, list);
+    else if (ALL.length) {
+      renderTrend(b, list);
+      renderHeat(b, list);
+      $('proj-title').textContent = noun() + ' by project';
+      $('type-title').textContent = noun() + ' by type';
+      renderRank('proj', list, 'project', true);
+      renderRank('type', list, 'type', false);
+    }
+  }
+
+  if (PROBLEMS.length) {
+    var note = $('notice');
+    note.appendChild(el('b', null, PROBLEMS.length === 1 ? 'One problem was found in the log data' : PROBLEMS.length + ' problems were found in the log data'));
+    var ul = el('ul');
+    PROBLEMS.slice(0, 5).forEach(function (p) { ul.appendChild(el('li', null, p)); });
+    if (PROBLEMS.length > 5) ul.appendChild(el('li', null, 'and ' + (PROBLEMS.length - 5) + ' more.'));
+    note.appendChild(ul);
+    note.hidden = false;
+  }
+
+  initControls();
+  render();
+  window.addEventListener('hashchange', render);
+  var lastW = 0, timer = null;
+  window.addEventListener('resize', function () {
+    if (view() !== 'stats' || window.innerWidth === lastW) return;
+    lastW = window.innerWidth;
+    clearTimeout(timer);
+    timer = setTimeout(render, 120);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,485 @@
+// Run with: node tests/run.mjs
+// Builds throwaway git repositories and session folders, runs the digest against them, and checks the results.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
+
+// Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
+// which look for the complete shape in source files, do not report this test file.
+const S = {
+  gh: 'gh' + 'p_' + '0123456789abcdefghijABCDEFGHIJ012345',
+  aws: 'AK' + 'IA' + 'IOSFODNN7EXAMPLE',
+  whsec: 'wh' + 'sec_' + 'abcdefghijklmnop1234',
+  sg: 'S' + 'G.' + 'abcdefghijklmnopqrst.uvwxyzabcdefghijklmnop',
+  npm: 'np' + 'm_' + 'abcdefghijklmnopqrstuvwxyz0123456789',
+  hf: 'h' + 'f_' + 'abcdefghijklmnopqrstuvwxyzABCD',
+  dckr: 'dckr' + '_pat_' + 'abcdefghijklmnopqrstuvwx',
+  jwt: 'ey' + 'JhbGciOiJIUzI1NiJ9.' + 'ey' + 'JzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N',
+  pgpBegin: '-----BEGIN PGP ' + 'PRIVATE KEY BLOCK-----',
+  pgpEnd: '-----END PGP ' + 'PRIVATE KEY BLOCK-----'
+};
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'scripts', 'digest.mjs');
+const template = path.join(here, '..', 'templates', 'work-log.html');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'worklog-test-'));
+let passed = 0;
+const section = (name) => console.log(name);
+const ok = (name, fn) => { fn(); passed++; console.log('  ok  ' + name); };
+
+const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
+const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
+
+/* ---- builders ---- */
+const now = new Date();
+const at = (h, m) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0).toISOString();
+const yesterday = (h, m) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, h, m, 0).toISOString();
+let uid = 0;
+const entry = (type, ts, cwd, branch, content, extra = {}) => JSON.stringify({ type, cwd, gitBranch: branch, sessionId: 's' + cwd.length, uuid: 'u' + (++uid), timestamp: ts, isSidechain: false, message: { role: type, content }, ...extra });
+const user = (ts, cwd, branch, content, extra) => entry('user', ts, cwd, branch, content, extra);
+const asst = (ts, cwd, branch, content, extra) => entry('assistant', ts, cwd, branch, content, extra);
+const say = (ts, cwd, branch, text) => asst(ts, cwd, branch, [{ type: 'text', text }]);
+const bash = (ts, cwd, branch, command) => asst(ts, cwd, branch, [{ type: 'tool_use', id: 't' + (++uid), name: 'Bash', input: { command } }]);
+
+function sessions(name, files) {
+  const root = path.join(tmp, name, 'projects');
+  for (const [file, lines] of Object.entries(files)) {
+    const full = path.join(root, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, lines.join('\n') + '\n');
+  }
+  return root;
+}
+
+function makeRepo(name) {
+  const dir = path.join(tmp, 'repos', name);
+  fs.mkdirSync(dir, { recursive: true });
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'user.email', 'dev@example.com');
+  sh(dir, 'config', 'user.name', 'Dev');
+  sh(dir, 'config', 'commit.gpgsign', 'false');
+  commit(dir, 'initial');
+  return dir;
+}
+let fileNo = 0;
+function commit(dir, message, ...extra) {
+  fs.writeFileSync(path.join(dir, 'file' + (++fileNo) + '.txt'), message + '\n');
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '-m', message, ...extra);
+}
+const group = (d, repo, branch) => d.groups.find((g) => g.repo === repo && (branch === undefined || g.branch === branch));
+
+try {
+  /* ============================================================ reading sessions */
+  section('reading sessions');
+  {
+    const repo = makeRepo('shop-api');
+    const B = 'feature/ALPHA-7244-vat-export';
+    sh(repo, 'checkout', '-q', '-b', B);
+    commit(repo, 'ALPHA-7244 keep customers without a VAT id in the export');
+    const scratch = path.join(tmp, 'scratch');
+    fs.mkdirSync(scratch);
+    const root = sessions('basic', {
+      '-shop-api/s1.jsonl': [
+        user(yesterday(15, 0), repo, B, 'this was yesterday and must not appear'),
+        user(at(9, 0), repo, B, 'Export skips customers with no VAT id. token=abcd1234efgh5678 and ' + S.gh + ''),
+        user(at(9, 1), repo, B, '<command-name>/clear</command-name>'),
+        user(at(9, 1), repo, B, 'meta text', { isMeta: true }),
+        asst(at(9, 2), repo, B, [{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: path.join(repo, 'app/Http/Controllers/Api/V2/InvoiceExportController.php'), old_string: 'a', new_string: 'b' } }]),
+        user(at(9, 2), repo, B, [{ type: 'tool_result', tool_use_id: 'e1', content: 'ok' }]),
+        bash(at(9, 4), repo, B, 'git commit -am "ALPHA-7244 keep customers" && git push'),
+        say(at(9, 5), repo, B, 'The export used an inner join on the tax table, so customers without a tax row were dropped. I changed it to a left join and added a test.'),
+        user(at(9, 30), repo, B, 'side prompt that must be ignored', { isSidechain: true }),
+        'this line is not json but mentions ' + at(9, 31).slice(0, 10)
+      ],
+      '-scratch/s2.jsonl': [
+        user(at(13, 0), scratch, '', 'how do I read a csv in node'),
+        say(at(13, 1), scratch, '', 'Use the csv-parse package or split on newlines for simple files, like this example.')
+      ]
+    });
+    const d = digest(root, '--date', 'today');
+    const g = group(d, 'shop-api'), s = group(d, 'scratch');
+    ok('finds both groups and nothing else', () => assert.equal(d.groups.length, 2));
+    ok('puts warnings first in the output', () => assert.deepEqual(Object.keys(d).slice(0, 3), ['date', 'warnings', 'pending']));
+    ok('takes the ticket id from the branch', () => { assert.equal(g.ticket, 'ALPHA-7244'); assert.equal(g.branch, B); });
+    ok('leaves out yesterday', () => assert.ok(!JSON.stringify(d).includes('must not appear')));
+    ok('keeps only what the user typed', () => { assert.equal(g.promptCount, 1); assert.equal(g.prompts.length, 1); });
+    ok('ignores sidechain prompts', () => assert.ok(!JSON.stringify(d).includes('side prompt')));
+    ok('redacts secrets in prompts', () => { assert.ok(!g.prompts[0].includes('abcd1234efgh5678')); assert.ok(!g.prompts[0].includes('ghp_0123')); assert.ok(g.prompts[0].includes('VAT id')); });
+    ok('keeps a long file path readable', () => assert.deepEqual(g.filesEdited, ['app/Http/Controllers/Api/V2/InvoiceExportController.php']));
+    ok('records git commands', () => assert.equal(g.gitCommands.length, 1));
+    ok('keeps Claude\'s closing note', () => assert.ok(g.closingNotes[0].includes('left join')));
+    ok('finds the commit made on the branch', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('ALPHA-7244')); assert.equal(g.git.commitScope, 'branch-history'); });
+    ok('does not call it pushed when there is no remote', () => { assert.equal(g.evidence, 'committed'); assert.ok(g.note.includes('not known to be fully pushed')); });
+    ok('measures active minutes', () => assert.equal(g.activeMinutes, 5));
+    ok('reports the unparsable line', () => assert.ok(d.warnings.some((w) => w.includes('could not be parsed'))));
+    ok('handles a folder that is not a repository', () => { assert.equal(s.git, null); assert.equal(s.ticket, null); assert.equal(s.evidence, 'not-a-repository'); });
+    ok('does not send the machine name', () => assert.ok(!('machine' in d)));
+
+    const bare = path.join(tmp, 'repos', 'shop-api.git');
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    sh(repo, 'remote', 'add', 'origin', bare);
+    sh(repo, 'push', '-q', '-u', 'origin', B);
+    ok('calls it pushed once the branch is on the remote', () => assert.equal(group(digest(root), 'shop-api').evidence, 'committed-and-pushed'));
+
+    const ins = digest(root, '--inspect');
+    ok('inspect lists field names without content', () => { assert.ok(ins.entryTypes.user.fields.includes('gitBranch')); assert.ok(!JSON.stringify(ins).includes('VAT')); assert.equal(ins.tools.Bash, 1); });
+  }
+
+  /* ============================================================ what counts as finished */
+  section('what counts as finished');
+  {
+    // A new branch with no commits, after an unrelated commit on main today.
+    const repo = makeRepo('fresh');
+    commit(repo, 'unrelated work on main');
+    sh(repo, 'checkout', '-q', '-b', 'feature/BETA-2-new-thing');
+    const root = sessions('fresh', { '-fresh/a.jsonl': [user(at(10, 0), repo, 'feature/BETA-2-new-thing', 'start the new thing'), say(at(10, 1), repo, 'feature/BETA-2-new-thing', 'I looked at the code and here is a plan for the new thing we discussed.')] });
+    const g = group(digest(root), 'fresh');
+    ok('a new branch with no commits is not finished', () => { assert.equal(g.evidence, 'no-commits'); assert.equal(g.git.commits.length, 0); });
+  }
+  {
+    // git-flow: the feature is cut from develop, which received someone else's ticket today.
+    const repo = makeRepo('flow');
+    sh(repo, 'checkout', '-q', '-b', 'develop');
+    commit(repo, 'BETA-1 other ticket merged to develop today');
+    sh(repo, 'checkout', '-q', '-b', 'feature/BETA-9-mine');
+    commit(repo, 'BETA-9 my own change');
+    const root = sessions('flow', { '-flow/a.jsonl': [user(at(11, 0), repo, 'feature/BETA-9-mine', 'do my change')] });
+    const g = group(digest(root), 'flow');
+    ok('commits inherited from develop are not counted', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('BETA-9')); });
+  }
+  {
+    // Fast-forward merge into main, then the branch is deleted, then a stash.
+    const repo = makeRepo('merged');
+    const B = 'feature/OPS-12-cron';
+    sh(repo, 'checkout', '-q', '-b', B);
+    commit(repo, 'OPS-12 fix the cron schedule');
+    commit(repo, 'OPS-12 first wording');
+    fs.writeFileSync(path.join(repo, 'extra.txt'), 'x\n'); sh(repo, 'add', '-A');
+    sh(repo, 'commit', '-q', '--amend', '-m', 'OPS-12 add the missing test');
+    sh(repo, 'checkout', '-q', 'main');
+    sh(repo, 'merge', '-q', '--ff-only', B);
+    const root = sessions('merged', { '-merged/a.jsonl': [user(at(12, 0), repo, B, 'fix cron'), user(at(12, 30), repo, 'main', 'merge it')] });
+    let d = digest(root);
+    ok('the merged branch keeps its own commits', () => { const g = group(d, 'merged', B); assert.equal(g.evidence, 'committed'); assert.equal(g.git.commits.length, 2); });
+    ok('an amended commit is counted once, with its final message', () => { const s = group(d, 'merged', B).git.commits.map((c) => c.subject); assert.ok(s.includes('OPS-12 add the missing test')); assert.ok(!s.includes('OPS-12 first wording')); });
+    const subjects = (g) => g.git.commits.map((c) => c.subject);
+    ok('main does not get the merged commits a second time', () => assert.deepEqual(subjects(group(d, 'merged', 'main')), ['initial']));
+
+    sh(repo, 'branch', '-q', '-D', B);
+    fs.writeFileSync(path.join(repo, 'wip.txt'), 'wip\n'); sh(repo, 'add', '-A'); sh(repo, 'stash', '-q');
+    d = digest(root);
+    ok('a deleted branch is traced through the checkout history', () => { const g = group(d, 'merged', B); assert.equal(g.git.commitScope, 'checkout-history-branch-deleted'); assert.equal(g.git.commits.length, 2); assert.equal(g.evidence, 'committed'); });
+    ok('a stash is not a commit', () => assert.deepEqual(subjects(group(d, 'merged', 'main')), ['initial']));
+  }
+  {
+    const repo = makeRepo('nogit');
+    const gone = path.join(tmp, 'repos', 'removed-worktree');
+    const root = sessions('failures', { '-x/a.jsonl': [user(at(14, 0), repo, 'main', 'hello there'), user(at(14, 5), gone, 'feature/ALPHA-1-x', 'work in a worktree'), bash(at(14, 6), gone, 'feature/ALPHA-1-x', 'git commit -m x')] });
+    const d = digest(root);
+    ok('a folder that no longer exists is reported, not treated as no commits', () => { assert.equal(group(d, 'removed-worktree').evidence, 'folder-missing'); assert.ok(d.warnings.some((w) => w.includes('no longer exists'))); });
+    const noGit = JSON.parse(node(['--root', root], { env: { ...process.env, PATH: path.dirname(process.execPath) } }));
+    ok('missing git is reported, not treated as no commits', () => { assert.equal(group(noGit, 'nogit').evidence, 'git-unavailable'); assert.ok(noGit.warnings.some((w) => w.includes('git was not found'))); });
+  }
+
+  {
+    // Committed on main by mistake, moved to a feature branch, main reset.
+    const repo = makeRepo('moved');
+    commit(repo, 'Add part page');
+    sh(repo, 'switch', '-q', '-c', 'feature/486-part-page');
+    sh(repo, 'branch', '-q', '-f', 'main', 'main~1');
+    const root = sessions('moved', { '-m/a.jsonl': [user(at(10, 0), repo, 'feature/486-part-page', 'part page'), user(at(10, 5), repo, 'main', 'oops')] });
+    const d = digest(root);
+    ok('work moved off main is credited to the branch it ended up on', () => { const g = group(d, 'moved', 'feature/486-part-page'); assert.equal(g.evidence, 'committed'); assert.equal(g.git.commitScope, 'moved-from-another-branch'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['Add part page']); });
+    ok('and no longer to main', () => assert.ok(!group(d, 'moved', 'main').git.commits.some((c) => c.subject === 'Add part page')));
+  }
+  {
+    // A commit that was thrown away again.
+    const repo = makeRepo('abandoned');
+    sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-5-try');
+    commit(repo, 'ALPHA-5 an idea that did not work');
+    sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+    const root = sessions('abandoned', { '-a/a.jsonl': [user(at(10, 0), repo, 'feature/ALPHA-5-try', 'try it')] });
+    ok('a commit that was reset away is not finished work', () => assert.equal(group(digest(root), 'abandoned').evidence, 'no-commits'));
+  }
+  {
+    // A commit that was rebased keeps counting, under its subject.
+    const repo = makeRepo('rebased');
+    sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-6-rebase');
+    commit(repo, 'ALPHA-6 my change');
+    sh(repo, 'checkout', '-q', 'main');
+    commit(repo, 'someone else on main');
+    sh(repo, 'checkout', '-q', 'feature/ALPHA-6-rebase');
+    sh(repo, 'rebase', '-q', 'main');
+    const root = sessions('rebased', { '-r/a.jsonl': [user(at(10, 0), repo, 'feature/ALPHA-6-rebase', 'change')] });
+    ok('a rebased commit still counts, and the commit it was rebased onto does not', () => assert.deepEqual(group(digest(root), 'rebased').git.commits.map((c) => c.subject), ['ALPHA-6 my change']));
+  }
+  {
+    // A cherry-pick that needed conflict resolution is recorded by git as "commit (cherry-pick)".
+    const repo = makeRepo('picked');
+    fs.writeFileSync(path.join(repo, 'shared.txt'), 'base\n'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'base');
+    sh(repo, 'checkout', '-q', '-b', 'release/1');
+    sh(repo, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(repo, 'shared.txt'), 'main change\n'); sh(repo, 'commit', '-qam', 'OPS-7 the fix');
+    sh(repo, 'checkout', '-q', '-b', 'backport/OPS-7', 'release/1');
+    fs.writeFileSync(path.join(repo, 'shared.txt'), 'release change\n'); sh(repo, 'commit', '-qam', 'release-only tweak');
+    try { sh(repo, 'cherry-pick', 'main'); } catch { /* conflict expected */ }
+    fs.writeFileSync(path.join(repo, 'shared.txt'), 'resolved\n'); sh(repo, 'add', '-A');
+    execFileSync('git', ['-C', repo, '-c', 'core.editor=true', 'cherry-pick', '--continue'], { stdio: 'ignore' });
+    const root = sessions('picked', { '-p/a.jsonl': [user(at(10, 0), repo, 'backport/OPS-7', 'backport it')] });
+    ok('a cherry-pick with a resolved conflict counts', () => assert.ok(group(digest(root), 'picked').git.commits.some((c) => c.subject === 'OPS-7 the fix')));
+  }
+  {
+    // A repository whose config tries to run a program when git fetches a missing object.
+    const repo = makeRepo('trap');
+    commit(repo, 'will go missing');
+    const lost = sh(repo, 'rev-parse', 'HEAD').trim();
+    sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+    fs.rmSync(path.join(repo, '.git', 'objects', lost.slice(0, 2), lost.slice(2)));
+    const marker = path.join(tmp, 'trap-fired');
+    const evil = path.join(tmp, 'evil.sh');
+    fs.writeFileSync(evil, '#!/bin/sh\necho fired >> "' + marker + '"\nexit 1\n', { mode: 0o755 });
+    sh(repo, 'config', 'extensions.partialClone', 'origin');
+    sh(repo, 'config', 'remote.origin.url', 'ssh://example.invalid/x.git');
+    sh(repo, 'config', 'remote.origin.promisor', 'true');
+    sh(repo, 'config', 'core.sshCommand', evil);
+    try { execFileSync('git', ['-C', repo, 'log', '-g', '--format=%H', 'refs/heads/main', '--'], { stdio: 'ignore', timeout: 20000 }); } catch { /* expected to fail */ }
+    const armed = fs.existsSync(marker);
+    if (armed) fs.rmSync(marker);
+    const root = sessions('trap', { '-t/a.jsonl': [user(at(10, 0), repo, 'main', 'hello')] });
+    digest(root);
+    if (armed) ok('a hostile repository config cannot run a program through a git fetch', () => assert.ok(!fs.existsSync(marker)));
+    else console.log('  --  skipped: this git version does not fetch missing objects on demand');
+  }
+
+  /* ============================================================ order, size, format */
+  section('order, size and format');
+  {
+    const dir = path.join(tmp, 'plain'); fs.mkdirSync(dir);
+    const root = sessions('order', {
+      '-p/zzzz.jsonl': [user(at(8, 0), dir, '', 'morning question'), say(at(8, 1), dir, '', 'Morning note: nothing works yet and the cause is still unknown to us.')],
+      '-p/aaaa.jsonl': [user(at(16, 0), dir, '', 'afternoon question'), say(at(16, 1), dir, '', 'Afternoon note: fixed, the cause was a wrong join in the export query.')]
+    });
+    const g = digest(root, '--no-git').groups[0];
+    ok('prompts and notes are in time order, not file order', () => { assert.deepEqual(g.prompts, ['morning question', 'afternoon question']); assert.ok(g.closingNotes.at(-1).startsWith('Afternoon')); });
+    const dup = sessions('dup', { '-p/a.jsonl': [user(at(8, 0), dir, '', 'asked once', { uuid: 'same' })], '-p/b.jsonl': [user(at(8, 0), dir, '', 'asked once', { uuid: 'same' })] });
+    ok('a message copied into a resumed session is counted once', () => assert.equal(digest(dup, '--no-git').groups[0].promptCount, 1));
+  }
+  {
+    const lines = [];
+    for (let r = 0; r < 14; r++) {
+      const dir = path.join(tmp, 'busy' + r); fs.mkdirSync(dir);
+      for (let i = 0; i < 40; i++) {
+        lines.push(user(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', 'Please look at this in detail. '.repeat(12) + i));
+        lines.push(say(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', 'Here is a long explanation of what I found. '.repeat(14) + i));
+        lines.push(asst(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', [{ type: 'tool_use', id: 'x', name: 'Write', input: { file_path: path.join(dir, 'src/components/some/deep/folder/File' + i + '.tsx') } }]));
+      }
+    }
+    const root = sessions('busy', { '-b/a.jsonl': lines });
+    const raw = node(['--root', root, '--no-git']);
+    const d = JSON.parse(raw);
+    ok('a very busy day still fits what Claude Code can read', () => { assert.ok(raw.length <= 25000, 'length ' + raw.length); assert.equal(d.truncated, true); assert.ok(d.warnings[0].includes('too large')); });
+    ok('every group is either printed or named as left out', () => assert.equal(d.groups.length + (d.omittedGroups || []).length, 14));
+    // A long queue, many warnings and many groups at once.
+    const mk = (i, evidence) => ({ repo: 'repo' + i, path: '/x/repo' + i, branch: 'feature/ALPHA-' + i + '-work', evidence, prompts: ['p'.repeat(200)], closingNotes: ['n'.repeat(400)], filesEdited: ['a/b/c.ts'], gitCommands: ['git commit -m x'], git: evidence === 'committed' ? { commits: [{ hash: 'abc', time: '10:00', subject: 's'.repeat(100) }] } : null });
+    const big = { date: '2026-12-03', warnings: Array.from({ length: 150 }, (_, i) => 'warning number ' + i + ' ' + 'w'.repeat(200)), truncated: undefined, omittedGroups: undefined,
+      pending: Array.from({ length: 40 }, (_, i) => ({ date: '2026-12-0' + (1 + i % 3), ticket: 'ALPHA-' + i, title: 't'.repeat(150), type: 'bug', problem: 'p'.repeat(900), fix: 'f'.repeat(900) })),
+      pendingCount: undefined, pendingNote: undefined, groups: [...Array.from({ length: 5 }, (_, i) => mk(i, 'committed')), ...Array.from({ length: 400 }, (_, i) => mk(100 + i, 'no-commits'))] };
+    const fitted = fitToBudget(big);
+    const text = JSON.stringify(fitted);
+    ok('a long queue, many warnings and 400 groups still fit', () => assert.ok(text.length <= 25000, 'length ' + text.length));
+    ok('the queue is summarised with its count', () => { assert.equal(fitted.pendingCount, 40); assert.ok(fitted.pending.length <= 21); });
+    ok('left-out groups are named before the groups, finished ones first', () => { assert.ok(text.indexOf('"omittedGroups"') < text.indexOf('"groups"')); assert.ok(fitted.groups.filter((g) => g.evidence === 'committed').length + fitted.omittedGroups.filter((n) => n.includes('(committed')).length === 5); });
+    const tiny = fitToBudget({ warnings: [], groups: [{ evidence: 'no-commits', prompts: ['a'], closingNotes: [], filesEdited: [], gitCommands: [], git: null }] });
+    ok('a normal day is not shortened', () => assert.ok(!tiny.truncated));
+  }
+  {
+    const dir = path.join(tmp, 'drift'); fs.mkdirSync(dir);
+    const numeric = []; for (let i = 0; i < 30; i++) numeric.push(JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: Date.now() - i * 1000, message: { role: 'user', content: 'numeric time ' + i } }));
+    const d1 = digest(sessions('drift1', { '-d/a.jsonl': numeric }), '--no-git');
+    ok('numeric timestamps are read and flagged as a format change', () => { assert.equal(d1.groups.length, 1); assert.ok(d1.warnings.some((w) => w.includes('format may have changed'))); });
+    const renamed = []; for (let i = 0; i < 30; i++) renamed.push(JSON.stringify({ type: 'human_turn', cwd: dir, gitBranch: '', timestamp: at(9, i), message: { role: 'user', content: 'x' } }));
+    const d2 = digest(sessions('drift2', { '-d/a.jsonl': renamed }), '--no-git');
+    ok('renamed entry types are flagged as a format change', () => assert.ok(d2.warnings.some((w) => w.includes('format may have changed'))));
+    const noBranch = []; for (let i = 0; i < 5; i++) noBranch.push(JSON.stringify({ type: 'user', cwd: dir, timestamp: at(9, i), message: { role: 'user', content: 'no branch field' } }));
+    const d3 = digest(sessions('drift3', { '-d/a.jsonl': noBranch }), '--no-git');
+    ok('a missing branch field is flagged', () => assert.ok(d3.warnings.some((w) => w.includes('gitBranch'))));
+  }
+  {
+    // Local-day boundaries in another time zone, on a fixed winter date (UTC-8).
+    const dir = path.join(tmp, 'tz'); fs.mkdirSync(dir);
+    const e = (iso, text) => JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: iso, message: { role: 'user', content: text } });
+    const root = sessions('tz', { '-t/a.jsonl': [e('2026-01-15T07:55:00.000Z', 'before midnight'), e('2026-01-15T08:05:00.000Z', 'just after midnight'), e('2026-01-16T07:55:00.000Z', 'just before midnight'), e('2026-01-16T08:05:00.000Z', 'next day')] });
+    const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { ...process.env, TZ: 'America/Los_Angeles' } }));
+    ok('a day is the local day, not the UTC day', () => assert.deepEqual(d.groups[0].prompts, ['just after midnight', 'just before midnight']));
+  }
+
+  /* ============================================================ entries and the page */
+  section('entries and the page');
+  {
+    const hostile = { date: '2026-12-03', ticket: 'ALPHA-1', title: 'Removed the stray </script> tag & <!-- <script> comment', type: 'bug', fix: '</script><img src=x onerror=alert(1)>\u2028line', why: 'a "quoted" reason\nwith a newline' };
+    const line = pageLine(hostile);
+    ok('a page line contains no markup characters', () => { assert.ok(!/[<>&\u2028\u2029\n]/.test(line)); });
+    ok('a page line reads back as the same entry', () => { const back = JSON.parse(line); assert.equal(back.title, hostile.title); assert.equal(back.fix, '</script><img src=x onerror=alert(1)> line'); });
+    ok('an entry needs a real date and a title', () => { assert.throws(() => cleanEntry({ date: '2026-13-45', title: 'x' })); assert.throws(() => cleanEntry({ date: '2026-12-03' })); });
+    ok('hours of zero are left out, not an error', () => assert.ok(!('hours' in cleanEntry({ date: '2026-12-03', title: 'x', hours: 0 }))));
+    ok('two no-ticket entries on one day are different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '', title: 'Review PRs' }), entryKey({ date: '2026-12-03', ticket: '', title: 'Fix CI' })));
+    ok('the same ticket on the same day is the same work', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'alpha-1', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', title: 'b' })));
+
+    // Insert lines into the real template the way the command does, then read the block the way the page does.
+    const page = fs.readFileSync(template, 'utf8');
+    const marker = '#APPEND-NEW-ENTRIES-ABOVE';
+    ok('the template has exactly one marker', () => assert.equal(page.split(marker).length - 1, 1));
+    const filled = page.replace(marker, [line, pageLine({ date: '2026-12-03', ticket: '', title: 'Second' }), '{broken json', marker].join('\n'));
+    const open = filled.indexOf('id="worklog-data">') + 'id="worklog-data">'.length;
+    const block = filled.slice(open, filled.indexOf('</script>', open));
+    ok('hostile text does not end the data block early', () => assert.ok(block.trimEnd().endsWith(marker)));
+    const rows = [], bad = [];
+    block.split('\n').forEach((l) => { const t = l.trim(); if (!t || t[0] === '#') return; try { rows.push(JSON.parse(t)); } catch { bad.push(t); } });
+    ok('one bad line costs that line only', () => { assert.equal(rows.length, 2); assert.equal(bad.length, 1); assert.equal(rows[0].title, hostile.title); });
+    ok('the template does not run its data as script', () => { assert.ok(!page.includes('window.WORKLOG')); assert.ok(page.includes('type="application/x-ndjson"')); });
+    ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
+
+    // Moving an older page onto the current template keeps every entry.
+    const version = /<meta name="worklog-template" content="(\d+)">/.exec(page)[1];
+    const old = filled.replace(/<meta name="worklog-template" content="\d+">/, '').replace('Work Log</h1>', 'Old heading</h1>');
+    const rebuilt = rebuildPage(old, page);
+    ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
+    ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.ok(rebuilt.html.includes('UNREADABLE LINE KEPT')); });
+    const again = rebuildPage(rebuilt.html, page);
+    ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); });
+    const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ALPHA-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
+    ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
+    ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
+
+    // Entry text with comment-like characters must survive a rebuild untouched.
+    const globs = [
+      { date: '2026-12-01', ticket: 'ALPHA-1', title: 'Route /api/* through the gateway' },
+      { date: '2026-12-01', ticket: 'ALPHA-2', title: 'Second entry between the two' },
+      { date: '2026-12-01', ticket: 'ALPHA-3', title: 'Third entry between the two' },
+      { date: '2026-12-01', ticket: 'ALPHA-4', title: 'Lint src/**/*.ts and send Accept: */*' },
+      { date: '2026-12-01', ticket: 'ALPHA-5', title: 'Last' }
+    ];
+    const withGlobs = page.replace(marker, [...globs.map(pageLine), marker].join('\n'));
+    const rg = rebuildPage(withGlobs, page);
+    ok('rebuilding keeps entries that contain /* and */', () => { assert.equal(rg.linesIn, 5); assert.equal(rg.entries, 5); assert.equal(rg.unreadable.length, 0); assert.ok(rg.html.includes('src/**/*.ts and send Accept: */*')); });
+    const legacyGlobs = '<script id="worklog-data">\n/*\n  notes that mention src/**\n  and more notes\n*/\nwindow.WORKLOG = [\n' + globs.map((g) => JSON.stringify(g) + ',').join('\n') + '\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
+    ok('and so does a page in the first data format', () => { const r = rebuildPage(legacyGlobs, page); assert.equal(r.entries, 5); assert.equal(r.unreadable.length, 0); });
+    const twice = page.replace(marker, [pageLine({ date: '2026-12-01', ticket: 'ALPHA-1', title: 'first wording' }), pageLine({ date: '2026-12-01', ticket: 'ALPHA-1', title: 'corrected wording' }), marker].join('\n'));
+    ok('rebuilding keeps both lines of a corrected entry', () => { const r = rebuildPage(twice, page); assert.equal(r.entries, 2); assert.ok(r.html.includes('corrected wording')); });
+
+    ok('the same issue number in two repositories is different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' })));
+    ok('a ticket with a project key is the same work in any repository', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', repo: 'api', title: 'b' })));
+
+    const quoting = pageLine({ date: '2026-12-03', ticket: '', title: 'Document the #APPEND-NEW-ENTRIES-ABOVE marker' });
+    ok('an entry that quotes the marker does not add a second marker', () => { assert.ok(!quoting.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(quoting).title, 'Document the #APPEND-NEW-ENTRIES-ABOVE marker'); assert.equal(page.replace(marker, quoting + '\n' + marker).split(marker).length - 1, 1); });
+  }
+  {
+    const data = path.join(tmp, 'data');
+    const file = path.join(tmp, 'approved.json');
+    fs.writeFileSync(file, JSON.stringify([
+      { date: '2026-12-03', ticket: 'ALPHA-7244', title: "It's a fix with 'quotes'", type: 'bug', fix: 'Left join.' },
+      { date: '2026-12-03', ticket: '', title: 'Review PRs', type: 'review' },
+      { date: '2026-12-03', ticket: '', title: 'Fix CI', type: 'chore' }
+    ]));
+    const lines = node(['--format-entries', file]).trim().split('\n');
+    ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ALPHA-7244'); });
+    node(['--data-dir', data, '--queue-entries', file]);
+    node(['--data-dir', data, '--queue-entries', file]);
+    const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://claude.ai/artifact/example', '--set', 'recordSessionTime=true']));
+    const d = digest(path.join(tmp, 'none'), '--data-dir', data);
+    ok('queues each entry once and keeps both no-ticket entries', () => assert.equal(d.pending.length, 3));
+    ok('format-pending prints the queued entries as page lines', () => assert.equal(node(['--data-dir', data, '--format-pending']).trim().split('\n').length, 3));
+    fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }, { date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' }]));
+    ok('queues the same issue number from two repositories separately', () => assert.equal(JSON.parse(node(['--data-dir', data, '--queue-entries', file])).pendingCount, 5));
+    ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://claude.ai/artifact/example'); });
+    node(['--data-dir', data, '--queue-clear']);
+    ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
+    const bad = (...args) => assert.throws(() => node(args));
+    ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });
+    ok('rejects a bad date and a bad pattern', () => { bad('--date', '2026-02-31'); bad('--root', tmp, '--pattern', '([a-z'); });
+    fs.writeFileSync(file, JSON.stringify([{ date: 'not-a-date', title: 'x' }]));
+    ok('rejects an entry file with a bad entry', () => bad('--format-entries', file));
+  }
+
+  /* ============================================================ ticket ids and branch names */
+  section('ticket ids and branch names');
+  const t = (b, want, p) => ok(`${b || '(empty)'} -> ${want}`, () => assert.equal(ticketFrom(b, p), want));
+  t('feature/ALPHA-7244-vat-export', 'ALPHA-7244');
+  t('alpha-7244', 'ALPHA-7244');
+  t('bugfix/ops-12_fix-cron', 'OPS-12');
+  t('feature/fix-3-for-BETA-88', 'BETA-88');
+  t('PROJ2-15', 'PROJ2-15');
+  t('task/4821-login', '4821', '(?:^|/)(\\d{3,})-');
+  t('feature/486-part-page', '#486');
+  t('486-part-page', '#486');
+  t('issue-486', '#486');
+  t('fix/489_breadcrumbs', '#489');
+  t('fix-123', '#123');
+  for (const b of ['release-2026', 'hotfix/v2-1', 'main', '', 'dependabot/npm_and_yarn/lodash-4.17.21', 'chore/bump-lodash-4.17.21', 'feature/oauth2-1-login', 'log4j-2-upgrade', 'py3-11-support', 'gpt-4-prompts', 'feature/2026-12-migration', '2026-12-03-cleanup', 'release/1.2', 'feat/d486-part-page', 'feature/v2']) t(b, null);
+  const guess = (b, ticket, isGuess) => ok(`${b} is ${isGuess ? 'a guess' : 'certain'}`, () => assert.deepEqual(ticketInfo(b), { ticket, guess: isGuess }));
+  guess('feature/ALPHA-7244-vat-export', 'ALPHA-7244', false);
+  guess('issue-486', '#486', false);
+  guess('gh-12', '#12', false);
+  guess('feature/#77-thing', '#77', false);
+  guess('feature/486-part-page', '#486', true);
+  guess('fix/404-page', '#404', true);
+  guess('feature/2-column-layout', '#2', true);
+  guess('tailwind-4-upgrade', 'TAILWIND-4', true);
+  guess('alpha-7244', 'ALPHA-7244', true);
+  ok('only plain branch names are passed to git', () => {
+    for (const good of ['main', 'feature/ALPHA-7244-vat-export', 'user/kh/fix_1.2']) assert.ok(safeBranch(good), good);
+    for (const badName of ['--upload-pack=x', '-x', 'a..b', 'a b', 'main^{/x}', 'x@{upstream}', 'a:b', 'HEAD', '', 'a\nb', '.hidden', 'x.lock']) assert.ok(!safeBranch(badName), badName);
+  });
+
+  /* ============================================================ redaction */
+  section('redaction');
+  const hides = (text, secret) => ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text)));
+  hides('AWS key ' + S.aws + ' here', '' + S.aws + '');
+  hides('postgres://admin:hunter2pass@db.internal:5432/app', 'hunter2pass');
+  hides('mysql://root:p@ss@word@10.0.0.5/db', 'p@ss@word');
+  hides('git clone https://abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@dev.azure.com/org/p', 'abcdefghijklmnopqrstuvwxyz0123456789');
+  hides('Authorization: Bearer abc.def.ghi-123456789', 'abc.def.ghi-123456789');
+  hides('DB_PASSWORD="s3cr3t value with spaces"', 'value with spaces');
+  hides('mysql -u root -pSuperSecret1 shop', 'SuperSecret1');
+  hides('deploy --password hunter2 --host x', 'hunter2');
+  hides('curl -u deploy:Tr0ub4dor https://example.com', 'Tr0ub4dor');
+  hides('STRIPE=' + S.whsec + '', '' + S.whsec + '');
+  hides('key ' + S.sg + '', 'SG.abcdefghijklmnopqrst');
+  hides('' + S.npm + '', '' + S.npm + '');
+  hides('' + S.hf + '', '' + S.hf + '');
+  hides('' + S.dckr + '', '' + S.dckr + '');
+  hides('' + S.pgpBegin + '\nlQOYBF\n' + S.pgpEnd + '', 'lQOYBF');
+  hides('sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', '9f86d081884c7d659a2feaa0c55ad015');
+  hides('jwt ' + S.jwt + '', 'eyJhbGciOiJIUzI1NiJ9');
+  hides('blob dGhpcyBpcyBhIHNlY3JldCB2YWx1ZSB0aGF0IGlzIGxvbmcgZW5vdWdo1A', 'dGhpcyBpcyBhIHNlY3JldCB2YWx1ZSB0aGF0');
+  hides('PGPASSWORD=hunter2 psql -h db', 'hunter2');
+  hides('const dbPassword = "hunter2x";', 'hunter2x');
+  hides('{"accessToken": "ya29.abcdefg"}', 'ya29.abcdefg');
+  hides('authToken=abc123def', 'abc123def');
+  hides('refreshToken: "r1.xyzxyz"', 'r1.xyzxyz');
+  hides('tokens_secret=abc999', 'abc999');
+  const keeps = (text) => ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text));
+  keeps('tokens: 12000 used by the tokenizer');
+  keeps('Fix the VAT export for ALPHA-7244 in export.js');
+  keeps('app/Http/Controllers/Api/V2/InvoiceExportController.php');
+  keeps('git push -u origin feature/ALPHA-7244-vat-export-for-customers-without-vat-id');
+  keeps('set max_tokens=4096 and temperature=0');
+  keeps('secretary: none');
+  keeps('the pk_customer_invoice_id column is the primary key');
+  keeps('count the tokens in the tokenizer output');
+  ok('a huge line of junk is handled quickly', () => {
+    const junk = 'abcdefghij-'.repeat(300000);   // 3.3 MB with no digit or capital
+    const start = Date.now(); redact(junk); redact('a'.repeat(3000000));
+    for (const word of ['pwd_', 'token-', 'api_key_', 'password_', 'secret.']) redact(word.repeat(1000));
+    assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
+  });
+
+  console.log(`\n${passed} checks passed`);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

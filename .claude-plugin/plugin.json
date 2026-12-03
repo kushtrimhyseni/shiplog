@@ -1,0 +1,22 @@
+{
+  "name": "worklog",
+  "displayName": "Work Log",
+  "description": "End-of-day ticket log: reads the day's Claude Code sessions and git history on this machine, drafts one entry per finished ticket, and posts the approved ones to a Work Log artifact with charts.",
+  "author": {
+    "name": "Kushtrim Hyseni",
+    "url": "https://github.com/kushtrimhyseni"
+  },
+  "homepage": "https://github.com/kushtrimhyseni/worklog",
+  "repository": "https://github.com/kushtrimhyseni/worklog",
+  "documentationUrl": "https://github.com/kushtrimhyseni/worklog#readme",
+  "supportUrl": "https://github.com/kushtrimhyseni/worklog/issues",
+  "privacyPolicyUrl": "https://github.com/kushtrimhyseni/worklog/blob/main/PRIVACY.md",
+  "license": "MIT",
+  "keywords": [
+    "worklog",
+    "tickets",
+    "standup",
+    "artifact",
+    "daily-log"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "kushtrimhyseni",
+  "description": "Claude Code plugins by Kushtrim Hyseni.",
+  "owner": {
+    "name": "Kushtrim Hyseni"
+  },
+  "plugins": [
+    {
+      "name": "worklog",
+      "source": "./",
+      "description": "End-of-day ticket log from your Claude Code sessions and git history, posted to a Work Log artifact."
+    }
+  ]
+}

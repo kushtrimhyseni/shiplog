@@ -1,0 +1,176 @@
+# worklog
+
+A Claude Code plugin that writes your ticket log for you. At the end of the day
+you run one command. It reads that day's Claude Code sessions and git history on
+your machine, drafts one entry per finished ticket (what the problem was, what
+fixed it, and why), shows you the draft, and posts the entries you approve to a
+private Work Log artifact on claude.ai with a day-by-day log and charts.
+
+```text
+/worklog:today
+/worklog:today yesterday
+/worklog:today 2026-12-03
+```
+
+## What counts as finished
+
+A conversation about a ticket is not a finished ticket, so the plugin looks for
+evidence:
+
+- The ticket id comes from the branch name: `feature/ALPHA-7244-vat-export`
+  gives `ALPHA-7244`, and an issue number such as `feature/486-part-page`
+  gives `#486`.
+- A branch counts as finished work when you made commits on it that day, on
+  that machine. The plugin reads this from git's own local history (the
+  reflog), so commits that arrived through a merge, a pull or a rebase onto
+  another branch are not counted as yours, and neither is a stash.
+- A branch that is fully pushed is marked as such.
+- Work with no commits is listed separately and not logged unless you say so.
+- Work on `main`, or on a branch with no id, is offered with a question about
+  its ticket.
+- If git is missing, or a folder no longer exists, the plugin says so. It does
+  not report that as "nothing was committed".
+
+Nothing is posted until you approve the draft.
+
+## Requirements
+
+- Claude Code, signed in with a claude.ai account (`/login`). Artifacts are not
+  available to sessions that use an API key or a cloud provider.
+- Node.js 18 or later.
+- git, for the commit checks.
+
+If artifacts are unavailable in a session, approved entries are queued on the
+machine and offered again on the next run.
+
+## Install
+
+To try it for one session from a clone:
+
+```bash
+git clone https://github.com/kushtrimhyseni/worklog.git
+claude --plugin-dir ./worklog
+```
+
+From the marketplace in this repository:
+
+```bash
+claude plugin marketplace add kushtrimhyseni/worklog
+claude plugin install worklog@kushtrimhyseni
+```
+
+To pick up a new version later, run `claude plugin update worklog@kushtrimhyseni`.
+
+On the first run the command asks whether to create a new Work Log artifact from
+the bundled template or to use one you already have. The artifact is created in
+your own claude.ai account and is private to you. The plugin's author has no
+access to it.
+
+## What the plugin runs
+
+The plugin has one command and no hooks, MCP servers or background processes.
+When you run `/worklog:today`, Claude runs the bundled script
+`scripts/digest.mjs` with Node.js. The script reads local files and runs
+read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
+`config --get`). It never changes a repository, never contacts the network and
+installs nothing. After you approve the draft, Claude publishes the approved
+entries to your own Work Log artifact with Claude Code's artifact tool. See
+[PRIVACY.md](PRIVACY.md).
+
+## What it reads, and what leaves your machine
+
+`scripts/digest.mjs` reads the session files Claude Code keeps under
+`~/.claude/projects/` and runs read-only git commands in the repositories those
+sessions touched. It has no network code and no dependencies.
+
+Those session files hold everything from your sessions, including anything a
+tool printed. The script passes Claude a reduced summary only:
+
+- your own prompts, cut to 240 characters each
+- the last two notes Claude wrote per branch
+- git commands that were run and the subjects of that day's commits
+- names of edited files, branch names and repository folder names
+
+The prompts, notes, commands, commit subjects and file names go through secret
+redaction: common API key and token formats, passwords in `key=value` form and
+on command lines, credentials in URLs, private keys, and long random strings.
+Branch names and folder names are passed as they are. The whole summary is
+capped at about 24,000 characters.
+
+Redaction is best effort and will miss things. Read the draft before you
+approve it. What you approve is published to your artifact, which is private
+until you share it. Check that your employer allows ticket details to be kept
+there.
+
+Entry text is escaped before it is written into the page, so text such as
+`</script>` in an entry cannot break the Work Log or run in it.
+
+To see what the script finds without any content, run:
+
+```bash
+node scripts/digest.mjs --inspect
+```
+
+## Limits
+
+- It sees Claude Code sessions on the machine where you run it, and commits
+  made on that machine. Run it on each machine you worked on; entries with the
+  same date and ticket are not posted twice.
+- It cannot see work done outside Claude Code. Add reviews, meetings and manual
+  commits by telling Claude when it shows the draft.
+- Claude Code deletes session files after 30 days by default, so older days
+  cannot be rebuilt.
+- The session file format is not documented and may change. The command warns
+  when the files do not look as expected; run `--inspect` and open an issue
+  with the field names it prints.
+- Ticket ids are read from branch names. An id that is only a guess, such as
+  `#404` from `fix/404-page`, is shown to you for confirmation. Set
+  `ticketPattern` if your ids do not look like `ALPHA-1234` or `#486`.
+- The page is a copy of the template taken when your Work Log was created.
+  When a plugin update changes the template, the command offers to move your
+  entries onto the new one.
+- The log lives inside one page. At about 500 bytes an entry, it reaches 1 MB
+  after roughly 2,000 entries. Start a new Work Log artifact each year if you
+  log heavily.
+- The charts count tickets, not time. `hours` is recorded only when you state
+  it, or when you turn on `recordSessionTime`, which measures activity in
+  Claude Code and not time worked. Such entries are labelled "in session".
+- Tested on Linux with Node 22. macOS, Windows and Node 18 are expected to work
+  but have not been run.
+
+## Settings
+
+Ask Claude to change a setting, or run the script yourself:
+
+```bash
+node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/)(\d{3,})-'
+```
+
+| Setting | Meaning |
+| :-- | :-- |
+| `artifact` | Address of your Work Log artifact |
+| `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ALPHA-1234`. The first capture group is used if there is one |
+| `recordSessionTime` | `true` to fill `hours` from session activity |
+
+## Development
+
+```bash
+node tests/run.mjs          # builds throwaway repositories and session folders, then checks the digest
+claude plugin validate .
+```
+
+Layout:
+
+```text
+.claude-plugin/plugin.json        manifest
+.claude-plugin/marketplace.json   lets the repository be added as a marketplace
+skills/today/SKILL.md             the /worklog:today command
+scripts/digest.mjs                reads sessions and git, prints redacted JSON
+templates/work-log.html           the Work Log artifact page
+PRIVACY.md                        privacy policy
+tests/run.mjs                     tests
+```
+
+## Licence
+
+MIT

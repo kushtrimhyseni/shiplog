@@ -1,0 +1,72 @@
+# Privacy policy for the worklog plugin
+
+Last updated: 3 December 2026
+
+The worklog plugin runs entirely on your computer and inside your own Claude
+Code session. Its author runs no server, receives no data from the plugin, and
+has no access to your Work Log.
+
+## What the plugin reads
+
+When you run `/worklog:today`, a script bundled with the plugin
+(`scripts/digest.mjs`) reads, on the computer where you run it:
+
+- the Claude Code session files for the chosen day, under
+  `~/.claude/projects/`. These files can contain anything that appeared in your
+  sessions, including personal data and secrets
+- the git history of the repositories those sessions touched, using read-only
+  git commands
+- its own settings file and its queue of approved entries
+
+The script has no network code. It does not read any other file.
+
+## What reaches Claude
+
+The script prints a reduced summary, which becomes part of your Claude Code
+conversation in the same way as any other command output:
+
+- your own prompts from that day, shortened to 240 characters each
+- the last two notes Claude wrote for each branch
+- the git commands that were run and the subjects of that day's commits
+- the names of edited files, branches and repository folders
+
+Prompts, notes, commands, commit subjects and file names are passed through
+automatic redaction of common secret formats before they are printed.
+Redaction is best effort and can miss a secret or a piece of personal data.
+
+How Anthropic handles the content of your conversations is governed by your
+agreement with Anthropic, not by this policy.
+
+## What is stored, and where
+
+- **On your computer:** a settings file holding the address of your Work Log
+  and your preferences, and a queue of entries you approved that could not be
+  posted yet. Both are in the plugin's data folder under
+  `~/.claude/plugins/data/` and are removed when you uninstall the plugin.
+- **In your claude.ai account:** the entries you approve are published to a
+  Work Log artifact that you own. It is private to you unless you choose to
+  share it. Each entry holds a date, a ticket id, a repository name, a title,
+  and short descriptions of the problem, the fix and the reason.
+
+Nothing is posted without your approval of the draft in the conversation.
+
+## What is sent to anyone else
+
+Nothing. The plugin does not send data to its author or to any third party,
+and it includes no analytics or telemetry.
+
+## Your control
+
+- Review and edit every entry before it is posted.
+- Delete entries by editing your Work Log artifact, or delete the artifact.
+- Uninstall the plugin to remove its settings and queue.
+
+## Your responsibility
+
+Session files and ticket descriptions can contain your employer's or your
+clients' confidential information. Check that you are allowed to keep such
+details in your claude.ai account before you post them.
+
+## Contact
+
+Questions and reports: https://github.com/kushtrimhyseni/worklog/issues

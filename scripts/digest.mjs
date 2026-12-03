@@ -1,0 +1,1005 @@
+#!/usr/bin/env node
+/**
+ * worklog digest
+ *
+ * Reads one day of Claude Code session files on this machine and prints a
+ * compact, redacted JSON summary grouped by repository and branch. It has no
+ * network code and never changes a repository: the only git commands it runs
+ * are read-only (rev-parse, log, rev-list, for-each-ref, config --get).
+ *
+ * Usage:
+ *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
+ *                   [--root DIR] [--pattern REGEX] [--no-git]
+ *   node digest.mjs --inspect [--date ...]          field names only, no content
+ *   node digest.mjs --data-dir DIR --set key=value
+ *   node digest.mjs --format-entries FILE           print page-safe lines for approved entries
+ *   node digest.mjs --data-dir DIR --queue-entries FILE
+ *   node digest.mjs --data-dir DIR --format-pending
+ *   node digest.mjs --data-dir DIR --queue-clear
+ *   node digest.mjs --template-version
+ *   node digest.mjs --rebuild-page PAGE.html --out NEW.html
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const IDLE_GAP_MS = 5 * 60 * 1000;      // a gap longer than this is not counted as active time
+const REDACT_INPUT_CHARS = 4000;        // text is cut to this before redaction, so no pattern sees a huge input
+const OUTPUT_BUDGET = 24000;            // Claude Code's Bash tool returns about 30,000 characters
+const LIMITS = { prompts: 10, promptChars: 240, notes: 2, noteChars: 500, files: 20, gitCommands: 10, commits: 20 };
+
+/* ---------------------------------------------------------------- args */
+
+function parseArgs(argv) {
+  const out = { date: 'today', git: true, inspect: false, set: [], queueClear: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) fail(`Missing value for ${a}`);
+      return argv[++i];
+    };
+    if (a === '--date') out.date = next();
+    else if (a === '--root') out.root = next();
+    else if (a === '--data-dir') out.dataDir = next();
+    else if (a === '--pattern') out.pattern = next();
+    else if (a === '--no-git') out.git = false;
+    else if (a === '--inspect') out.inspect = true;
+    else if (a === '--set') out.set.push(next());
+    else if (a === '--format-entries') out.formatEntries = next();
+    else if (a === '--queue-entries') out.queueEntries = next();
+    else if (a === '--queue-clear') out.queueClear = true;
+    else if (a === '--format-pending') out.formatPending = true;
+    else if (a === '--rebuild-page') out.rebuildPage = next();
+    else if (a === '--out') out.out = next();
+    else if (a === '--template-version') out.templateVersion = true;
+    else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
+    else fail(`Unknown option ${a}. Run with --help.`);
+  }
+  return out;
+}
+
+function printHelp() {
+  process.stdout.write([
+    'worklog digest: summarise one day of Claude Code sessions on this machine.',
+    '',
+    '  --date today|yesterday|YYYY-MM-DD   day to read, in local time (default today)',
+    '  --data-dir DIR                      where config.json and pending.jsonl live',
+    '  --root DIR                          session folder (default ~/.claude/projects)',
+    '  --pattern REGEX                     ticket id pattern, overrides config',
+    '  --no-git                            skip the git checks',
+    '  --inspect                           print field names found, no content',
+    '  --set key=value                     save a config value and exit',
+    '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
+    '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
+    '  --format-pending                    print one page-safe line per queued entry and exit',
+    '  --queue-clear                       empty the queue and exit',
+    '  --template-version                  print the version of the bundled page template and exit',
+    '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
+    '',
+    'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
+    ''
+  ].join('\n'));
+}
+
+function fail(msg) {
+  process.stderr.write(`worklog: ${msg}\n`);
+  process.exit(2);
+}
+
+/* ---------------------------------------------------------------- dates */
+
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+function realDate(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+}
+
+function resolveDay(arg) {
+  const now = new Date();
+  let d;
+  if (!arg || arg === 'today') d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  else if (arg === 'yesterday') d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  else {
+    d = realDate(arg);
+    if (!d) fail(`--date must be today, yesterday or a real date as YYYY-MM-DD, got "${arg}"`);
+  }
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  return { start: d, end, label: ymd(d) };
+}
+
+function toDate(value) {
+  if (typeof value === 'string') { const d = new Date(value); return Number.isNaN(d.getTime()) ? null : d; }
+  if (typeof value === 'number' && Number.isFinite(value)) return new Date(value < 1e12 ? value * 1000 : value);
+  return null;
+}
+
+/* ---------------------------------------------------------------- config and queue */
+
+const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean' };
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+function loadConfig(dataDir) {
+  if (!dataDir) return {};
+  const cfg = readJson(path.join(dataDir, 'config.json'), {});
+  const out = {};
+  if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
+    for (const k of Object.keys(CONFIG_KEYS)) if (Object.hasOwn(cfg, k)) out[k] = cfg[k];
+  }
+  return out;
+}
+
+function checkPattern(text, label) {
+  try { new RegExp(text, 'i'); } catch (e) { fail(`${label} is not a valid regular expression: ${e.message}`); }
+}
+
+function saveSetting(dataDir, pair) {
+  if (!dataDir) fail('--set needs --data-dir');
+  const eq = pair.indexOf('=');
+  if (eq < 1) fail(`--set expects key=value, got "${pair}"`);
+  const key = pair.slice(0, eq);
+  const raw = pair.slice(eq + 1);
+  if (!Object.hasOwn(CONFIG_KEYS, key)) fail(`Unknown setting "${key}". Known settings: ${Object.keys(CONFIG_KEYS).join(', ')}`);
+  let value = raw;
+  if (CONFIG_KEYS[key] === 'boolean') {
+    if (raw !== 'true' && raw !== 'false') fail(`${key} must be true or false`);
+    value = raw === 'true';
+  }
+  if (key === 'ticketPattern' && raw) checkPattern(raw, 'ticketPattern');
+  const cfg = loadConfig(dataDir);
+  if (raw === '') delete cfg[key]; else cfg[key] = value;
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+  return cfg;
+}
+
+/* ---------------------------------------------------------------- entries */
+
+const ENTRY_TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
+const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fix: 1200, why: 1200 };
+
+export function cleanEntry(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('An entry must be a JSON object');
+  if (!realDate(obj.date)) throw new Error(`An entry needs a real date as YYYY-MM-DD, got "${obj.date}"`);
+  const out = { date: String(obj.date), ticket: '' };
+  for (const [f, max] of Object.entries(TEXT_FIELDS)) {
+    if (obj[f] === undefined || obj[f] === null) continue;
+    // eslint-disable-next-line no-control-regex
+    const text = String(obj[f]).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text || f === 'ticket') out[f] = text.slice(0, max);
+  }
+  if (!out.title) throw new Error('An entry needs a title');
+  const type = String(obj.type ?? '').toLowerCase();
+  out.type = ENTRY_TYPES.includes(type) ? type : 'other';
+  const h = Number(obj.hours);
+  if (obj.hours !== undefined && obj.hours !== null && obj.hours !== '' && Number.isFinite(h) && h > 0) out.hours = Math.round(h * 100) / 100;
+  if (out.hours !== undefined && obj.hoursSource === 'session') out.hoursSource = 'session';
+  const ordered = {};
+  for (const k of ['date', 'ticket', 'repo', 'title', 'type', 'problem', 'fix', 'why', 'hours', 'hoursSource']) if (out[k] !== undefined) ordered[k] = out[k];
+  return ordered;
+}
+
+/** Two entries are the same work when they share a date and a ticket (and a repository, for issue numbers), or a date and a title when there is no ticket. */
+export function entryKey(e) {
+  const ticket = String(e.ticket ?? '').trim().toUpperCase();
+  if (!ticket) return `${e.date}|n:${String(e.title ?? '').trim().toLowerCase()}`;
+  // An issue number such as #12 is only unique inside its repository.
+  const repo = ticket.startsWith('#') ? '@' + String(e.repo ?? '').trim().toLowerCase() : '';
+  return `${e.date}|t:${ticket}${repo}`;
+}
+
+/**
+ * One line for the page's data block. The block sits inside a <script> element,
+ * so every character that could end the element or start markup is escaped.
+ */
+export function pageLine(entry) {
+  return JSON.stringify(cleanEntry(entry))
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+    // An entry that quotes the marker must not look like a second marker to whoever posts next.
+    .replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND\\u002dNEW-ENTRIES-ABOVE');
+}
+
+const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
+const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
+
+/** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
+function dataLines(html) {
+  const open = /<script[^>]*\bid="worklog-data"[^>]*>/.exec(html);
+  if (!open) return null;
+  const start = open.index + open[0].length;
+  const end = html.indexOf('</script>', start);
+  if (end < 0) return null;
+  const before = html.slice(0, start).split('\n').length;
+  const block = html.slice(start, end);
+  // The first page format wrapped the entries in a script array with a comment block above it.
+  const legacy = /^\s*window\.WORKLOG\s*=\s*\[\s*$/m.test(block);
+  const out = [];
+  let inComment = false;
+  block.split('\n').forEach((raw, i) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (legacy) {
+      // Only whole comment lines are skipped. A line holding an entry is never touched, whatever its text contains.
+      if (inComment) { if (text.endsWith('*/')) inComment = false; return; }
+      if (text.startsWith('/*') && !text.startsWith('{')) { if (!text.endsWith('*/')) inComment = true; return; }
+      if (/^(?:window\.WORKLOG\s*=\s*\[|\];?|\*\/)$/.test(text)) return;
+    } else if (text.startsWith('#')) return;
+    out.push({ n: before + i, text });
+  });
+  return out;
+}
+
+/** Put the entries of an existing Work Log page onto the bundled template. Every entry line is carried over. */
+export function rebuildPage(oldHtml, templateHtml) {
+  const lines = dataLines(oldHtml);
+  if (lines === null) throw new Error('This page has no Work Log data block');
+  if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
+  const kept = [], unreadable = [];
+  let entries = 0;
+  for (const l of lines) {
+    let entry = null;
+    try { entry = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { entry = null; }
+    if (entry) { kept.push(pageLine(entry)); entries++; continue; }
+    unreadable.push(l.n);
+    // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
+    kept.push('# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + l.text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE'));
+  }
+  const html = templateHtml.replace(MARKER, () => [...kept, MARKER].join('\n'));
+  return { html, linesIn: lines.length, entries, unreadable, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
+}
+
+function readEntriesFile(file) {
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Could not read entries from ${file}: ${e.message}`); }
+  const list = Array.isArray(data) ? data : [data];
+  if (!list.length) fail(`${file} holds no entries`);
+  return list.map((e, i) => {
+    try { return cleanEntry(e); } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
+  });
+}
+
+function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
+
+function readPending(dataDir) {
+  if (!dataDir) return [];
+  let text;
+  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return []; }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(cleanEntry(JSON.parse(line))); } catch { /* skip a damaged line */ }
+  }
+  return out;
+}
+
+function queueEntries(dataDir, entries) {
+  if (!dataDir) fail('--queue-entries needs --data-dir');
+  const existing = readPending(dataDir);
+  const seen = new Set(existing.map(entryKey));
+  const fresh = [];
+  for (const e of entries) {
+    if (seen.has(entryKey(e))) continue;
+    seen.add(entryKey(e));
+    fresh.push(e);
+  }
+  if (fresh.length) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.appendFileSync(pendingFile(dataDir), fresh.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  }
+  return existing.length + fresh.length;
+}
+
+/* ---------------------------------------------------------------- redaction */
+
+const TRIVIAL_VALUE = /^["']?(?:true|false|null|none|undefined|yes|no|\d{1,6})["']?$/i;
+
+// Runs of token-like characters. A run is hidden only when one unbroken piece of it
+// looks random, so file paths and branch names survive.
+function hideIfRandom(run) {
+  for (const piece of run.split(/[/_.=-]+/)) {
+    if (piece.length >= 24 && /\d/.test(piece) && /[a-z]/.test(piece) && /[A-Z]/.test(piece)) return '[redacted]';
+  }
+  return run;
+}
+
+const SECRET_WORDS = ['password', 'passwd', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
+
+// "accessToken", "DB_PASSWORD" and "token" name a secret. "tokens", "tokenizer" and "secretary" do not:
+// there the word runs on in lower case.
+function isSecretKey(key) {
+  const lower = key.toLowerCase();
+  for (const word of SECRET_WORDS) {
+    for (let i = lower.indexOf(word); i >= 0; i = lower.indexOf(word, i + 1)) {
+      const next = key.charAt(i + word.length);
+      if (!(next >= 'a' && next <= 'z')) return true;
+    }
+  }
+  return false;
+}
+
+const SECRET_RULES = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[redacted key]'],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}/g, '[redacted]'],
+  [/\bwhsec_[A-Za-z0-9]{16,}/g, '[redacted]'],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '[redacted]'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '[redacted]'],
+  [/\bglpat-[A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\bnpm_[A-Za-z0-9]{20,}/g, '[redacted]'],
+  [/\bdckr_pat_[A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\bhf_[A-Za-z0-9]{20,}/g, '[redacted]'],
+  [/\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, '[redacted]'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted]'],
+  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[redacted]'],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, '[redacted]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '[redacted]'],
+  // user:password@host, where the password may itself contain @
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@]+:[^\s/]*@/gi, '$1[redacted]@'],
+  // a bare token before @host, as in https://TOKEN@dev.azure.com
+  [/\b(https?:\/\/)[^\s/:@]{16,}@/gi, '$1[redacted]@'],
+  [/\b(authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s"',;]+/gi, '$1[redacted]'],
+  [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[redacted]'],
+  // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass
+  [/(\s--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
+  [/(\bmysql(?:dump|admin|import)?\b[^|;&\n]{0,200}?\s-p)(\S+)/g, '$1[redacted]'],
+  [/(\s(?:-u|--user)\s+)("[^"\s]*:[^"]*"|'[^'\s]*:[^']*'|[^\s:"']+:\S+)/g, '$1[redacted]'],
+  // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
+  [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"',;]+)/gi,
+    (m, key, value) => (TRIVIAL_VALUE.test(value) || !isSecretKey(key) ? m : key + '[redacted]')],
+  [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
+  [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
+];
+
+export function redact(text) {
+  let s = String(text ?? '').slice(0, REDACT_INPUT_CHARS);
+  for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
+  return s;
+}
+
+function clip(text, max) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
+}
+
+/* ---------------------------------------------------------------- ticket ids */
+
+const NOT_TICKET_PREFIX = new Set([
+  'FEATURE', 'FEAT', 'FIX', 'BUGFIX', 'BUG', 'HOTFIX', 'RELEASE', 'REL', 'VERSION', 'VER',
+  'SPRINT', 'ISSUE', 'PR', 'MR', 'PATCH', 'TASK', 'CHORE', 'REFACTOR', 'TEST', 'TESTS', 'DOCS',
+  'WIP', 'TMP', 'TEMP', 'DEV', 'STAGE', 'STAGING', 'PROD', 'UTF', 'ISO', 'SHA', 'MD', 'ES',
+  'NODE', 'VUE', 'PHP', 'PYTHON', 'JAVA', 'NET', 'HTTP', 'HTTPS', 'IPV', 'COVID',
+  'OAUTH', 'OAUTH2', 'LOG4J', 'PY3', 'PY2', 'GPT', 'CLAUDE', 'ES6', 'ES5', 'HTML5', 'CSS3', 'WEB3',
+  'BASE64', 'SHA256', 'MD5', 'UTF8', 'ISO8601', 'RFC', 'CVE', 'PHP7', 'PHP8', 'NODE18', 'NODE20', 'NODE22',
+  'ANGULAR', 'REACT', 'NEXT', 'LARAVEL', 'DJANGO', 'RAILS', 'TYPESCRIPT', 'WEBPACK', 'VITE', 'ESLINT'
+]);
+const BOT_BRANCH = /^(?:dependabot|renovate|snyk|greenkeeper)[/-]/i;
+
+// A real project key has at least two letters and is not a common branch word: V2-1 and FIX-3 are not tickets.
+function plausible(id) {
+  const prefix = id.split('-')[0];
+  return (prefix.match(/[A-Z]/g) || []).length >= 2 && !NOT_TICKET_PREFIX.has(prefix);
+}
+
+/**
+ * The ticket a branch name points to: { ticket, guess }. `guess` is true when the name only looks like a
+ * ticket (fix/404-page, tailwind-4-upgrade) and a person should confirm it.
+ */
+export function ticketInfo(branch, customPattern) {
+  const none = { ticket: null, guess: false };
+  if (!branch) return none;
+  if (customPattern) {
+    let re;
+    try { re = new RegExp(customPattern, 'i'); } catch { return none; }
+    const m = re.exec(branch);
+    return m ? { ticket: String(m[1] || m[0]).toUpperCase(), guess: false } : none;
+  }
+  if (BOT_BRANCH.test(branch)) return none;
+  // An id is letters, a dash, digits, and is not the start of a version number such as lodash-4.17.21.
+  const tail = '(?![A-Za-z0-9])(?!\\.\\d)';
+  const strict = new RegExp('(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]{1,14}-\\d{1,7})' + tail).exec(branch);
+  if (strict && plausible(strict[1])) return { ticket: strict[1], guess: false };
+  const year = /^(?:19|20)\d\d$/;
+  // A number right after a word that means "issue" is an issue number.
+  const named = /(?:^|[/_-])(?:issues?|gh|ticket|pr|mr)[/_#-]?#?(\d{1,6})(?![\d.A-Za-z])|#(\d{1,6})(?![\d.A-Za-z])/i.exec(branch);
+  if (named && !year.test(named[1] || named[2])) return { ticket: '#' + (named[1] || named[2]), guess: false };
+  // Everything below is a guess: lower-case ids (tailwind-4), and bare numbers (fix/404-page, 486-part-page).
+  const loose = new RegExp('(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]{1,14}-\\d{1,7})' + tail, 'g');
+  let m;
+  while ((m = loose.exec(branch))) {
+    const id = m[1].toUpperCase();
+    if (plausible(id) && !/^(?:fix|bug|bugfix|hotfix|feature|feat|task)$/i.test(id.split('-')[0])) return { ticket: id, guess: true };
+    loose.lastIndex = m.index + 1;
+  }
+  const keyed = /(?:^|[/_-])(?:bug|bugfix|task|fix|hotfix|feature|feat)[/_-](\d{1,6})(?![\d.A-Za-z])/i.exec(branch);
+  if (keyed && !year.test(keyed[1])) return { ticket: '#' + keyed[1], guess: true };
+  const leading = /(?:^|\/)(\d{2,6})[-_](?=[A-Za-z])/.exec(branch);
+  if (leading && !year.test(leading[1])) return { ticket: '#' + leading[1], guess: true };
+  return none;
+}
+
+export function ticketFrom(branch, customPattern) {
+  return ticketInfo(branch, customPattern).ticket;
+}
+
+/* ---------------------------------------------------------------- session files */
+
+function listSessionFiles(root, sinceMs) {
+  const files = [];
+  const walk = (dir, depth) => {
+    let items;
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const it of items) {
+      const full = path.join(dir, it.name);
+      if (it.isDirectory()) {
+        if (depth < 4 && it.name !== 'tool-results') walk(full, depth + 1);
+      } else if (it.isFile() && it.name.endsWith('.jsonl')) {
+        let st;
+        try { st = fs.statSync(full); } catch { continue; }
+        if (st.mtimeMs >= sinceMs) files.push(full);
+      }
+    }
+  };
+  walk(root, 0);
+  return files.sort();
+}
+
+const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|task-notification|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)\b|Caveat:|\[Request interrupted|This session is being continued from a previous conversation)/i;
+
+function humanText(content) {
+  let text = '';
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    if (content.some((c) => c && c.type === 'tool_result')) return '';
+    text = content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
+  }
+  text = text.slice(0, 200000).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim();
+  if (!text || NOISE_PREFIX.test(text)) return '';
+  return text;
+}
+
+const GIT_CMD = /(?:^|[\s;&|(])(?:git\s+(?:-C\s+\S+\s+)?(?:commit|push|merge|rebase|cherry-pick|tag|revert)\b|gh\s+pr\s+(?:create|merge|ready)\b|glab\s+mr\s+(?:create|merge)\b)/;
+const PUSH_CMD = /\bgit\s+(?:-C\s+\S+\s+)?push\b|\bgh\s+pr\s+(?:create|merge)\b|\bglab\s+mr\s+(?:create|merge)\b/;
+const COMMIT_CMD = /\bgit\s+(?:-C\s+\S+\s+)?commit\b/;
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+function newGroup(cwd, branch) {
+  return { cwd, branch, sessions: new Set(), times: [], prompts: [], promptCount: 0, notes: [], files: new Set(), gitCommands: [] };
+}
+
+async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
+  const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+  let lastCwd = '', lastBranch = '';
+  let lines = 0, isoLines = 0, usePrefilter = true;
+  let hits = 0;
+  const fallbackSession = path.basename(file, '.jsonl');
+  for await (const line of rl) {
+    if (!line) continue;
+    lines++;
+    if (lines <= 25) {
+      if (line.includes('"timestamp":"')) isoLines++;
+      // Timestamps are expected as UTC ISO strings. If the first lines show another form, read every line.
+      if (lines === 25 && isoLines === 0) usePrefilter = false;
+    }
+    if (usePrefilter && !utcDays.some((d) => line.includes(d))) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { stats.badLines++; continue; }
+    if (!o || typeof o !== 'object') continue;
+
+    if (typeof o.cwd === 'string' && o.cwd) lastCwd = o.cwd;
+    if (typeof o.gitBranch === 'string') lastBranch = o.gitBranch;
+    if (o.timestamp === undefined) { stats.noTimestamp++; continue; }
+    const ts = toDate(o.timestamp);
+    if (!ts) { stats.badTimestamp++; continue; }
+    if (typeof o.timestamp !== 'string') stats.oddTimestamp++;
+    if (ts < day.start || ts >= day.end) continue;
+    if (typeof o.uuid === 'string') {
+      if (seen.has(o.uuid)) continue;   // the same message copied into a resumed session
+      seen.add(o.uuid);
+    }
+
+    hits++;
+    stats.entries++;
+    if (typeof o.gitBranch === 'string') stats.withBranch++;
+
+    if (inspect) {
+      const kind = String(o.type);
+      const rec = (inspect.types[kind] ||= { count: 0, fields: new Set() });
+      rec.count++;
+      Object.keys(o).forEach((k) => rec.fields.add(k));
+      const content = o.message && o.message.content;
+      if (Array.isArray(content)) {
+        for (const c of content) {
+          if (!c || typeof c !== 'object') continue;
+          inspect.blocks[c.type] = (inspect.blocks[c.type] || 0) + 1;
+          if (c.type === 'tool_use') inspect.tools[c.name] = (inspect.tools[c.name] || 0) + 1;
+        }
+      }
+      continue;
+    }
+
+    if (o.type !== 'user' && o.type !== 'assistant') { stats.otherTypes++; continue; }
+    const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
+    if (!cwd) { stats.noCwd++; continue; }
+    const branch = typeof o.gitBranch === 'string' ? o.gitBranch : lastBranch;
+    const key = cwd + '\u0000' + branch;
+    let g = groups.get(key);
+    if (!g) { g = newGroup(cwd, branch); groups.set(key, g); }
+    g.sessions.add(o.sessionId || fallbackSession);
+    const t = ts.getTime();
+    g.times.push(t);
+
+    const side = o.isSidechain === true;
+    const content = o.message && o.message.content;
+
+    if (o.type === 'user') {
+      stats.userEntries++;
+      if (content === undefined) stats.noContent++;
+      if (side || o.isMeta === true || o.isCompactSummary === true) continue;
+      const text = humanText(content);
+      if (!text) continue;
+      stats.prompts++;
+      g.promptCount++;
+      g.prompts.push({ t, text: clip(redact(text), LIMITS.promptChars) });
+      if (g.prompts.length > 400) g.prompts.splice(200, 100);   // keep the start and the end of a very long day
+    } else {
+      stats.assistantEntries++;
+      if (!Array.isArray(content)) continue;
+      for (const c of content) {
+        if (!c || typeof c !== 'object') continue;
+        if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
+          g.notes.push({ t, text: clip(redact(c.text), LIMITS.noteChars) });
+          if (g.notes.length > 40) g.notes.splice(0, 20);
+        } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
+          stats.toolUses++;
+          if (c.name === 'Bash' && typeof c.input.command === 'string' && GIT_CMD.test(c.input.command.slice(0, 2000))) {
+            if (g.gitCommands.length < 60) g.gitCommands.push(clip(redact(c.input.command), 160));
+          } else if (EDIT_TOOLS.has(c.name)) {
+            const p = c.input.file_path || c.input.notebook_path;
+            if (typeof p === 'string' && p) g.files.add(p);
+          }
+        }
+      }
+    }
+  }
+  if (lines && !hits && isoLines === 0) stats.oddFiles++;
+}
+
+/* ---------------------------------------------------------------- git */
+
+const gitState = { missing: false, timeouts: 0 };
+// Settings a repository's own config could use to run a program during a read-only command are switched off.
+const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'core.pager=cat', '-c', 'protocol.ext.allow=never'];
+// A repository set up as a partial clone makes git fetch missing objects on demand, which would run the
+// transport commands named in that repository's config. Fetching is switched off twice over: newer git obeys
+// GIT_NO_LAZY_FETCH, and GIT_ALLOW_PROTOCOL with no real protocol in it stops every transport on older git.
+const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none' };
+
+function git(cwd, args) {
+  if (gitState.missing) return null;
+  try {
+    return execFileSync('git', [...GIT_SAFE, '-C', cwd, ...args], {
+      encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024
+    }).replace(/\s+$/, '');
+  } catch (e) {
+    if (e && e.code === 'ENOENT') gitState.missing = true;
+    else if (e && (e.killed || e.code === 'ETIMEDOUT')) gitState.timeouts++;
+    return null;   // a non-zero exit is an ordinary "no" answer
+  }
+}
+const gitOk = (cwd, args) => git(cwd, args) !== null;
+
+// Branch names come from session files. Anything that is not a plain branch name is not passed to git.
+export function safeBranch(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 200 && name !== 'HEAD'
+    // eslint-disable-next-line no-control-regex
+    && !/^[-.]|[\u0000-\u0020~^:?*[\\\u007f]|\.\.|@\{|\/\/|\.lock$|\/$/.test(name);
+}
+
+const rootCache = new Map();
+function repoRoot(cwd) {
+  if (rootCache.has(cwd)) return rootCache.get(cwd);
+  const info = { exists: fs.existsSync(cwd), root: null };
+  if (info.exists) info.root = git(cwd, ['rev-parse', '--show-toplevel']);
+  rootCache.set(cwd, info);
+  return info;
+}
+
+const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
+
+/** Reflog of a ref, oldest first: [{hash, time, message}]. The reflog records what was done on this machine. */
+function reflog(root, ref) {
+  const raw = git(root, ['log', '-g', '--date=iso-strict', '--format=%H%x09%gd%x09%gs', '-n', '3000', ref, '--']);
+  if (raw === null) return null;
+  const out = [];
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
+    const [hash, selector, ...rest] = line.split('\t');
+    const m = /@\{([^}]+)\}$/.exec(selector || '');
+    const time = m ? new Date(m[1]) : null;
+    if (!time || Number.isNaN(time.getTime())) continue;
+    out.push({ hash, time, message: rest.join('\t') });
+  }
+  return out.reverse();
+}
+
+/** Commits made today, taken from an oldest-first reflog. `onBranch(i)` says whether entry i counts. */
+function ownCommits(entries, day, onBranch) {
+  const picked = [];
+  entries.forEach((e, i) => {
+    const m = OWN_WORK.exec(e.message);
+    if (!m || !onBranch(i)) return;
+    // An amend replaces the commit made just before it.
+    if (m[1] === 'commit (amend)' && picked.length && picked[picked.length - 1].index === i - 1) picked.pop();
+    picked.push({ index: i, hash: e.hash, time: e.time, subject: e.message.slice(m[0].length) });
+  });
+  return picked.filter((c) => c.time >= day.start && c.time < day.end);
+}
+
+function commitsFromHead(root, branch, day) {
+  const h = headHistory(root);
+  if (!h || !h.current.some((c) => c !== null)) return null;   // no checkout was ever recorded: the branch is unknown
+  return ownCommits(h.entries, day, (i) => h.current[i] === branch);
+}
+
+function headHistory(root) {
+  const entries = reflog(root, 'HEAD');
+  if (!entries || !entries.length) return null;
+  // Work out which branch was checked out at each point from the "checkout: moving from A to B" entries.
+  const current = new Array(entries.length).fill(null);
+  const first = entries.find((e) => /^checkout: moving from \S+ to /.test(e.message));
+  let cur = first ? /^checkout: moving from (\S+) to /.exec(first.message)[1] : null;
+  entries.forEach((e, i) => {
+    const m = /^checkout: moving from \S+ to (\S+)$/.exec(e.message);
+    if (m) cur = m[1];
+    current[i] = cur;
+  });
+  return { entries, current };
+}
+
+function movedHere(root, branch, ref, day) {
+  const h = headHistory(root);
+  if (!h) return [];
+  return ownCommits(h.entries, day, (i) => h.current[i] !== null && h.current[i] !== branch).slice(-30).filter((c) => {
+    const from = h.current[c.index];
+    if (!gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref])) return false;
+    return !safeBranch(from) || !gitOk(root, ['merge-base', '--is-ancestor', c.hash, 'refs/heads/' + from]);
+  });
+}
+
+function gitEvidence(root, branch, day) {
+  const usable = safeBranch(branch);
+  const ref = usable ? 'refs/heads/' + branch : null;
+  const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
+  let commits = null, scope = null;
+
+  if (exists) {
+    const entries = reflog(root, ref);
+    if (entries && entries.length) {
+      // A commit counts only while it is still part of the branch, as itself or, after a rebase, under the same subject.
+      const subjects = new Set((git(root, ['log', ref, '--format=%s', '-n', '300', '--']) || '').split('\n'));
+      const still = (c) => gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref]) || subjects.has(c.subject);
+      commits = ownCommits(entries, day, () => true).slice(-60).filter(still);
+      scope = 'branch-history';
+      if (!commits.length) {
+        // Work committed on another branch by mistake and then moved here: it is on this branch now and no longer on that one.
+        const moved = movedHere(root, branch, ref, day);
+        if (moved.length) { commits = moved; scope = 'moved-from-another-branch'; }
+      }
+    }
+  }
+  if (commits === null && usable) {
+    const fromHead = commitsFromHead(root, branch, day);
+    if (fromHead !== null) { commits = fromHead; scope = exists ? 'checkout-history' : 'checkout-history-branch-deleted'; }
+  }
+  if (commits === null && exists) {
+    // No local history to go on (reflogs switched off): fall back to commits by this author that no other
+    // branch has. Without a configured email that cannot be told apart from other people's work.
+    const email = git(root, ['config', '--get', 'user.email']);
+    if (email) {
+      const others = (git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']) || '').split('\n')
+        .filter((r) => r && r !== ref && !r.endsWith('/HEAD') && !r.endsWith('/' + branch)).slice(0, 400);
+      const raw = git(root, ['log', ref, '--no-merges', '--since=' + day.start.toISOString(), '--until=' + day.end.toISOString(),
+        '--author=' + email, '--format=%H%x09%cI%x09%s', '-n', '50', '--not', ...others, '--']);
+      commits = (raw || '').split('\n').filter(Boolean).map((l) => {
+        const [hash, when, ...rest] = l.split('\t');
+        return { hash, time: new Date(when), subject: rest.join('\t') };
+      });
+      scope = 'unique-to-branch';
+    } else {
+      scope = 'no-author-configured';
+    }
+  }
+  if (commits === null) commits = [];
+
+  let pushed = null;
+  if (exists) {
+    const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
+    if (upstream) {
+      const ahead = git(root, ['rev-list', '--count', upstream + '..' + ref, '--']);
+      if (ahead !== null) pushed = ahead === '0';
+    } else {
+      pushed = false;
+    }
+  }
+  const seenSubjects = new Set();
+  const list = [];
+  for (const c of commits.slice().reverse()) {          // newest first; a rebase can leave the same subject twice
+    if (seenSubjects.has(c.subject)) continue;
+    seenSubjects.add(c.subject);
+    list.push({ hash: String(c.hash).slice(0, 8), time: Number.isNaN(c.time.getTime()) ? '' : hm(c.time), subject: clip(redact(c.subject), 160) });
+  }
+  return { commits: list.slice(0, LIMITS.commits), commitCount: list.length, commitScope: scope, pushed, branchExists: exists };
+}
+
+/* ---------------------------------------------------------------- build */
+
+function activeMinutes(times) {
+  const t = [...times].sort((a, b) => a - b);
+  let total = 0;
+  for (let i = 1; i < t.length; i++) {
+    const gap = t[i] - t[i - 1];
+    if (gap > 0 && gap <= IDLE_GAP_MS) total += gap;
+  }
+  return Math.round(total / 60000);
+}
+
+function headAndTail(list, max) {
+  if (list.length <= max) return list;
+  const head = Math.ceil(max * 0.6);
+  return [...list.slice(0, head), ...list.slice(list.length - (max - head))];
+}
+
+function relPath(file, root) {
+  const rel = path.relative(root, file);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : path.basename(file);
+}
+
+function buildGroups(rawGroups, day, opts, warnings) {
+  const merged = new Map();
+  for (const g of rawGroups.values()) {
+    const info = opts.git ? repoRoot(g.cwd) : { exists: fs.existsSync(g.cwd), root: null };
+    const base = info.root || g.cwd;
+    const branch = g.branch && g.branch !== 'HEAD' ? g.branch : '';
+    const key = base + '\u0000' + branch;
+    let m = merged.get(key);
+    if (!m) { m = { ...newGroup(base, branch), isRepo: !!info.root, folderExists: info.exists }; merged.set(key, m); }
+    g.sessions.forEach((s) => m.sessions.add(s));
+    m.times.push(...g.times);
+    m.prompts.push(...g.prompts);
+    m.promptCount += g.promptCount;
+    m.notes.push(...g.notes);
+    g.files.forEach((f) => m.files.add(f));
+    m.gitCommands.push(...g.gitCommands);
+  }
+
+  const out = [];
+  for (const m of merged.values()) {
+    m.times.sort((a, b) => a - b);
+    m.prompts.sort((a, b) => a.t - b.t);
+    m.notes.sort((a, b) => a.t - b.t);
+    const files = [...new Set([...m.files].map((f) => clip(redact(relPath(f, m.cwd)), 160)))];
+    const cmds = [...new Set(m.gitCommands)];
+    const info = ticketInfo(m.branch, opts.pattern);
+    const item = {
+      repo: path.basename(m.cwd) || m.cwd,
+      path: m.cwd,
+      branch: m.branch || null,
+      ticket: info.ticket,
+      ticketGuess: info.guess || undefined,
+      evidence: 'no-commits',
+      sessions: m.sessions.size,
+      firstSeen: hm(new Date(m.times[0])),
+      lastSeen: hm(new Date(m.times[m.times.length - 1])),
+      activeMinutes: activeMinutes(m.times),
+      git: null,
+      promptCount: m.promptCount,
+      prompts: headAndTail(m.prompts.map((p) => p.text), LIMITS.prompts),
+      closingNotes: m.notes.slice(-LIMITS.notes).map((n) => n.text),
+      filesEdited: files.slice(0, LIMITS.files),
+      filesEditedCount: files.length,
+      gitCommands: headAndTail(cmds, LIMITS.gitCommands)
+    };
+    const ranCommit = cmds.some((c) => COMMIT_CMD.test(c));
+    const ranPush = cmds.some((c) => PUSH_CMD.test(c));
+
+    if (!opts.git) item.evidence = 'git-checks-skipped';
+    else if (gitState.missing) item.evidence = 'git-unavailable';
+    else if (!m.folderExists) {
+      item.evidence = 'folder-missing';
+      warnings.push(`${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.`);
+    } else if (!m.isRepo) item.evidence = gitState.missing ? 'git-unavailable' : 'not-a-repository';
+    else {
+      item.git = gitEvidence(m.cwd, m.branch, day);
+      if (item.git.commitScope === 'no-author-configured') {
+        item.evidence = 'cannot-tell';
+        warnings.push(`${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.`);
+      } else if (item.git.commitCount) {
+        item.evidence = item.git.pushed === true ? 'committed-and-pushed' : 'committed';
+      }
+    }
+    if (item.evidence === 'no-commits' && ranCommit) item.note = 'This session ran git commit, but no commit made on this branch today was found.';
+    if (item.evidence === 'committed' && ranPush) item.note = 'A push or pull request command ran in the session, but the branch is not known to be fully pushed.';
+    item._sort = m.times[0];
+    out.push(item);
+  }
+  out.sort((a, b) => a._sort - b._sort);
+  out.forEach((g) => delete g._sort);
+  return out;
+}
+
+const capList = (list, max, what) => (list.length <= max ? list : [...list.slice(0, max), `and ${list.length - max} more ${what}`]);
+
+/** Keep the printed JSON inside what Claude Code's Bash tool returns, trimming the least useful text first. */
+export function fitToBudget(result, budget = OUTPUT_BUDGET) {
+  const size = () => JSON.stringify(result).length;
+  // The queue and the warnings are bounded first: both can grow without limit from one run to the next.
+  if (result.pending && (result.pending.length > 6 || JSON.stringify(result.pending).length > 3000)) {
+    result.pendingCount = result.pending.length;
+    result.pending = capList(result.pending.map((e) => `${e.date} ${e.ticket || '(no ticket)'} ${clip(e.title, 60)}`), 20, 'queued entries');
+    result.pendingNote = 'Queued entries are listed in short form. Use --format-pending to get their page lines.';
+  }
+  result.warnings = capList(result.warnings.map((w) => clip(w, 300)), 8, 'warnings');
+  if (size() <= budget) return result;
+
+  const finished = (g) => /^committed/.test(g.evidence);
+  const steps = [
+    (g) => { g.prompts = headAndTail(g.prompts, 6).map((p) => clip(p, 160)); },
+    (g) => { g.closingNotes = g.closingNotes.slice(-1).map((n) => clip(n, 300)); g.filesEdited = g.filesEdited.slice(0, 10); },
+    (g) => { g.gitCommands = g.gitCommands.slice(0, 4); if (g.git) g.git.commits = g.git.commits.slice(0, 10); },
+    (g) => { if (!finished(g)) { g.prompts = g.prompts.slice(0, 2); g.closingNotes = []; g.filesEdited = g.filesEdited.slice(0, 3); } },
+    (g) => { g.prompts = headAndTail(g.prompts, 3).map((p) => clip(p, 120)); g.filesEdited = g.filesEdited.slice(0, 5); },
+    (g) => { if (!finished(g)) { g.prompts = []; g.filesEdited = []; g.gitCommands = []; g.path = undefined; } }
+  ];
+  result.truncated = true;
+  result.warnings.unshift('The day was too large to print in full: some prompts, notes or groups were shortened. See "omittedGroups" for any group left out.');
+  for (const step of steps) {
+    result.groups.forEach(step);
+    if (size() <= budget) return result;
+  }
+  // Still too large: leave out whole groups, unfinished ones first, and name them where the reader will see it.
+  const names = [];
+  const overhead = 1500;
+  while (size() + overhead > budget && result.groups.length > 1) {
+    let i = -1;
+    for (let k = result.groups.length - 1; k >= 0; k--) if (!finished(result.groups[k])) { i = k; break; }
+    const dropped = result.groups.splice(i >= 0 ? i : result.groups.length - 1, 1)[0];
+    names.push(`${dropped.repo}${dropped.branch ? ' @ ' + clip(dropped.branch, 60) : ''} (${dropped.evidence})`);
+  }
+  // Finished groups are named first, so a cut list never hides one.
+  names.sort((a, b) => Number(/\(committed/.test(b)) - Number(/\(committed/.test(a)));
+  result.omittedGroups = capList(names, 25, 'groups');
+  return result;
+}
+
+/* ---------------------------------------------------------------- main */
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+
+  const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
+  if (args.templateVersion) {
+    const m = TEMPLATE_VERSION.exec(fs.readFileSync(templateFile, 'utf8'));
+    process.stdout.write((m ? m[1] : '0') + '\n');
+    return;
+  }
+  if (args.rebuildPage) {
+    if (!args.out) fail('--rebuild-page needs --out FILE');
+    if (path.resolve(args.out) === path.resolve(args.rebuildPage)) fail('--out must be a different file from the page being rebuilt');
+    let result;
+    try { result = rebuildPage(fs.readFileSync(args.rebuildPage, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
+    catch (e) { fail(e.message); }
+    fs.writeFileSync(args.out, result.html);
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    return;
+  }
+  if (args.formatPending) {
+    if (!args.dataDir) fail('--format-pending needs --data-dir');
+    const queued = readPending(args.dataDir);
+    process.stdout.write(queued.map(pageLine).join('\n') + (queued.length ? '\n' : ''));
+    return;
+  }
+  if (args.formatEntries) {
+    process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
+    return;
+  }
+  if (args.set.length || args.queueEntries || args.queueClear) {
+    let cfg, queued;
+    for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
+    if (args.queueClear) {
+      if (!args.dataDir) fail('--queue-clear needs --data-dir');
+      try { fs.rmSync(pendingFile(args.dataDir)); } catch { /* nothing queued */ }
+      queued = 0;
+    }
+    if (args.queueEntries) queued = queueEntries(args.dataDir, readEntriesFile(args.queueEntries));
+    process.stdout.write(JSON.stringify({ ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length }, null, 2) + '\n');
+    return;
+  }
+
+  const day = resolveDay(args.date);
+  const config = loadConfig(args.dataDir);
+  const root = args.root || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  const pattern = args.pattern || config.ticketPattern || '';
+  if (pattern) checkPattern(pattern, 'The ticket pattern');
+  const warnings = [];
+
+  if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
+
+  // Local day -> the one or two UTC dates its timestamps can carry.
+  const utcDays = [...new Set([day.start.toISOString().slice(0, 10), new Date(day.end.getTime() - 1).toISOString().slice(0, 10)])];
+  const files = fs.existsSync(root) ? listSessionFiles(root, day.start.getTime()) : [];
+  const groups = new Map();
+  const stats = { entries: 0, withBranch: 0, badLines: 0, noTimestamp: 0, badTimestamp: 0, oddTimestamp: 0, otherTypes: 0, noCwd: 0, noContent: 0, userEntries: 0, assistantEntries: 0, prompts: 0, toolUses: 0, oddFiles: 0 };
+  const inspect = args.inspect ? { types: {}, blocks: {}, tools: {} } : null;
+  const seen = new Set();
+
+  for (const f of files) {
+    try { await scanFile(f, day, utcDays, groups, stats, inspect, seen); }
+    catch (e) { warnings.push(`Could not read ${path.basename(f)}: ${e.message}`); }
+  }
+
+  if (inspect) {
+    const types = {};
+    for (const [k, v] of Object.entries(inspect.types)) types[k] = { count: v.count, fields: [...v.fields].sort() };
+    process.stdout.write(JSON.stringify({ date: day.label, root, filesScanned: files.length, entries: stats.entries, entryTypes: types, contentBlocks: inspect.blocks, tools: inspect.tools, skipped: { unparsableLines: stats.badLines, noTimestamp: stats.noTimestamp, badTimestamp: stats.badTimestamp } }, null, 2) + '\n');
+    return;
+  }
+
+  // Signs that the session file format is not the one this script was written for.
+  const drift = [];
+  if (stats.entries && !stats.withBranch) drift.push('no entry carried a gitBranch field');
+  if (stats.badTimestamp) drift.push(`${stats.badTimestamp} entries had a timestamp that could not be read`);
+  if (stats.oddTimestamp) drift.push('timestamps were numbers where text was expected');
+  if (files.length && !stats.entries && (stats.noTimestamp > 20 || stats.oddFiles)) drift.push('entries had no timestamp in the expected form');
+  if (stats.entries >= 10 && !stats.userEntries && !stats.assistantEntries) drift.push('no entry had the type "user" or "assistant"');
+  if (stats.userEntries >= 5 && !stats.prompts && stats.noContent === stats.userEntries) drift.push('user entries had no message content');
+  if (stats.assistantEntries >= 10 && !stats.toolUses && !stats.prompts) drift.push('assistant entries had no readable content');
+  if (stats.noCwd > 5 && !groups.size) drift.push('entries carried no working folder (cwd)');
+  if (drift.length) warnings.push(`The session files do not look as expected (${drift.join('; ')}). The format may have changed: run with --inspect and report the field names.`);
+  if (stats.badLines) warnings.push(`${stats.badLines} line(s) could not be parsed and were skipped.`);
+  if (files.length && !stats.entries && !drift.length) warnings.push('Session files exist but none had activity on this date.');
+
+  const built = buildGroups(groups, day, { git: args.git, pattern }, warnings);
+  if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
+  if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
+
+  const result = {
+    date: day.label,
+    warnings,
+    truncated: undefined,
+    omittedGroups: undefined,
+    pending: readPending(args.dataDir),
+    pendingCount: undefined,
+    pendingNote: undefined,
+    config: { artifact: config.artifact || null, ticketPattern: pattern || null, recordSessionTime: config.recordSessionTime === true },
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
+    filesScanned: files.length,
+    entriesRead: stats.entries,
+    groups: built,
+    notes: [
+      'Only Claude Code sessions run on this machine are included.',
+      'git.commits lists commits made on that branch on this machine today, read from git\'s local history.',
+      'activeMinutes is time with session activity (gaps over 5 minutes are not counted). It is not time worked.',
+      'Text is truncated and passed through best-effort secret redaction. Review before posting.'
+    ]
+  };
+  process.stdout.write(JSON.stringify(fitToBudget(result)) + '\n');
+}
+
+let invokedDirectly = false;
+try {
+  invokedDirectly = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+} catch { /* imported as a module */ }
+if (invokedDirectly) {
+  main().catch((e) => fail(e && e.stack ? e.stack : String(e)));
+}
