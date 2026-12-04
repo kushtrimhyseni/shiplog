@@ -33,7 +33,8 @@ The output is one JSON object:
   user's prompts (truncated and redacted), Claude's closing notes, files edited, git commands run, and
   `git.commits`.
 - `otherCommits`: branches with commits made that day on this machine but no
-  Claude Code session that day. See "Commits made outside sessions" below.
+  Claude Code session that day, including those in the repositories under the
+  `repoRoots` setting. See "Commits made outside sessions" below.
 - `userNotes`: notes the user wrote that day with `/shiplog:note`, and
   `notesOtherDays`: how many notes are still kept for other days. See "Notes"
   below.
@@ -94,7 +95,14 @@ numbers its own issues, so they are different work.
 `otherCommits` lists work the user committed that day with no Claude Code
 session on that branch: by hand, in an editor, or in a repository they did not
 open in Claude Code that day. The script looks in the repositories that had a
-session in the last 30 days. Each item has `repo`, `path`, `branch`, `ticket`,
+session in the last 30 days, and in the repositories under the folders of the
+`repoRoots` setting: each such folder, when it is a repository, and every
+repository directly inside it. A repository that a session changed without
+being started in it, such as a backend service committed to from a session
+started in the front end, is never a session's folder, so it is found only
+through `repoRoots`. If the user says work in such a repository is missing,
+offer to set `repoRoots` to the folder that holds their repositories. Each
+item has `repo`, `path`, `branch`, `ticket`,
 `evidence` and `commits`. `branch` is null when no branch was checked
 out, and `branchExists` is false when the branch has since been deleted.
 
@@ -427,3 +435,9 @@ Saved with `--set key=value`. Offer these only when the user asks:
 - `recordSessionTime`: `true` to fill `hours` from session activity
 - `standupDays`: the days of the week the user has standups, such as
   `mon,wed,fri`, used by `/shiplog:standup`
+- `repoRoots`: folders to look in for commits made outside sessions, separated
+  by commas, such as `~/code,/srv/services`. Each folder is looked at, when it
+  is a repository, and so is every repository directly inside it, one level
+  down. Use full paths or paths that start with `~`. A path that does not
+  exist is refused and nothing is saved. `--set 'repoRoots='` clears it.
+  At most 60 repositories under these folders are looked at.

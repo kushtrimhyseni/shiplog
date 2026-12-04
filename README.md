@@ -99,8 +99,12 @@ evidence:
   already holds after a merge, is marked as such.
 - Work with no commits is listed separately and not logged unless you say so.
 - Commits you made that day without a Claude Code session are found too: on
-  other branches, and in other repositories you used with Claude Code in the
-  last 30 days. They are offered separately and logged only if you say so.
+  other branches, in other repositories you used with Claude Code in the last
+  30 days, and in the repositories under the folders you list in `repoRoots`.
+  They are offered separately and logged only if you say so.
+- A session started in one repository that commits in another, such as a
+  front end session that also changes a backend service, has only the first as
+  its folder. The other is found only if it is under `repoRoots`.
 - Work on `main`, or on a branch with no id, is offered with a question about
   its ticket.
 - If git is missing, or a folder no longer exists, the plugin says so. It does
@@ -258,9 +262,10 @@ node scripts/digest.mjs --inspect
   made on that machine. Run it on each machine you worked on; entries with the
   same date and ticket are not posted twice.
 - A repository you have never opened in Claude Code, or not in the last 30
-  days, is not looked at. Only the 40 most recently used projects are checked,
-  and at most 8 branches with such commits are listed; the command says so
-  when either limit is reached.
+  days, is not looked at unless it is under a folder in `repoRoots`. Only the
+  40 most recently used projects and 60 repositories under `repoRoots` are
+  checked, and at most 8 branches with such commits are listed; the command
+  says so when a limit is reached.
 - It cannot see work that never reaches git, such as reviews and meetings,
   unless you note it with `/shiplog:note` or tell Claude when it shows the
   draft.
@@ -317,6 +322,7 @@ two repositories with the same id on the same day make one entry.
 | `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ACME-1234`. The first capture group is used if there is one |
 | `recordSessionTime` | `true` to fill `hours` from session activity |
 | `standupDays` | The days of the week you have standups, such as `mon,wed,fri`. `/shiplog:standup days mon wed fri` sets it |
+| `repoRoots` | Folders to look in for commits made outside sessions, separated by commas, such as `~/code,/srv/services`. Each folder, when it is a repository, and every repository directly inside it are looked at, up to 60. Full paths or paths that start with `~`; a folder that does not exist is refused. Ask Claude to set it, or run `--set 'repoRoots=~/code'`; `--set 'repoRoots='` clears it |
 
 ## Development
 
