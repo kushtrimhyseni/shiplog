@@ -46,6 +46,27 @@ kept to one line of up to 500 characters, at most 30 a day, and go through the
 same secret redaction as the rest. Notes from a day you never logged are
 pointed out on the next run.
 
+## Standup
+
+```text
+/shiplog:standup
+/shiplog:standup AutoZulu
+```
+
+Writes a standup update you can paste into chat:
+
+- **Yesterday**: the entries in your Work Log for the last day before today
+  that has any, so on a Monday it shows Friday.
+- **Today**: work from that day that is still open (worked on but not
+  committed, or committed but not pushed), and today's notes. It is a
+  suggestion, not a plan.
+- **Blockers**: "none", unless a note names one. Claude asks whether to add
+  any.
+
+With a project name, only that project's entries, open work and notes are
+used, so you can give separate updates to separate teams. Nothing is posted or
+saved: the update is text for you to copy.
+
 ## What counts as finished
 
 A conversation about a ticket is not a finished ticket, so the plugin looks for
@@ -124,8 +145,8 @@ access to it.
 
 ## What the plugin runs
 
-The plugin has two commands and no hooks, MCP servers or background processes.
-When you run `/shiplog:today` or `/shiplog:note`, Claude runs the bundled script
+The plugin has three commands and no hooks, MCP servers or background processes.
+When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
@@ -247,6 +268,7 @@ Layout:
 .claude-plugin/marketplace.json   lets the repository be added as a marketplace
 skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
+skills/standup/SKILL.md           the /shiplog:standup command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy

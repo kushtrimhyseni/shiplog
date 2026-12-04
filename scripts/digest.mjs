@@ -22,6 +22,7 @@
  *   node digest.mjs --data-dir DIR --add-note DIR/FILE    save a note for today, from a file in DIR
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD
+ *   node digest.mjs --standup PAGE.html [--project NAME] [--date ...]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -64,6 +65,8 @@ function parseArgs(argv) {
     else if (a === '--add-note') out.addNote = next();
     else if (a === '--list-notes') out.listNotes = true;
     else if (a === '--clear-notes') out.clearNotes = next();
+    else if (a === '--standup') out.standup = next();
+    else if (a === '--project') out.project = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -89,6 +92,7 @@ function printHelp() {
     '  --add-note FILE                     save the text in FILE, a file in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY                   remove the notes of DAY (today, yesterday or YYYY-MM-DD)',
+    '  --standup PAGE [--project NAME]     print the entries of the last day before --date (default today) that a saved Work Log page holds',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
@@ -281,6 +285,46 @@ function dataLines(html) {
     }
     out.push({ n: before + i, text });
   });
+  return out;
+}
+
+/** The project an entry is filed under, by the page's own rule: its repository, else its ticket's letters. */
+export function projectOf(e) {
+  if (e.repo) return e.repo;
+  const ticket = String(e.ticket ?? '');
+  const m = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+  return m ? m[1].toUpperCase() : 'No project';
+}
+
+const STANDUP = { entries: 40, titleChars: 120, fixChars: 200 };
+
+/**
+ * What a standup reports as done: the entries of the last day before `today` that the page holds, optionally
+ * for one project. Entries are read as the page reads them, so a later line for the same work replaces the
+ * earlier one. Each is cut to what a standup line needs.
+ */
+export function standupFrom(html, today, project) {
+  const lines = dataLines(html);
+  if (lines === null) throw new Error('This page has no Work Log data block');
+  const byKey = new Map();
+  let unreadable = 0;
+  for (const l of lines) {
+    if (l.note) continue;
+    let e;
+    try { e = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { unreadable++; continue; }
+    byKey.set(entryKey(e), e);
+  }
+  const want = project ? project.toLowerCase() : null;
+  const before = [...byKey.values()].filter((e) => e.date < today && (!want || projectOf(e).toLowerCase() === want));
+  const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
+  const day = before.filter((e) => e.date === lastDay).map((e) => {
+    const o = { ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
+    if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
+    return o;
+  });
+  const out = { today, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
+  if (day.length > STANDUP.entries) out.entryCount = day.length;
+  if (unreadable) out.unreadableLines = unreadable;
   return out;
 }
 
@@ -1360,6 +1404,13 @@ async function main() {
   }
   if (args.formatEntries) {
     process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
+    return;
+  }
+  if (args.standup) {
+    let out;
+    try { out = standupFrom(fs.readFileSync(args.standup, 'utf8'), resolveDay(args.date).label, args.project ? tidy(args.project) : null); }
+    catch (e) { fail(e.message); }
+    process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
   if (args.addNote) {
