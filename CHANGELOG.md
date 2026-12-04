@@ -5,6 +5,36 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.2.0
+
+- The Work Log page has a Settings button, for its owner only, with three
+  settings:
+  - **Ticket links.** Give the letters ticket ids start with and the address of
+    your tracker, such as `https://acme.atlassian.net/browse/{ticket}`, and
+    each `ACME-7244` on the page opens that ticket. Issue numbers such as
+    `#12` are linked per repository, because `#12` is a different issue in
+    each. Only `https://` addresses with `{ticket}` after the host are
+    accepted. No API key is asked for or stored: the link opens in your
+    browser, where you are already signed in to the tracker.
+  - **Project names.** Show several repositories, such as a front end and its
+    API, as one project in the filter, the charts and "Copy as text". The
+    entries keep their repository, so `#12` in each stays two entries.
+  - **Date format.** The page's own, US, or your browser's.
+- The settings are kept in the artifact's own database, not in the page, so
+  posting entries and updating the page never touch them. Everyone the page is
+  shared with sees them; only the owner can change them.
+- The page remembers the range and the figure you last picked, in your
+  browser, for you only.
+- `/shiplog:standup <project>` uses the page's project names: a name that
+  stands for several repositories covers the entries, queued entries, open
+  work and notes of all of them. A project whose only work is still queued is
+  no longer reported as unknown.
+- `/shiplog:today` turns the settings on for a page that is up to date (new
+  pages, and older pages once you agree to update them), by declaring the
+  artifact's database. A page that uses its database gets no automatic preview
+  picture; you can set one from the Share menu.
+- Page template 11. `/shiplog:today` offers the update on your next post.
+
 ## 1.1.2
 
 From a second independent audit, of 1.1.1.

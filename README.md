@@ -76,7 +76,9 @@ Writes a standup update you can paste into chat:
   any.
 
 With a project name, only that project's entries, open work and notes are
-used, so you can give separate updates to separate teams. Nothing is posted or
+used, so you can give separate updates to separate teams. The name is the one
+your Work Log shows: a name that stands for several repositories in the page's
+settings covers all of them. Nothing is posted or
 saved: the update is text for you to copy.
 
 ## What counts as finished
@@ -130,7 +132,36 @@ only that project's entries.
 Entries logged without a repository, such as work you add by hand, fall back to
 their ticket's letters (`ACME` for `ACME-7244`), or to "No project". A
 project split across several repositories, such as a front end and an API,
-shows as one project per repository.
+shows as one project per repository, unless you give them one name in the
+page's settings (below).
+
+## Work Log settings
+
+The owner of a Work Log sees a Settings button on the page. Everyone the page
+is shared with sees the settings take effect; only the owner can change them.
+
+- **Ticket links.** Give the letters your ticket ids start with and your
+  tracker's address with `{ticket}` where the id goes, such as
+  `https://acme.atlassian.net/browse/{ticket}`. Each `ACME-7244` on the page
+  then opens that ticket. Issue numbers such as `#12` are linked per
+  repository, such as `https://github.com/you/juniper-web/issues/{ticket}`.
+  Only `https://` addresses are accepted. No API key is needed or stored: the
+  link opens in your browser, where you are already signed in.
+- **Project names.** Give several repositories the same name, such as
+  `Juniper` for `Juniper-web` and `Juniper-api`, and they show as one
+  project in the filter, the charts and "Copy as text". Each entry keeps its
+  repository, so `#12` in each is still two entries with two links.
+  `/shiplog:standup Juniper` covers both. Leave a name empty to undo it.
+- **Date format.** The page's own (`Thu 3 Dec 2026`), US, or your browser's.
+
+The settings are kept in the artifact's own database, not in the page's HTML,
+so posting entries and updating the page never change them. `/shiplog:today`
+turns the database on when it creates the page, or when it updates an older
+page with your agreement. A page that uses its database gets no automatic
+preview picture; set one from the Share menu if you want one.
+
+The range and figure you last picked are remembered in your browser, for you
+only.
 
 ## Requirements
 
@@ -216,7 +247,10 @@ summary is capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
 approve it. What you approve is published to your artifact, which is private
-until you share it. Check that your employer allows ticket details to be kept
+until you share it. The page's settings (ticket link addresses, project names,
+date format) are kept in that artifact's database, readable by whoever the
+page is shared with and changeable only by you. `/shiplog:standup` reads them
+from there, to name projects as the page does. Check that your employer allows ticket details to be kept
 there.
 
 Entry text is escaped before it is written into the page, so text such as
@@ -235,7 +269,10 @@ What protects you:
 - git runs without a shell, with the settings that could make a repository
   run a program switched off, and with only the environment variables it needs.
 - The Work Log page shows every entry as text, never as markup, and loads
-  nothing from another site.
+  nothing from another site. Its settings are checked before use: a ticket
+  link must be an `https://` address with `{ticket}` after the host, so a
+  ticket id cannot change which site a link opens, and a setting of the wrong
+  kind is ignored.
 - Nothing is posted until you approve the draft.
 
 What it does not protect against:

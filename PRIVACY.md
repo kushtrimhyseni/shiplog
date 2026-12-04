@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 4 December 2026 (version 1.1.2)
+Last updated: 4 December 2026 (version 1.2.0)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -36,7 +36,9 @@ are in, for the repository's name. A note that is refused is deleted too.
 When you run `/shiplog:standup`, Claude saves a copy of the entries in your
 Work Log page to the plugin's data folder, the script reads the entries of the days since your last
 standup from it, and from the queue of entries that are approved but not posted yet, and Claude deletes
-the copy. It also reads the sessions of the last day worked and today's notes as described here. The
+the copy. Claude also reads the page's settings from the artifact's database
+and saves a copy in the plugin's data folder, so that the script can name
+projects as the page does, and deletes that copy too. It also reads the sessions of the last day worked and today's notes as described here. The
 update is shown to you only.
 
 The script has no network code. It does not read any other file.
@@ -78,7 +80,8 @@ agreement with Anthropic, not by this policy.
   day they belong to is logged, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
   While a standup is being written there is also a copy of the entries in
-  your Work Log page, which the command deletes when it is done. While a run is in
+  your Work Log page and of its settings, which the command deletes when it
+  is done. While a run is in
   progress there is also a working file holding the day's approved entries;
   the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/`. On
@@ -93,6 +96,12 @@ agreement with Anthropic, not by this policy.
   title, a type, short descriptions of the
   problem, the fix and the reason, and hours if you stated them or turned on
   `recordSessionTime`.
+- **In the Work Log artifact's database:** the settings you save on the page:
+  ticket link addresses, project names and the date format. Whoever the page
+  is shared with can read them; only you can change them. They stay until you
+  change them or delete the artifact.
+- **In your browser:** the range and figure you last picked on the page, for
+  that browser only.
 
 Nothing is posted without your approval of the draft in the conversation.
 
@@ -108,6 +117,8 @@ and it includes no analytics or telemetry.
 
 - Review and edit every entry before it is posted.
 - Delete entries by editing your Work Log artifact, or delete the artifact.
+- Change or empty the page's settings with its Settings button, or delete the
+  artifact.
 - Uninstall the plugin to remove its settings, queue and notes. Claude Code
   deletes the plugin's data folder, under `~/.claude/plugins/data/`,
   only when you uninstall it from the last place it is installed, and keeps it
