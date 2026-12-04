@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
 
@@ -514,6 +514,34 @@ try {
       gitAt(repo, when, 'commit', '-q', '-m', 'Independent work');
       sh(repo, 'checkout', '-q', B); sh(repo, 'reset', '-q', '--hard', 'sibling');
       ok('an unrelated commit written in the same second is not taken for a rewrite', () => assert.equal(group(run('same-second', repo, [B]), 'same-second', B).evidence, 'no-commits'));
+    }
+    {
+      // A commit reset away, onto a branch whose own commit was written in the same second and later amended.
+      // That an amend made the commit the branch holds says nothing about the commit that was reset away.
+      const repo = makeRepo('same-second-amended');
+      const B = 'feature/ACME-8-withdrawn-again';
+      const when = at(9, 40);
+      sh(repo, 'checkout', '-q', '-b', B);
+      fs.writeFileSync(path.join(repo, 'withdrawn.txt'), 'withdrawn\n'); sh(repo, 'add', '-A');
+      gitAt(repo, when, 'commit', '-q', '-m', 'Withdrawn work');
+      sh(repo, 'checkout', '-q', '-b', 'sibling', 'main');
+      fs.writeFileSync(path.join(repo, 'independent.txt'), 'independent\n'); sh(repo, 'add', '-A');
+      gitAt(repo, when, 'commit', '-q', '-m', 'Independent, first wording');
+      sh(repo, 'commit', '-q', '--amend', '-m', 'Independent work, amended');
+      sh(repo, 'checkout', '-q', B); sh(repo, 'reset', '-q', '--hard', 'sibling');
+      ok('an amended commit is a rewrite only of the commit it replaced', () => assert.equal(group(run('same-second-amended', repo, [B]), 'same-second-amended', B).evidence, 'no-commits'));
+    }
+    {
+      // A commit amended with a new message and a further change: the branch holds one commit, the amended one.
+      const repo = makeRepo('amended-and-changed');
+      const B = 'feature/ACME-21-amended';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'wip');
+      fs.writeFileSync(path.join(repo, 'more.txt'), 'more\n'); sh(repo, 'add', '-A');
+      sh(repo, 'commit', '-q', '--amend', '-m', 'ACME-21 export the report');
+      fs.writeFileSync(path.join(repo, 'more.txt'), 'more still\n'); sh(repo, 'add', '-A');
+      sh(repo, 'commit', '-q', '--amend', '-m', 'ACME-21 export the monthly report');
+      const g = group(run('amended-and-changed', repo, [B]), 'amended-and-changed', B);
+      ok('a commit amended twice, with new words and new changes, counts once, as the commit the branch holds', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ACME-21 export the monthly report']); });
     }
     {
       // Two commits with the same subject, both still on the branch.
@@ -1213,6 +1241,37 @@ try {
     }
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
+    {
+      // Several runs queue at the same moment, as when posting fails in two windows at once.
+      const many = path.join(tmp, 'queue-many'); fs.mkdirSync(many);
+      const start = (i) => new Promise((done) => {
+        const f = path.join(many, `approved-${i}.json`);
+        fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-' + (100 + i), title: 'queued at once ' + i }]));
+        const p = spawn(process.execPath, [script, '--data-dir', many, '--queue-entries', f], { stdio: 'ignore' });
+        p.on('exit', (code) => done(code));
+      });
+      const codes = await Promise.all(Array.from({ length: 8 }, (_, i) => start(i)));
+      const left = node(['--data-dir', many, '--format-pending']).trim().split('\n').filter(Boolean).length;
+      ok('entries queued by several runs at once are all kept', () => { assert.deepEqual(codes, Array(8).fill(0)); assert.equal(left, 8); });
+      ok('no lock is left behind', () => assert.ok(!fs.existsSync(path.join(many, '.lock'))));
+      // A lock left by a run that was killed is old: it is taken over.
+      const lock = path.join(many, '.lock');
+      fs.writeFileSync(lock, ''); const old = new Date(Date.now() - 5 * 60 * 1000); fs.utimesSync(lock, old, old);
+      ok('a lock left behind long ago does not block the next run', () => assert.equal(JSON.parse(node(['--data-dir', many, '--queue-entries', path.join(many, 'approved-0.json')])).pendingCount, 8));
+      // A lock held right now makes a run wait, and give up without changing anything if it is not freed.
+      fs.writeFileSync(lock, '');
+      const t0 = Date.now();
+      let held = null;
+      try { node(['--data-dir', many, '--queue-drop', path.join(many, 'approved-0.json')]); } catch (e) { held = String(e.stderr); }
+      ok('a run that cannot get the lock waits, then stops and says so, having changed nothing', () => { assert.ok(held && held.includes('Another shiplog command'), held); assert.ok(Date.now() - t0 >= 2000); assert.equal(node(['--data-dir', many, '--format-pending']).trim().split('\n').length, 8); });
+      ok('and leaves the other run\'s lock alone', () => assert.ok(fs.existsSync(lock)));
+      fs.rmSync(lock);
+      // A command that stops with an error gives the lock back.
+      fs.writeFileSync(path.join(many, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
+      fs.writeFileSync(path.join(many, 'note-draft.txt'), 'one too many');
+      assert.throws(() => node(['--data-dir', many, '--add-note', path.join(many, 'note-draft.txt'), '--no-git']));
+      ok('a command that is refused gives the lock back', () => assert.ok(!fs.existsSync(lock)));
+    }
     const bad = (...args) => assert.throws(() => node(args));
     ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });
     ok('rejects a bad date and a bad pattern', () => { bad('--date', '2026-02-31'); bad('--root', tmp, '--pattern', '([a-z'); });
@@ -1303,6 +1362,10 @@ try {
     }
     ok('every option a skill passes to the script is one the script takes', () => { assert.ok(named.size >= 10); for (const flag of named) assert.ok(parser.includes(`a === '${flag}'`), flag); });
     ok('no skill uses the retired count-based clearing of notes', () => assert.ok(!named.has('--seen')));
+    const today = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8');
+    const review = today.indexOf('## 4. Show the draft and wait');
+    const runs = [...today.matchAll(/^node .*--format-pending\s*$/gm)].map((m) => m.index);
+    ok('the queued entries are read once, before the user reviews them, so what is posted is what was shown', () => { assert.ok(review > 0); assert.equal(runs.length, 1); assert.ok(runs[0] < review); });
   }
 
   section('ticket ids and branch names');

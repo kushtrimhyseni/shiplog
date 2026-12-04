@@ -5,6 +5,23 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.1.2
+
+From a second independent audit, of 1.1.1.
+
+- The settings, the queue and the notes are changed under a lock, so two runs
+  at the same moment can no longer lose one run's change. Before, two runs
+  queueing entries at once could both report success and keep only one entry.
+  A run that cannot get the lock within three seconds stops and says so,
+  having changed nothing.
+- An amended commit counts as a rewrite only of the commit it replaced. Before,
+  a branch reset onto a commit that had been amended, and was written in the
+  same second as the commit reset away, was credited with that commit.
+- `/shiplog:today` reads the queued entries once, before you review them, and
+  posts exactly those. Before, it read the queue again after your yes, so an
+  entry another window queued in between could be posted unseen.
+- PRIVACY.md says the data folder is made private when the first command runs.
+
 ## 1.1.1
 
 From a full review after 1.1.0.

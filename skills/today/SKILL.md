@@ -55,6 +55,22 @@ If `groups`, `otherCommits`, `pending` and `userNotes` are all empty, say that
 no Claude Code sessions, commits or notes were found on this machine for that
 day, name the days in `notesOtherDays` if there are any, and stop.
 
+### Queued entries
+
+If `pending` is not empty, entries approved on an earlier run are still
+queued. Get them now, before you show anything to the user:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-pending
+```
+
+It prints one line per queued entry, in the form that goes on the page. Keep
+these lines. They are the queued entries of this run: what you show the user
+in step 4 and, if they say yes, exactly what you post. Run this once only.
+Another run in another window can change the queue at any time, and the user
+approves what they were shown, so never fetch the queue again later in this
+run to post from.
+
 ## 2. Decide what was finished
 
 A conversation about a ticket is not a finished ticket. Go by `evidence`:
@@ -216,8 +232,9 @@ Rules:
 
 ## 4. Show the draft and wait
 
-Show the draft entries in full, then the groups that were not logged, then any
-pending entries from earlier runs. Under each draft entry, list the commits it
+Show the draft entries in full, then the groups that were not logged, then the
+queued entries from earlier runs, read from the lines you got in step 1: date,
+ticket, project and title of each. Under each draft entry, list the commits it
 rests on, hash and subject, so that the user can see when an entry rests on a
 single unfinished-looking commit such as "wip". Under an entry that uses a
 note, show the note with its time. Then list any notes that were not drafted,
@@ -255,14 +272,13 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 It prints one line per entry, escaped so that the text cannot break the page.
 Use those lines exactly as printed. Never write or re-escape a line yourself.
 
-If the user also wants the pending entries posted, get their lines the same way:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-pending
-```
+If the user also wants the queued entries posted, insert the lines you got in
+step 1 under "Queued entries", exactly as they were printed then. Do not fetch
+the queue again: the user approved those lines, and the queue may have changed
+since.
 
 When the digest shows `pendingCount`, the queue was too long to print in full
-and `pending` holds a short list. Show that list to the user.
+there and `pending` holds a short list. The lines from step 1 are complete.
 
 ### Find the artifact
 
@@ -380,9 +396,9 @@ the plugin's data folder, where the user can still read them.
 
 After a verified post, remove from the queue the pending entries this run
 posted, and the ones the user dropped or that were left out as duplicates.
-Save them as a JSON array, exactly as `--format-pending` printed them, with
-your file-writing tool to `${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and
-run:
+Save them as a JSON array, exactly as `--format-pending` printed them in step
+1, with your file-writing tool to
+`${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and run:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"
