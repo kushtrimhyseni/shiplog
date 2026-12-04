@@ -671,6 +671,63 @@ try {
       ok('more projects than are looked at is said, not hidden', () => assert.ok(dm.warnings.some((w) => w.includes('45 projects') && w.includes('most recently'))));
     }
 
+    {
+      // Repositories that no session ever used as its folder: a session in the front end that also commits in the
+      // services beside it, and services changed by hand. They are found only through the repoRoots setting.
+      const parent = path.join(tmp, 'repos', 'rr-services'); fs.mkdirSync(parent, { recursive: true });
+      const child = (name) => { const r = makeRepo('rr-services/' + name); return r; };
+      const front = child('front');
+      sh(front, 'checkout', '-q', '-b', 'feature/ACME-30-front'); commit(front, 'ACME-30 front end work in a session');
+      sh(front, 'checkout', '-q', '-b', 'feature/ACME-31-front-by-hand', 'main'); commit(front, 'ACME-31 front end work by hand');
+      sh(front, 'checkout', '-q', 'feature/ACME-30-front');
+      const billing = child('billing');
+      sh(billing, 'remote', 'add', 'origin', 'https://github.com/acme/Juniper.git');
+      sh(billing, 'checkout', '-q', '-b', 'feature/ACME-30-billing'); commit(billing, 'ACME-30 billing work from the front end session');
+      const search = child('search'); commit(search, 'search index rebuilt by hand');
+      fs.mkdirSync(path.join(parent, 'docs-not-a-repo')); fs.writeFileSync(path.join(parent, 'docs-not-a-repo', 'readme.txt'), 'x');
+      fs.writeFileSync(path.join(parent, 'loose-file.txt'), 'x');
+      const deep = path.join(parent, 'group', 'nested'); fs.mkdirSync(deep, { recursive: true });
+      sh(deep, 'init', '-q', '-b', 'main'); sh(deep, 'config', 'user.email', 'dev@mail.example'); sh(deep, 'config', 'user.name', 'Dev'); sh(deep, 'config', 'commit.gpgsign', 'false');
+      fs.writeFileSync(path.join(deep, 'n.txt'), 'n'); sh(deep, 'add', '-A'); sh(deep, 'commit', '-q', '-m', 'nested two levels down');
+      const rroot = sessions('repo-roots', { '-front/s.jsonl': [user(at(9, 0), front, 'feature/ACME-30-front', 'build the checkout page and the billing call')] });
+      const rdata = path.join(tmp, 'rr-data'); fs.mkdirSync(rdata);
+      const set = (value, env) => node(['--data-dir', rdata, '--set', 'repoRoots=' + value], env ? { env } : {});
+      const without = digest(rroot, '--data-dir', rdata);
+      ok('without repoRoots, a repository no session used as its folder is not looked at', () => assert.ok(!without.otherCommits.some((o) => o.repo === 'Juniper' || o.repo === 'search')));
+      const saved = JSON.parse(set(parent + ' , ' + billing));
+      ok('repoRoots is saved as a list of folders', () => assert.equal(saved.config.repoRoots, [parent, billing].join(',')));
+      const d = digest(rroot, '--data-dir', rdata);
+      const find = (repo, branch) => d.otherCommits.filter((o) => o.repo === repo && (branch === undefined || o.branch === branch));
+      ok('a configured folder\'s repositories are looked at, named as everywhere else', () => { const j = find('Juniper', 'feature/ACME-30-billing'); assert.equal(j.length, 1); assert.equal(j[0].ticket, 'ACME-30'); assert.deepEqual(j[0].commits.map((c) => c.subject), ['ACME-30 billing work from the front end session']); assert.ok(find('search', 'main')[0].commits.some((c) => c.subject === 'search index rebuilt by hand')); });
+      ok('a folder that is not a repository is passed over, and so is one two levels down', () => assert.ok(!JSON.stringify(d.otherCommits).includes('nested two levels down') && !d.otherCommits.some((o) => o.repo === 'docs-not-a-repo')));
+      ok('a repository that is also a session\'s folder is looked at once, and its session branch is not repeated', () => { assert.equal(find('front', 'feature/ACME-31-front-by-hand').length, 1); assert.equal(find('front', 'feature/ACME-30-front').length, 0); assert.equal(group(d, 'front', 'feature/ACME-30-front').evidence, 'committed'); });
+      ok('a repository named twice, as a folder and inside one, is looked at once', () => { assert.equal(find('Juniper', 'feature/ACME-30-billing').length, 1); assert.equal(find('Juniper', 'main').length, 1); });
+      ok('no commit is shown twice with repoRoots either', () => { const all = [...d.groups.flatMap((g) => (g.git ? g.git.commits : [])), ...d.otherCommits.flatMap((o) => o.commits)].map((c) => c.hash); assert.equal(new Set(all).size, all.length); });
+      ok('the items have the same fields as other items of otherCommits', () => assert.deepEqual(Object.keys(find('search')[0]).sort(), Object.keys(d.otherCommits.find((o) => o.repo === 'front')).sort()));
+      ok('a configured folder itself can be a repository', () => { set(search); const one = digest(rroot, '--data-dir', rdata); assert.ok(one.otherCommits.some((o) => o.repo === 'search')); assert.ok(!one.otherCommits.some((o) => o.repo === 'Juniper')); });
+      const before = fs.readFileSync(path.join(rdata, 'config.json'), 'utf8');
+      ok('a relative path is refused, even one that exists from here, and nothing is saved', () => { assert.throws(() => node(['--data-dir', rdata, '--set', 'repoRoots=rr-services'], { cwd: path.dirname(parent) })); assert.equal(fs.readFileSync(path.join(rdata, 'config.json'), 'utf8'), before); });
+      ok('a path that does not exist is refused, and nothing is saved', () => { assert.throws(() => set(parent + ',' + path.join(tmp, 'no-such-root'))); assert.equal(fs.readFileSync(path.join(rdata, 'config.json'), 'utf8'), before); });
+      ok('a file is refused too', () => assert.throws(() => set(path.join(parent, 'loose-file.txt'))));
+      const home = path.join(tmp, 'rr-home'); fs.mkdirSync(path.join(home, 'code'), { recursive: true });
+      ok('a path that starts with ~ is the home folder', () => assert.equal(JSON.parse(set('~/code', { ...baseEnv, PATH: process.env.PATH, HOME: home, USERPROFILE: home })).config.repoRoots, path.join(home, 'code')));
+      ok('an empty value clears it', () => { const c = JSON.parse(set('')); assert.equal(c.config.repoRoots, undefined); });
+      const gone = path.join(tmp, 'rr-gone'); fs.mkdirSync(gone);
+      set(gone + ',' + parent);
+      fs.rmSync(gone, { recursive: true });
+      const dg = digest(rroot, '--data-dir', rdata);
+      ok('a configured folder that is gone is reported, and the rest are still looked at', () => { assert.ok(dg.warnings.some((w) => w.includes('rr-gone'))); assert.ok(dg.otherCommits.some((o) => o.repo === 'search')); });
+      {
+        // More repositories under the configured folders than are looked at.
+        const crowd = path.join(tmp, 'repos', 'rr-crowd'); fs.mkdirSync(crowd);
+        for (let i = 0; i < 62; i++) { const r = path.join(crowd, 'r' + String(i).padStart(2, '0')); fs.mkdirSync(r); sh(r, 'init', '-q', '-b', 'main'); }
+        set(crowd);
+        const dc = digest(rroot, '--data-dir', rdata);
+        ok('more repositories under repoRoots than are looked at is said, not hidden', () => assert.ok(dc.warnings.some((w) => w.includes('repoRoots') && w.includes('62') && w.includes('60'))));
+      }
+      set('');
+    }
+
     const many = { warnings: [], groups: [], otherCommits: [] };
     for (let i = 0; i < 8; i++) many.otherCommits.push({ repo: 'r' + i, branch: 'feature/' + 'x'.repeat(150), evidence: 'committed', commitCount: 5, commits: Array.from({ length: 5 }, (_, k) => ({ hash: 'abcdef0' + k, time: '10:00', subject: 'y'.repeat(110) })) });
     for (let i = 0; i < 40; i++) many.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: Array.from({ length: 20 }, () => 'f'.repeat(120)), gitCommands: ['git commit'], git: { commits: [] } });

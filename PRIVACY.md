@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 4 December 2026 (version 1.0.1)
+Last updated: 4 December 2026 (version 1.1.0)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -20,9 +20,10 @@ When you run `/shiplog:today`, a script bundled with the plugin
   and secrets
 - the first lines of one session file per project used in the last 30 days, to
   learn which folders you have worked in
-- the git history of the repositories in those folders, using read-only git
-  commands, and the address of each repository's remote, from which only the
-  repository's name is kept
+- the git history of the repositories in those folders, and of the
+  repositories in and directly under the folders you list in the `repoRoots`
+  setting, using read-only git commands, and the address of each repository's
+  remote, from which only the repository's name is kept
 - its own settings file, its queue of approved entries and your notes
 
 When you run `/shiplog:note`, Claude writes your note to a file in the

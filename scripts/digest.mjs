@@ -39,6 +39,9 @@ const OUTPUT_BUDGET = 24000;            // Claude Code's Bash tool returns about
 const LIMITS = { prompts: 10, promptChars: 240, notes: 2, noteChars: 500, files: 20, gitCommands: 10, commits: 20 };
 // Commits made outside Claude Code sessions: how far back a repository is remembered, and how much is looked at and printed.
 const OUTSIDE = { days: 30, folders: 40, branches: 8, commits: 5, subjectChars: 110, timeMs: 5000 };
+// Repositories under the folders named in the repoRoots setting have a cap of their own, so that the cap on
+// folders that had a session never pushes out the ones the user named.
+const ROOTS = { repos: 60 };
 
 /* ---------------------------------------------------------------- args */
 
@@ -187,7 +190,7 @@ function dataFile(dataDir, file, flag, write = false) {
 
 /* ---------------------------------------------------------------- config and queue */
 
-const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean', standupDays: 'string' };
+const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean', standupDays: 'string', repoRoots: 'string' };
 
 const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const WEEK_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -206,6 +209,33 @@ export function parseDays(text) {
     days.add(i);
   }
   return [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+}
+
+/** A folder as typed, with a leading ~ read as the home folder. */
+function expandHome(p) {
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+/**
+ * The folders of the repoRoots setting, from text such as "~/code, /srv/services": absolute paths of folders
+ * that exist, each once. Anything else stops the command, so a typing mistake is never saved.
+ */
+export function parseRoots(text) {
+  const parts = String(text ?? '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) fail('repoRoots needs at least one folder. Nothing was saved.');
+  const out = [];
+  for (const p of parts) {
+    const full = expandHome(p);
+    if (!path.isAbsolute(full)) fail(`repoRoots takes full paths, or paths that start with ~, got "${p}". Nothing was saved.`);
+    let st;
+    try { st = fs.statSync(full); } catch { fail(`repoRoots: ${p} does not exist. Nothing was saved.`); }
+    if (!st.isDirectory()) fail(`repoRoots: ${p} is not a folder. Nothing was saved.`);
+    const norm = path.resolve(full);
+    if (!out.includes(norm)) out.push(norm);
+  }
+  return out;
 }
 
 const configState = { damaged: null };
@@ -246,6 +276,7 @@ function saveSetting(dataDir, pair) {
     value = raw === 'true';
   }
   if (key === 'ticketPattern' && raw) checkPattern(raw, 'ticketPattern');
+  if (key === 'repoRoots' && raw) value = parseRoots(raw).join(',');
   if (key === 'standupDays' && raw) {
     const days = parseDays(raw);
     if (!days) fail(`standupDays must name days of the week, such as mon,wed,fri, got "${raw}"`);
@@ -863,6 +894,27 @@ async function folderOf(file) {
     }
   } catch { /* unreadable file */ } finally { rl.close(); input.destroy(); }
   return found;
+}
+
+/**
+ * The repositories under the repoRoots setting: each folder itself when it is a repository, and every folder
+ * directly inside it that is one. One level only. A folder is a repository when it holds .git, so a folder
+ * that merely sits inside some other repository, such as a home folder kept in git, is not taken for one.
+ */
+function configuredRepos(text, warnings) {
+  const found = [];
+  const isRepo = (dir) => { try { return fs.existsSync(path.join(dir, '.git')); } catch { return false; } };
+  for (const folder of String(text ?? '').split(',').map((p) => p.trim()).filter(Boolean)) {
+    let st;
+    try { st = fs.statSync(folder); } catch { warnings.push(`repoRoots: ${cut(folder, 200)} no longer exists, so it was not looked at.`); continue; }
+    if (!st.isDirectory()) { warnings.push(`repoRoots: ${cut(folder, 200)} is not a folder, so it was not looked at.`); continue; }
+    if (isRepo(folder)) found.push(folder);
+    let kids = [];
+    try { kids = fs.readdirSync(folder, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); }
+    catch { warnings.push(`repoRoots: the folders in ${cut(folder, 200)} could not be listed.`); }
+    for (const k of kids) if (isRepo(path.join(folder, k))) found.push(path.join(folder, k));
+  }
+  return [...new Set(found)];
 }
 
 /** Working folders of projects with a session since `sinceMs`, most recent first. One session file is opened per project. */
@@ -1786,12 +1838,23 @@ async function main() {
   let other = [];
   if (args.git && !gitState.missing) {
     const sinceMs = day.start.getTime() - OUTSIDE.days * 24 * 60 * 60 * 1000;
+    // Repositories in this order: those of today's sessions, those under repoRoots, then those that had a session
+    // in the last weeks. Each is named by its top folder, as git reports it, so it is looked at once.
+    const ordered = [...rootCache.values()].map((i) => i.root);
+    const named = config.repoRoots ? configuredRepos(config.repoRoots, warnings) : [];
+    if (named.length > ROOTS.repos) warnings.push(`${named.length} repositories were found under repoRoots. Commits outside sessions were looked for in the first ${ROOTS.repos} only.`);
+    for (const dir of named.slice(0, ROOTS.repos)) {
+      if (gitState.missing) break;
+      const info = repoRoot(dir);
+      if (info.root) ordered.push(info.root);
+      else perItem.push(`repoRoots: git could not read ${cut(dir, 200)}, so it was not looked at.`);
+    }
     const started = Date.now();
     for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs, warnings) : []) {
       if (gitState.missing || Date.now() - started > OUTSIDE.timeMs) break;
-      repoRoot(cwd);
+      ordered.push(repoRoot(cwd).root);
     }
-    const roots = [...new Set([...rootCache.values()].map((i) => i.root).filter(Boolean))];
+    const roots = [...new Set(ordered.filter(Boolean))];
     const covered = built.covered;
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
     other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings);
@@ -1824,7 +1887,7 @@ async function main() {
     notes: [
       'Only Claude Code sessions run on this machine are included.',
       'git.commits lists commits made on that branch on this machine today, read from git\'s local history.',
-      'otherCommits lists branches with commits made that day on this machine but no session that day, in repositories that had a session in the last ' + OUTSIDE.days + ' days.',
+      'otherCommits lists branches with commits made that day on this machine but no session that day, in repositories that had a session in the last ' + OUTSIDE.days + ' days and in those under the repoRoots setting. A repository that a session changed but never used as its folder, such as a service next to the one Claude Code was started in, is found only through repoRoots.',
       'userNotes are notes the user wrote that day with /shiplog:note, about work that may have left no commit. notesOtherDays counts notes still kept for other days.',
       'activeMinutes is time with session activity (gaps over 5 minutes are not counted). It is not time worked.',
       'Text is truncated and passed through best-effort secret redaction. Review before posting.'

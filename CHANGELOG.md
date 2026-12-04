@@ -5,6 +5,20 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.1.0
+
+- New setting `repoRoots`: folders to look in for commits made outside
+  sessions. Each folder, when it is a repository, and every repository directly
+  inside it are looked at, up to 60, with a warning when there are more. Before,
+  only repositories that had been a session's folder in the last 30 days were
+  looked at, so commits in a repository that a session changed without being
+  started in it, such as a backend service changed from a front end session,
+  never reached the draft. Set it with `--set 'repoRoots=~/code'`; paths must
+  be full or start with `~`, and must exist.
+- Found repositories are named as everywhere else and looked at once each,
+  however many settings or sessions point at them. Commits a session's entry
+  already lists are not offered again.
+
 ## 1.0.1
 
 Fixes from an independent audit of 1.0.0. Every fix in the script or the page
