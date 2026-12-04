@@ -150,7 +150,16 @@ claude plugin marketplace add kushtrimhyseni/shiplog
 claude plugin install shiplog@kushtrimhyseni
 ```
 
-To pick up a new version later, run `claude plugin update shiplog@kushtrimhyseni`.
+## Updates
+
+Each release has a version number, a `v<version>` tag in git, and an entry in
+[CHANGELOG.md](CHANGELOG.md). `claude plugin update shiplog@kushtrimhyseni`
+installs a new release only when the version changes, not on every commit. To
+see exactly what a release changes before you install it, compare the tags,
+for example `git diff v1.0.0..v1.1.0` in a clone of this repository.
+
+Auto-update is off for this marketplace unless you turn it on, so nothing
+changes on your machine until you run the update yourself.
 
 On the first run the command asks whether to create a new Work Log artifact from
 the bundled template or to use one you already have. The artifact is created in
@@ -195,8 +204,9 @@ tool printed. The script passes Claude a reduced summary only:
   for other days
 
 The prompts, notes, commands, commit subjects and file names go through secret
-redaction: common API key and token formats, passwords in `key=value` form and
-on command lines, credentials in URLs, private keys, and long random strings.
+redaction: common API key and token formats, passwords in `key=value` form, on
+command lines and in sentences such as "the password is hunter22", credentials
+in URLs, private keys, and long random strings.
 Branch names, folder paths and repository names are passed as they are. The whole
 summary is capped at about 24,000 characters.
 
@@ -207,6 +217,34 @@ there.
 
 Entry text is escaped before it is written into the page, so text such as
 `</script>` in an entry cannot break the Work Log or run in it.
+
+## Security
+
+What protects you:
+
+- The script reads and writes only what is described above. A file it reads
+  or writes for Claude, such as the approved entries or a copy of your page,
+  must be a plain file directly in the plugin's data folder: any other path,
+  and any link, is refused. The settings, the queue and the notes are readable
+  by your user account only.
+- git runs without a shell, with the settings that could make a repository
+  run a program switched off, and with only the environment variables it needs.
+- The Work Log page shows every entry as text, never as markup, and loads
+  nothing from another site.
+- Nothing is posted until you approve the draft.
+
+What it does not protect against:
+
+- **Text that tries to give Claude instructions.** The summary can hold text
+  written by someone else: a file name, the subject of a commit you picked up
+  from another branch, or something a tool printed that Claude repeated. The
+  instructions tell Claude to treat all of it as data, and you approve what is
+  posted, but that is a rule Claude follows, not a guarantee. Read the draft.
+- **Secrets the redaction does not recognise.** Folder paths, branch names
+  and repository names are passed as they are, and redaction is best effort.
+- **A compromised account.** Whoever controls this repository controls what
+  the next release contains. Read the changelog and the change before you
+  update.
 
 To see what the script finds without any content, run:
 
@@ -287,6 +325,7 @@ skills/standup/SKILL.md           the /shiplog:standup command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
+CHANGELOG.md                      what each release changed
 tests/run.mjs                     tests
 docs/                             the pictures in this README, made from sample data
 .github/workflows/test.yml        runs the tests on Linux, macOS and Windows

@@ -13,16 +13,16 @@
  *                   [--root DIR] [--pattern REGEX] [--no-git]
  *   node digest.mjs --inspect [--date ...]          field names only, no content
  *   node digest.mjs --data-dir DIR --set key=value
- *   node digest.mjs --format-entries FILE           print page-safe lines for approved entries
+ *   node digest.mjs --data-dir DIR --format-entries DIR/FILE   print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries FILE
  *   node digest.mjs --data-dir DIR --format-pending
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
- *   node digest.mjs --rebuild-page PAGE.html --out NEW.html
+ *   node digest.mjs --data-dir DIR --rebuild-page DIR/PAGE.html --out DIR/NEW.html
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--seen N]
- *   node digest.mjs --standup PAGE.html [--data-dir DIR] [--project NAME] [--since YYYY-MM-DD] [--date ...]
+ *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME] [--since YYYY-MM-DD] [--date ...]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -88,6 +88,7 @@ function printHelp() {
     '  --set key=value                     save a config value and exit',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
+    '                                      FILE, PAGE and NEW (below) must be files directly in --data-dir',
     '  --format-pending                    print one page-safe line per queued entry and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
@@ -139,6 +140,42 @@ function toDate(value) {
   if (typeof value === 'string') { const d = new Date(value); return Number.isNaN(d.getTime()) ? null : d; }
   if (typeof value === 'number' && Number.isFinite(value)) return new Date(value < 1e12 ? value * 1000 : value);
   return null;
+}
+
+/* ---------------------------------------------------------------- the data folder */
+
+// What the plugin keeps (the Work Log address, approved entries, notes) is readable by the owner only. On
+// Windows, file modes do not apply and the folder's own permissions decide.
+const PRIVATE = { file: 0o600, dir: 0o700 };
+const posix = process.platform !== 'win32';
+function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } catch { /* not there */ } } }
+function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
+function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+/** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
+function tightenDataFolder(dataDir) {
+  if (!dataDir || !posix) return;
+  for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) tighten(path.join(dataDir, name));
+}
+
+/**
+ * A file the script reads or writes for Claude must sit directly in the plugin's data folder, and be a plain file:
+ * not a link, and not in a folder below or beside it. The folder is compared by identity on disk, as a name can be
+ * spelled in more than one way. Anything else is refused, so a mistaken or misled call cannot read or overwrite
+ * other files. `write` allows a file that does not exist yet.
+ */
+function dataFile(dataDir, file, flag, write = false) {
+  if (!dataDir) fail(`${flag} needs --data-dir`);
+  let folder;
+  try { folder = fs.statSync(dataDir, { bigint: true }); } catch { fail(`The data folder ${dataDir} does not exist.`); }
+  const full = path.resolve(String(file));
+  let st = null;
+  try { st = fs.lstatSync(full, { bigint: true }); } catch { if (!write) fail(`${flag}: ${file} does not exist.`); }
+  if (st && !st.isFile()) fail(`${flag}: ${file} is not a plain file. Only plain files in the data folder are read or written.`);
+  let parent;
+  try { parent = fs.statSync(path.dirname(full), { bigint: true }); } catch { parent = null; }
+  if (!parent || parent.dev !== folder.dev || parent.ino !== folder.ino) fail(`${flag}: ${file} must be a file directly in the data folder ${dataDir}.`);
+  return full;
 }
 
 /* ---------------------------------------------------------------- config and queue */
@@ -210,8 +247,8 @@ function saveSetting(dataDir, pair) {
   const cfg = loadConfig(dataDir);
   refuseDamagedConfig();
   if (raw === '') delete cfg[key]; else cfg[key] = value;
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+  ensureDir(dataDir);
+  writePrivate(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
   return cfg;
 }
 
@@ -407,7 +444,10 @@ export function rebuildPage(oldHtml, templateHtml) {
 
 function readEntriesFile(file) {
   let data;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Could not read entries from ${file}: ${e.message}`); }
+  // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { fail(`Could not read ${file}.`); }
+  try { data = JSON.parse(text); } catch { fail(`${file} is not valid JSON. It must hold a JSON array of entries.`); }
   const list = Array.isArray(data) ? data : [data];
   if (!list.length) fail(`${file} holds no entries`);
   return list.map((e, i) => {
@@ -434,8 +474,8 @@ function readPending(dataDir) {
 /** Move unreadable lines to a file of their own, where a person can still recover them. */
 function setAsideDamaged(dataDir, damaged, name = 'pending-unreadable.txt') {
   if (!damaged.length) return 0;
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.appendFileSync(path.join(dataDir, name), damaged.join('\n') + '\n');
+  ensureDir(dataDir);
+  appendPrivate(path.join(dataDir, name), damaged.join('\n') + '\n');
   return damaged.length;
 }
 
@@ -446,9 +486,9 @@ function queueEntries(dataDir, entries) {
   const byKey = new Map();
   for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
   const all = [...byKey.values()];
-  fs.mkdirSync(dataDir, { recursive: true });
+  ensureDir(dataDir);
   const aside = setAsideDamaged(dataDir, queued.damaged);
-  fs.writeFileSync(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  writePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
   return { count: all.length, aside };
 }
 
@@ -527,6 +567,10 @@ const SECRET_RULES = [
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
     (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]')],
+  // A secret written in a sentence: "the password is hunter22". Only a value that looks like a token is hidden,
+  // so "the password is wrong" and "the token was expired" stay readable.
+  [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,
+    (m, head, quote, value) => (looksLikeToken(value.replace(/[.)\]}]+$/, '')) ? head + quote + '[redacted]' : m)],
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
   [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
 ];
@@ -622,7 +666,7 @@ function addNote(dataDir, file, useGit) {
     if (info.root) repo = remoteName(info.root) || cut(path.basename(info.root), TEXT_FIELDS.repo);
   }
   const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
-  fs.appendFileSync(notesFile(dataDir), JSON.stringify(note) + '\n');
+  appendPrivate(notesFile(dataDir), JSON.stringify(note) + '\n');
   try { fs.rmSync(real); } catch { /* the note is saved either way */ }
   const out = { ok: true, ...note, notesThatDay: today + 1 };
   if (full.length > NOTE.chars) out.shortened = true;
@@ -645,7 +689,7 @@ function clearNotes(dataDir, label, seen) {
   if (keep.length) {
     // Written aside and moved into place, so a run that stops halfway never leaves half a file.
     const next = file + '.new';
-    fs.writeFileSync(next, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
+    writePrivate(next, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
     fs.renameSync(next, file);
   } else {
     try { fs.rmSync(file); } catch { /* there were no notes */ }
@@ -1471,6 +1515,7 @@ export function fitToBudget(result, budget = OUTPUT_BUDGET) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  tightenDataFolder(args.dataDir);
 
   const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
   if (args.templateVersion) {
@@ -1480,11 +1525,15 @@ async function main() {
   }
   if (args.rebuildPage) {
     if (!args.out) fail('--rebuild-page needs --out FILE');
-    if (path.resolve(args.out) === path.resolve(args.rebuildPage)) fail('--out must be a different file from the page being rebuilt');
+    const from = dataFile(args.dataDir, args.rebuildPage, '--rebuild-page');
+    const to = dataFile(args.dataDir, args.out, '--out', true);
+    // The new page is written only as an .html file, so it can never take the place of the settings, the queue or the notes.
+    if (!/\.html?$/i.test(to)) fail('--out must name an .html file in the data folder');
+    if (to === from) fail('--out must be a different file from the page being rebuilt');
     let result;
-    try { result = rebuildPage(fs.readFileSync(args.rebuildPage, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
+    try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
     catch (e) { fail(e.message); }
-    fs.writeFileSync(args.out, result.html);
+    writePrivate(to, result.html);
     process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, changedLines: result.changed, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
     return;
   }
@@ -1495,7 +1544,7 @@ async function main() {
     return;
   }
   if (args.formatEntries) {
-    process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
+    process.stdout.write(readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries')).map(pageLine).join('\n') + '\n');
     return;
   }
   if (args.standup) {
@@ -1503,7 +1552,8 @@ async function main() {
     const today = resolveDay(args.date).label;
     if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
     const days = parseDays(loadConfig(args.dataDir).standupDays);
-    try { out = standupFrom(fs.readFileSync(args.standup, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days }); }
+    const page = dataFile(args.dataDir, args.standup, '--standup');
+    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days }); }
     catch (e) { fail(e.message); }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
@@ -1536,7 +1586,7 @@ async function main() {
       try { fs.rmSync(pendingFile(args.dataDir)); } catch { /* nothing queued */ }
       queued = 0;
     }
-    if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(args.queueEntries)); queued = r.count; aside += r.aside; }
+    if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'))); queued = r.count; aside += r.aside; }
     const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
