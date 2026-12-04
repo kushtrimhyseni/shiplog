@@ -23,7 +23,7 @@
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
- *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME] [--since YYYY-MM-DD] [--date ...]
+ *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -76,6 +76,7 @@ function parseArgs(argv) {
     else if (a === '--standup') out.standup = next();
     else if (a === '--project') out.project = next();
     else if (a === '--since') out.since = next();
+    else if (a === '--aliases') out.aliases = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -103,9 +104,10 @@ function printHelp() {
     '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
-    '  --standup PAGE [--project NAME] [--since DAY]',
+    '  --standup PAGE [--project NAME] [--since DAY] [--aliases SETTINGS]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
-    '                                      last of the standupDays setting before --date (default today), or of the last logged day',
+    '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
+    '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
@@ -434,16 +436,50 @@ function dataLines(html) {
 }
 
 /** The project an entry is filed under, by the page's own rule: its repository, else its ticket's letters. */
-export function projectOf(e) {
-  if (e.repo) return e.repo;
-  const ticket = String(e.ticket ?? '');
-  const m = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
-  return m ? m[1].toUpperCase() : 'No project';
+export function projectOf(e, aliases = NO_ALIASES) {
+  let base = 'No project';
+  if (e.repo) base = e.repo;
+  else {
+    const ticket = String(e.ticket ?? '');
+    const m = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    if (m) base = m[1].toUpperCase();
+  }
+  // The page's "project names" setting can show several filed names under one name.
+  return aliases.get(base) ?? base;
+}
+
+const NO_ALIASES = new Map();
+const ALIAS_LIMIT = { name: 80, count: 200 };
+const isPlainMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const aliasText = (v) => (typeof v === 'string' && v.trim() && v.trim().length <= ALIAS_LIMIT.name ? v.trim() : '');
+
+/**
+ * The project names from the page's settings document, checked as the page checks them: a filed name to the
+ * name it is shown under, each at most 80 characters, at most 200 of them, the first of two equal names kept.
+ * Anyone the page is shared with for writing could have put anything there, so a value that does not fit is
+ * left out, and a document of the wrong shape gives no names at all.
+ */
+export function cleanAliases(settings) {
+  const out = new Map();
+  if (!isPlainMap(settings) || !isPlainMap(settings.aliases)) return out;
+  for (const k of Object.keys(settings.aliases)) {
+    const name = aliasText(k), shown = aliasText(settings.aliases[k]);
+    if (out.size < ALIAS_LIMIT.count && name && shown && !out.has(name)) out.set(name, shown);
+  }
+  return out;
 }
 
 const STANDUP = { entries: 40, titleChars: 120, fixChars: 200 };
 
 const shiftDay = (label, n) => { const d = realDate(label); return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+
+const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+/** An entry cut to what a standup line needs. */
+function standupLine(e, aliases) {
+  const o = { date: e.date, ticket: e.ticket, project: projectOf(e, aliases), title: clip(e.title, STANDUP.titleChars), type: e.type };
+  if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
+  return o;
+}
 
 /**
  * What a standup reports as done: the entries the page holds for the days since the last standup, optionally
@@ -451,26 +487,13 @@ const shiftDay = (label, n) => { const d = realDate(label); return ymd(new Date(
  * last of the person's standup `days` before today (work done after that standup was not reported in it),
  * else it is the last day before today that has entries. Entries are read as the page reads them, so a later
  * line for the same work replaces the earlier one. Each is cut to what a standup line needs.
+ *
+ * `queued` holds the entries approved for the page but still queued on this machine. Those for the same range
+ * and project are given as `pending`. They are chosen here, from the whole queue, so that one project's
+ * standup never holds another's work. `aliases` are the page's project names: a project is asked for, and
+ * shown, by the name the page shows it under.
  */
-const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
-/** An entry cut to what a standup line needs. */
-function standupLine(e) {
-  const o = { date: e.date, ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
-  if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
-  return o;
-}
-
-/**
- * Entries approved for the page but still queued on this machine, for the same range and project as a standup.
- * They are chosen here, from the whole queue, so that one project's standup never holds another's work.
- */
-export function standupQueued(queued, s) {
-  const want = s.project ? s.project.toLowerCase() : null;
-  const list = queued.filter((e) => e.date < s.today && (s.from === null || e.date >= s.from) && (!want || projectOf(e).toLowerCase() === want));
-  return list.sort(byDate).slice(0, STANDUP.entries).map(standupLine);
-}
-
-export function standupFrom(html, today, project, { since = null, days = null } = {}) {
+export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [] } = {}) {
   const lines = dataLines(html);
   if (lines === null) throw new Error('This page has no Work Log data block');
   const byKey = new Map();
@@ -479,10 +502,12 @@ export function standupFrom(html, today, project, { since = null, days = null } 
     if (l.note) continue;
     let e;
     try { e = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { unreadable++; continue; }
+    // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
     byKey.set(entryKey(e), e);
   }
   const want = project ? project.toLowerCase() : null;
-  const before = [...byKey.values()].filter((e) => e.date < today && (!want || projectOf(e).toLowerCase() === want));
+  const mine = (e) => !want || projectOf(e, aliases).toLowerCase() === want;
+  const before = [...byKey.values()].filter((e) => e.date < today && mine(e));
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
   let from = lastDay, to = lastDay, basis = 'last-logged-day';
   if (since || (days && days.length)) {
@@ -495,17 +520,30 @@ export function standupFrom(html, today, project, { since = null, days = null } 
     }
   }
   // The page keeps entries in the order they were posted. A standup reads them day by day.
-  const day = before.filter((e) => from !== null && e.date >= from).sort(byDate).map(standupLine);
+  const day = before.filter((e) => from !== null && e.date >= from).sort(byDate).map((e) => standupLine(e, aliases));
   const out = { today, from, to, basis, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
-  // A name that matches nothing on the whole page is a typing mistake, or not a project at all.
-  if (want && ![...byKey.values()].some((e) => projectOf(e).toLowerCase() === want)) {
+  if (want) {
+    // Every filed name shown under the project asked for, so that sessions, branches and notes, which know only
+    // their repository, can be matched to it. The name itself counts too, unless the page shows it under another.
+    const repos = new Set();
+    for (const [name, shown] of aliases) if (shown.toLowerCase() === want) repos.add(name);
+    for (const e of [...byKey.values(), ...queued]) if (mine(e)) repos.add(projectOf(e));
+    if (![...aliases].some(([name, shown]) => name.toLowerCase() === want && shown.toLowerCase() !== want)) repos.add(project);
+    out.repos = [...repos].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)).slice(0, ALIAS_LIMIT.count).map((name) => clip(name, ALIAS_LIMIT.name));
+  }
+  // A name that matches nothing on the whole page, in the queue or among the page's names is a typing mistake,
+  // or not a project at all.
+  const all = [...byKey.values(), ...queued];
+  if (want && !all.some(mine) && ![...aliases.values()].some((shown) => shown.toLowerCase() === want)) {
     const count = new Map();
-    for (const e of byKey.values()) count.set(projectOf(e), (count.get(projectOf(e)) || 0) + 1);
+    for (const e of all) { const p = projectOf(e, aliases); count.set(p, (count.get(p) || 0) + 1); }
     out.unknownProject = true;
     out.projects = [...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 20).map(([name]) => clip(name, 80));
   }
   if (day.length > STANDUP.entries) out.entryCount = day.length;
   if (unreadable) out.unreadableLines = unreadable;
+  const pending = queued.filter((e) => e.date < today && (from === null || e.date >= from) && mine(e));
+  if (pending.length) out.pending = pending.sort(byDate).slice(0, STANDUP.entries).map((e) => standupLine(e, aliases));
   return out;
 }
 
@@ -1806,10 +1844,14 @@ async function main() {
     if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
     const days = parseDays(loadConfig(args.dataDir).standupDays);
     const page = dataFile(args.dataDir, args.standup, '--standup');
-    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days }); }
+    let aliases;
+    if (args.aliases !== undefined) {
+      const file = dataFile(args.dataDir, args.aliases, '--aliases');
+      // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
+      try { aliases = cleanAliases(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
+    }
+    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
     catch (e) { fail(e.message); }
-    const queued = standupQueued(readPending(args.dataDir), out);
-    if (queued.length) out.pending = queued;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }

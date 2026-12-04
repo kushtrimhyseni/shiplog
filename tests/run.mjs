@@ -997,6 +997,52 @@ try {
     fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ACME-' + (100 + i), repo: 'Kestrel', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
     const many = up(busy);
     ok('a very busy day still fits the output limit, and says what was left out', () => { const b = JSON.parse(many); assert.ok(many.length <= 24000, String(many.length)); assert.equal(b.entries.length, 40); assert.equal(b.entryCount, 100); assert.ok(b.entries.every((e) => e.fix.length <= 200)); });
+    {
+      // The page's settings can show several repositories under one name. The standup names projects as the page does.
+      const ad = path.join(tmp, 'standup-aliases'); fs.mkdirSync(ad);
+      const apage = path.join(ad, 'standup-page.html');
+      const at = (date, ticket, repo, title) => pageLine({ date, ticket, repo, title, type: 'bug' });
+      fs.writeFileSync(apage, pageWith([
+        at('2026-12-03', '#12', 'Juniper-web', 'Web issue twelve'),
+        at('2026-12-03', '#12', 'Juniper-api', 'Api issue twelve'),
+        at('2026-12-03', 'ACME-1', 'Kestrel', 'Kestrel work'),
+        at('2026-12-03', 'BETA-2', undefined, 'Filed by its letters')
+      ]));
+      const settings = path.join(ad, 'standup-aliases.json');
+      const write = (doc) => fs.writeFileSync(settings, JSON.stringify(doc));
+      const run = (...args) => JSON.parse(node(['--standup', apage, '--data-dir', ad, '--date', '2026-12-05', ...args]));
+      write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk' }, links: {}, locale: 'en-US' });
+      const all = run('--aliases', settings);
+      ok('entries are named by the page\'s project names, also those filed by their ticket\'s letters', () => assert.deepEqual(all.entries.map((e) => [e.ticket, e.project]), [['#12', 'Juniper'], ['#12', 'Juniper'], ['ACME-1', 'Kestrel'], ['BETA-2', 'Kestrel']]));
+      ok('without a project asked for, there is no list of repositories', () => assert.equal(all.repos, undefined));
+      const jun = run('--aliases', settings, '--project', 'juniper');
+      ok('a merged name gives the work of every repository shown under it, #12 in each kept apart', () => assert.deepEqual(jun.entries.map((e) => e.title).sort(), ['Api issue twelve', 'Web issue twelve']));
+      ok('a merged name lists each repository shown under it, for sessions and notes', () => assert.deepEqual(jun.repos, ['juniper', 'Juniper-api', 'Juniper-web']));
+      ok('a name merged with the letters of tickets lists those letters', () => assert.deepEqual(run('--aliases', settings, '--project', 'Kestrel').repos, ['BETA', 'Kestrel']));
+      const raw = run('--aliases', settings, '--project', 'Juniper-web');
+      ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
+      ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
+      const qfile = path.join(ad, 'approved-owl.json');
+      fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
+      node(['--data-dir', ad, '--queue-entries', qfile]);
+      const owl = run('--aliases', settings, '--project', 'Owl');
+      ok('queued work is named and picked by the merged name', () => { assert.equal(owl.unknownProject, undefined); assert.deepEqual(owl.pending.map((e) => [e.ticket, e.project]), [['O-1', 'Owl']]); assert.deepEqual(owl.repos, ['Owl', 'Owl-app']); });
+      ok('a project whose only work is queued is not unknown', () => { const q = run('--project', 'quail'); assert.equal(q.unknownProject, undefined); assert.deepEqual(q.pending.map((e) => e.ticket), ['Q-9']); });
+      ok('an unknown name lists the queued projects too', () => assert.ok(run('--project', 'Nope').projects.includes('Quail')));
+      node(['--data-dir', ad, '--queue-clear']);
+      write({ aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': ['Juniper'], Kestrel: 7, ['x'.repeat(81)]: 'Long', BETA: 'y'.repeat(81), ' ': 'Blank', ['__proto__']: 'Proto' } });
+      ok('names of the wrong kind or length are left out, the rest kept', () => assert.deepEqual(run('--aliases', settings).entries.map((e) => e.project), ['Juniper', 'Juniper-api', 'Kestrel', 'BETA']));
+      for (const doc of [[], 'Juniper', null, { aliases: [['Juniper-web', 'Juniper']] }, { aliases: 'Juniper' }]) {
+        write(doc);
+        ok(`a settings document of the wrong shape (${JSON.stringify(doc)}) names nothing, and is not an error`, () => assert.deepEqual(run('--aliases', settings).entries.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']));
+      }
+      const refusedWith = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
+      fs.writeFileSync(settings, 'my-secret-value-123 is not JSON');
+      ok('a settings file that is not JSON is refused without quoting it', () => { const err = refusedWith(['--standup', apage, '--data-dir', ad, '--aliases', settings]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
+      const outside = path.join(tmp, 'standup-aliases-outside.json');
+      fs.writeFileSync(outside, JSON.stringify({ aliases: { Kestrel: 'my-secret-value-123' } }));
+      ok('--aliases reads no file outside the data folder, and prints nothing of it', () => { const err = refusedWith(['--standup', apage, '--data-dir', ad, '--aliases', outside]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
+    }
   }
 
   /* ============================================================ order, size, format */
