@@ -455,7 +455,25 @@ older page has no Settings button: leave it alone until it is updated.
 1. Read the artifact's declaration with the `read_declaration` tool of the
    claude-artifacts server. If the tool is listed but not loaded, load it
    first.
-2. If it declares `db`, change nothing and go on.
+2. If it declares `db`, check who may read and write `config/settings`, the
+   document the settings are kept in. Of its rules (`db.rules`), take the one
+   whose `path` is `config/settings`, else `config`, else `""`. A level that
+   rule leaves out comes from the next one in that order; with none at all,
+   `read` is `view` and `write` is `interact`. If that gives `read: "view"`
+   and `write: "owner"`, change nothing, skip steps 3 and 4 and go on. Otherwise
+   declare with `declare_capabilities` as in step 3, but with `capabilities`
+   unchanged except in `db.rules`: put in this rule, in place of any rule
+   whose `path` is already `config/settings`, and leave every other rule as
+   it is:
+
+   ```json
+   { "path": "config/settings", "read": "view", "write": "owner" }
+   ```
+
+   Then tell the user once, in one line, what `config/settings` allowed
+   before (who could read, who could write) and that now everyone the page
+   is shared with can read the settings and only the owner can change them.
+   Skip steps 3 and 4.
 3. Otherwise declare it with `declare_capabilities`, passing:
    - `base_version`: the `version` that `read_declaration` returned;
    - `shared_live`: its `read` value, unless that is `owner`, and

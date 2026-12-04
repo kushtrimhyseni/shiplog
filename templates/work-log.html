@@ -699,7 +699,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       var repo = cell(r[0]), u = cell(r[1]);
       if (!repo || !u) return;
       if (!linkTemplate(u)) errors.push('Issue link for ' + repo + ': ' + LINK_RULE);
-      else { issues[repo] = u; nIssues++; }
+      else { issues[repo.toLowerCase()] = u; nIssues++; }
     });
     (f.aliases || []).forEach(function (r) {
       var base = cell(r[0]), name = cell(r[1]);
@@ -710,16 +710,24 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     if (nIssues) links['#'] = issues;
     return { errors: errors, sections: { links: links, aliases: aliases, locale: LOCALES.indexOf(f.locale) >= 0 ? f.locale : '' } };
   }
-  /* The document to save: the latest one the database sent, with only the sections changed in this form put in.
-     So saving a new link in one tab keeps a project name saved meanwhile in another. */
-  function mergedSettings(latest, opened, now) {
-    var doc = {};
-    if (isMap(latest)) Object.keys(latest).forEach(function (k) { doc[k] = latest[k]; });
-    ['links', 'aliases', 'locale'].forEach(function (k) {
-      if (JSON.stringify(now[k]) !== JSON.stringify(opened[k])) doc[k] = now[k];
-    });
-    doc.v = 1;
-    return JSON.parse(JSON.stringify(doc));
+  /* What this form changed since it was opened, key by key, with null for a key taken out, or null when nothing
+     changed. The database merges it into what is saved, so a save never undoes what another tab saved meanwhile,
+     nor a setting this form did not show (a project name for a repository with no entries left). The page reads
+     a null as no setting. */
+  function settingsPatch(opened, now) {
+    function diff(a, b) {
+      if (!isMap(a) && !isMap(b)) return JSON.stringify(a) === JSON.stringify(b) ? undefined : (b === undefined ? null : b);
+      a = isMap(a) ? a : {}; b = isMap(b) ? b : {};
+      var out = Object.create(null), any = false;
+      Object.keys(a).concat(Object.keys(b)).forEach(function (k) {
+        if (own(out, k)) return;
+        var d = diff(own(a, k) ? a[k] : undefined, own(b, k) ? b[k] : undefined);
+        if (d !== undefined) { out[k] = d; any = true; }
+      });
+      return any ? out : undefined;
+    }
+    var p = diff(opened, now);
+    return p ? JSON.parse(JSON.stringify(p)) : null;
   }
 
   /* ---------- the viewer's own view ---------- */
@@ -1482,9 +1490,13 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     var r = settingsFrom(readPanel());
     showErrors(r.errors);
     if (r.errors.length) { $('s-error').scrollIntoView({ block: 'nearest' }); return; }
-    var doc = mergedSettings(latestRaw, opened, r.sections);
+    var patch = settingsPatch(opened, r.sections);
+    if (!patch) { closePanel(); return; }
+    var ref = DB.doc(SETTINGS_PATH);
+    patch.v = 1;
     saving = true; $('s-save').disabled = true; $('s-status').textContent = 'Saving…';
-    DB.doc(SETTINGS_PATH).set(doc).then(function () {
+    /* update merges into the saved document but needs one to exist: the first save writes it whole. */
+    (isMap(latestRaw) ? ref.update(patch) : ref.set(patch)).then(function () {
       saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
       closePanel();
       $('live').textContent = 'Settings saved.';
