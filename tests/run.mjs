@@ -158,6 +158,49 @@ try {
     sh(repo, 'push', '-q', '-u', 'origin', B);
     ok('calls it pushed once the branch is on the remote', () => assert.equal(group(digest(root), 'shop-api').evidence, 'committed-and-pushed'));
 
+    {
+      // The plugin's own commands are talk about the log, not the work. Their replies must not push out the
+      // notes Claude wrote about the work itself.
+      const dir = path.join(tmp, 'own-turns'); fs.mkdirSync(dir);
+      const cmd = (ts, name, text) => user(ts, dir, '', `<command-message>shiplog:${name}</command-message>\n<command-name>/shiplog:${name}</command-name>\n<command-args>${text}</command-args>`);
+      const own = sessions('own-turns', { '-o/a.jsonl': [
+        user(at(9, 0), dir, '', 'fix the export join'),
+        say(at(9, 5), dir, '', 'Fixed: the export joined on the wrong key, so customers without a VAT id were dropped.'),
+        cmd(at(11, 0), 'note', 'Call with the team about the launch'),
+        user(at(11, 0), dir, '', 'Base directory for this skill: /plugins/shiplog/skills/note\n\n# Note work that leaves no commit'),
+        say(at(11, 1), dir, '', 'Noted for today at 11:00 under AutoZulu: the end-of-day run will offer it.'),
+        cmd(at(12, 0), 'note', 'Reviewed the pull request'),
+        say(at(12, 1), dir, '', 'Noted for today at 12:00 under AutoZulu: the end-of-day run will offer it.'),
+        user(at(13, 0), dir, '', 'now rename the helper'),
+        say(at(13, 5), dir, '', 'Renamed the helper and updated its three callers in the export module.')
+      ] });
+      const g2 = digest(own, '--no-git').groups[0];
+      ok('replies to the plugin\'s own commands are not kept as notes about the work', () => assert.deepEqual(g2.closingNotes.map((n) => n.slice(0, 7)), ['Fixed: ', 'Renamed']));
+      ok('the text of a skill is not counted as something the user asked', () => assert.deepEqual(g2.prompts, ['fix the export join', 'now rename the helper']));
+      const quoted = sessions('own-quoted', { '-q/a.jsonl': [
+        user(at(9, 0), dir, '', 'This session is being continued from a previous conversation. Earlier the user ran <command-name>/shiplog:today</command-name> and approved two entries.', { isCompactSummary: true }),
+        user(at(9, 1), dir, '', 'Earlier I ran <command-name>/shiplog:today</command-name>, now fix the importer'),
+        say(at(9, 5), dir, '', 'Fixed the importer: it read the header row as data when the file began with a blank line.')
+      ] });
+      ok('a message that only quotes one of the commands does not hide the work that follows', () => assert.equal(digest(quoted, '--no-git').groups[0].closingNotes.length, 1));
+    }
+    {
+      // A branch merged into main by hand has no upstream of its own, but its work is on the remote.
+      const r = makeRepo('merged-by-hand');
+      const remote = path.join(tmp, 'repos', 'merged-by-hand.git');
+      execFileSync('git', ['init', '-q', '--bare', remote]);
+      sh(r, 'remote', 'add', 'origin', remote);
+      sh(r, 'push', '-q', '-u', 'origin', 'main');
+      sh(r, 'checkout', '-q', '-b', 'feature/ALPHA-50-merge');
+      commit(r, 'ALPHA-50 work');
+      const mroot = sessions('merged-by-hand', { '-m/a.jsonl': [user(at(9, 0), r, 'feature/ALPHA-50-merge', 'do the work')] });
+      ok('a branch with no upstream, and work no remote has, is not pushed', () => { const g3 = group(digest(mroot), 'merged-by-hand'); assert.equal(g3.evidence, 'committed'); assert.equal(g3.git.pushed, false); });
+      sh(r, 'checkout', '-q', 'main');
+      sh(r, 'merge', '-q', '--ff-only', 'feature/ALPHA-50-merge');
+      sh(r, 'push', '-q', 'origin', 'main');
+      ok('once a remote branch holds its work, it counts as pushed', () => assert.equal(group(digest(mroot), 'merged-by-hand').evidence, 'committed-and-pushed'));
+    }
+
     const ins = digest(root, '--inspect');
     ok('inspect lists field names without content', () => { assert.ok(ins.entryTypes.user.fields.includes('gitBranch')); assert.ok(!JSON.stringify(ins).includes('VAT')); assert.equal(ins.tools.Bash, 1); });
   }
@@ -661,6 +704,30 @@ try {
     });
     ok('a damaged line is set aside where it can still be read, not lost', () => { assert.equal(cleared.unreadableNoteLines, 1); assert.ok(fs.readFileSync(path.join(data, 'notes-unreadable.txt'), 'utf8').includes('cut off while be')); });
 
+    {
+      const d2 = path.join(tmp, 'notes-review'); fs.mkdirSync(d2);
+      const draft2 = path.join(d2, 'note-draft.txt');
+      const add2 = (text) => { fs.writeFileSync(draft2, text); return JSON.parse(node(['--data-dir', d2, '--add-note', draft2, '--no-git'])); };
+      const settings = '{\n  "artifact": "https://log.example/my-log"\n}\n';
+      fs.writeFileSync(path.join(d2, 'config.json'), settings);
+      ok('only the note draft is read as a note: the settings file is refused and kept', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'config.json'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'config.json'), 'utf8'), settings); });
+      const away = path.join(tmp, 'notes-away'); fs.mkdirSync(away);
+      fs.writeFileSync(path.join(away, 'note-draft.txt'), 'a draft in some other folder');
+      ok('a draft of the right name in another folder is refused and left where it is', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(away, 'note-draft.txt'), '--no-git'])); assert.ok(fs.existsSync(path.join(away, 'note-draft.txt'))); });
+      const plainNote = add2('Paired with a colleague on the export');
+      ok('a note stored as written says nothing about redaction', () => assert.equal(plainNote.redacted, undefined));
+      ok('the notes file itself cannot be fed back in as a note', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'notes.jsonl'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'notes.jsonl'), 'utf8').trim().split('\n').length, 1); });
+      const hidden = add2('key is ' + S.gh.slice(0, 2) + '\u200b' + S.gh.slice(2));
+      ok('a character that cannot be seen does not carry a secret past redaction', () => { assert.ok(!fs.readFileSync(path.join(d2, 'notes.jsonl'), 'utf8').includes(S.gh)); assert.equal(hidden.redacted, true); });
+      const prose = add2('Reset the staging password: everyone was locked out since Monday');
+      ok('when redaction changed a note, the answer says so and shows what was stored', () => { assert.equal(prose.redacted, true); assert.ok(prose.text.includes('[redacted]')); });
+      // The end-of-day run saw the first three notes. A fourth is written while its draft is on screen.
+      add2('written while the draft was on screen');
+      const part = JSON.parse(node(['--data-dir', d2, '--clear-notes', 'today', '--seen', '3']));
+      ok('clearing removes only the notes the run was shown', () => { assert.equal(part.cleared, 3); assert.equal(part.leftThatDay, 1); assert.deepEqual(JSON.parse(node(['--data-dir', d2, '--list-notes'])).notes.map((n) => n.text), ['written while the draft was on screen']); });
+      ok('the number seen must be a whole number', () => assert.throws(() => node(['--data-dir', d2, '--clear-notes', 'today', '--seen', 'all'])));
+    }
+
     const full = path.join(tmp, 'notes-full'); fs.mkdirSync(full);
     fs.writeFileSync(path.join(full, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: today, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
     fs.writeFileSync(path.join(full, 'note-draft.txt'), 'one too many');
@@ -699,6 +766,10 @@ try {
     const none = JSON.parse(node(['--standup', page, '--project', 'Nothing']));
     ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
     ok('a page with no Work Log data is refused', () => { const bad = path.join(tmp, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => node(['--standup', bad])); });
+    const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(fs.readFileSync(page, 'utf8'))[0];
+    const blockFile = path.join(tmp, 'standup-block.html');
+    fs.writeFileSync(blockFile, block);
+    ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(node(['--standup', blockFile])), s); });
     const busy = path.join(tmp, 'standup-busy.html');
     fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ALPHA-' + (100 + i), repo: 'AutoZulu', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
     const many = node(['--standup', busy]);

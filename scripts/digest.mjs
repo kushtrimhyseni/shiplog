@@ -19,9 +19,9 @@
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
  *   node digest.mjs --rebuild-page PAGE.html --out NEW.html
- *   node digest.mjs --data-dir DIR --add-note DIR/FILE    save a note for today, from a file in DIR
+ *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
- *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD
+ *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--seen N]
  *   node digest.mjs --standup PAGE.html [--project NAME] [--date ...]
  */
 import fs from 'node:fs';
@@ -65,6 +65,7 @@ function parseArgs(argv) {
     else if (a === '--add-note') out.addNote = next();
     else if (a === '--list-notes') out.listNotes = true;
     else if (a === '--clear-notes') out.clearNotes = next();
+    else if (a === '--seen') out.seen = next();
     else if (a === '--standup') out.standup = next();
     else if (a === '--project') out.project = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
@@ -89,9 +90,9 @@ function printHelp() {
     '  --format-pending                    print one page-safe line per queued entry and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
-    '  --add-note FILE                     save the text in FILE, a file in the data folder, as a note for today',
+    '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
-    '  --clear-notes DAY                   remove the notes of DAY (today, yesterday or YYYY-MM-DD)',
+    '  --clear-notes DAY [--seen N]        remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only its first N',
     '  --standup PAGE [--project NAME]     print the entries of the last day before --date (default today) that a saved Work Log page holds',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
@@ -198,7 +199,8 @@ const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fix: 1200
  * the direction of the text around them, are removed, so two names that look the same are the same.
  */
 // eslint-disable-next-line no-control-regex
-const tidy = (value) => String(value).replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+const INVISIBLE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const tidy = (value) => String(value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** The first `max` units of a text, never ending in half of a character. */
 function wholeChars(text, max) {
@@ -481,7 +483,9 @@ const SECRET_RULES = [
 ];
 
 export function redact(text) {
-  let s = String(text ?? '').slice(0, REDACT_INPUT_CHARS);
+  // Characters that cannot be seen are taken out first: one placed inside a token would hide it from every
+  // rule here, and is dropped later anyway, which would put the token back together.
+  let s = String(text ?? '').slice(0, REDACT_INPUT_CHARS).replace(INVISIBLE, '');
   for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
   return s;
 }
@@ -498,7 +502,7 @@ function clip(text, max) {
 
 // Work that leaves no commit, such as a call, a review or a deploy, is noted during the day with /shiplog:note and
 // offered at the end of it. A note is short and a day holds a bounded number of them, so the digest stays small.
-const NOTE = { chars: 500, perDay: 30, otherDays: 14 };
+const NOTE = { chars: 500, perDay: 30, otherDays: 14, draft: 'note-draft.txt' };
 
 function notesFile(dataDir) { return path.join(dataDir, 'notes.jsonl'); }
 
@@ -541,11 +545,18 @@ function notesOtherDays(notes, label) {
  */
 function addNote(dataDir, file, useGit) {
   if (!dataDir) fail('--add-note needs --data-dir');
-  let real, dir;
-  try { real = fs.realpathSync(file); dir = fs.realpathSync(dataDir); } catch (e) { fail(`Could not read the note: ${e.message}`); }
-  if (path.dirname(real) !== dir) fail(`The note must be a file in the data folder ${dataDir}. Nothing was saved.`);
+  let real, here, there;
+  try {
+    real = fs.realpathSync(file);
+    here = fs.statSync(path.dirname(real), { bigint: true });
+    there = fs.statSync(dataDir, { bigint: true });
+  } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  // The file is read and then removed, so it can only be the draft: never the settings, the queue or the notes.
+  // The folder is compared by identity on disk, as a name can be spelled in more than one way.
+  if (path.basename(real) !== NOTE.draft || here.dev !== there.dev || here.ino !== there.ino) fail(`The note must be the file ${NOTE.draft} in the data folder ${dataDir}. Nothing was saved.`);
   let raw;
-  try { raw = fs.readFileSync(real, 'utf8'); } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  const written = tidy(raw);
   const full = tidy(redact(raw));
   if (!full) fail('The note is empty. Nothing was saved.');
   const now = new Date();
@@ -564,14 +575,20 @@ function addNote(dataDir, file, useGit) {
   try { fs.rmSync(real); } catch { /* the note is saved either way */ }
   const out = { ok: true, ...note, notesThatDay: today + 1 };
   if (full.length > NOTE.chars) out.shortened = true;
+  // Redaction also catches ordinary words now and then ("password: everyone was locked out"). The person is
+  // told, so that a note that lost its meaning can be written again in other words.
+  if (full !== written) out.redacted = true;
   return out;
 }
 
 /** Remove one day's notes, after they were posted, queued or dropped. Unreadable lines are set aside, not lost. */
-function clearNotes(dataDir, label) {
+function clearNotes(dataDir, label, seen) {
   if (!dataDir) fail('--clear-notes needs --data-dir');
   const notes = readNotes(dataDir);
-  const keep = notes.filter((n) => n.date !== label);
+  // Notes are only ever added at the end, so the first `seen` of a day are the ones a run was shown. A note
+  // written while that run's draft was on screen stays, and is offered next time.
+  let left = seen === undefined ? 0 : seen;
+  const keep = notes.filter((n) => n.date !== label || (seen !== undefined && left-- <= 0));
   const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
   const file = notesFile(dataDir);
   if (keep.length) {
@@ -583,6 +600,8 @@ function clearNotes(dataDir, label) {
     try { fs.rmSync(file); } catch { /* there were no notes */ }
   }
   const out = { ok: true, date: label, cleared: notes.length - keep.length, remaining: keep.length };
+  const leftThatDay = keep.filter((n) => n.date === label).length;
+  if (leftThatDay) out.leftThatDay = leftThatDay;
   if (aside) out.unreadableNoteLines = aside;
   return out;
 }
@@ -715,7 +734,17 @@ async function recentFolders(root, sinceMs, warnings) {
   return folders;
 }
 
-const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|task-notification|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)\b|Caveat:|\[Request interrupted|This session is being continued from a previous conversation)/i;
+const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|task-notification|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)\b|Caveat:|\[Request interrupted|This session is being continued from a previous conversation|Base directory for this skill:)/i;
+// One of this plugin's own commands. What Claude says in answer is about the log, not about the work.
+// Only a message that begins with the command counts: a summary that merely quotes one does not.
+const OWN_COMMAND = /^\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?<command-name>\/?shiplog:[a-z-]+<\/command-name>/;
+
+/** The text of a message as it was stored, whatever it holds. */
+function rawText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((c) => c && c.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('\n');
+}
 
 function humanText(content) {
   let text = '';
@@ -743,6 +772,8 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
   let lastCwd = '', lastBranch = '';
   let lines = 0, isoLines = 0, usePrefilter = true;
   let hits = 0;
+  // True from one of this plugin's commands until the user next asks for something.
+  let ownTurn = false;
   const fallbackSession = path.basename(file, '.jsonl');
   for await (const line of rl) {
     if (!line) continue;
@@ -807,8 +838,10 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
       stats.userEntries++;
       if (content === undefined) stats.noContent++;
       if (side || o.isMeta === true || o.isCompactSummary === true) continue;
+      if (OWN_COMMAND.test(rawText(content).slice(0, 2000))) { ownTurn = true; continue; }
       const text = humanText(content);
       if (!text) continue;
+      ownTurn = false;
       stats.prompts++;
       g.promptCount++;
       g.prompts.push({ t, text: clip(redact(text), LIMITS.promptChars) });
@@ -818,7 +851,7 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
       if (!Array.isArray(content)) continue;
       for (const c of content) {
         if (!c || typeof c !== 'object') continue;
-        if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
+        if (c.type === 'text' && !side && !ownTurn && typeof c.text === 'string' && c.text.trim().length > 40) {
           g.notes.push({ t, text: clip(redact(c.text), LIMITS.noteChars) });
           if (g.notes.length > 40) g.notes.splice(0, 20);
         } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
@@ -1055,7 +1088,9 @@ function movedHere(root, branch, ref, day) {
 /** Whether a branch is fully pushed: true, false, or null when that cannot be told. */
 function pushedState(root, ref) {
   const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
-  if (!upstream) return false;
+  // No upstream of its own: the branch is pushed all the same when a remote branch holds everything on it, as
+  // after a merge into main by hand.
+  if (!upstream) return !!git(root, ['for-each-ref', '--count=1', '--contains', ref, '--format=%(refname)', 'refs/remotes']);
   // The upstream is whatever the repository's config says. Only a remote-tracking ref is "pushed", and anything
   // else, text shaped like an option included, never reaches git.
   if (!/^refs\/remotes\/[^\s]+$/.test(upstream) || upstream.includes('..')) return null;
@@ -1418,7 +1453,8 @@ async function main() {
     return;
   }
   if (args.clearNotes) {
-    process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label), null, 2) + '\n');
+    if (args.seen !== undefined && !/^\d{1,4}$/.test(args.seen)) fail(`--seen must be a whole number, got "${args.seen}"`);
+    process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label, args.seen === undefined ? undefined : Number(args.seen)), null, 2) + '\n');
     return;
   }
   if (args.listNotes) {

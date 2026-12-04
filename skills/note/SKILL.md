@@ -43,7 +43,9 @@ could not be read. Then stop.
 3. Answer in one line: noted for the `date` at the `time`, with the project
    (`repo`). When `repo` is null, say the note has no project yet and that the
    end-of-day run will ask which project it belongs to. If the answer has
-   `shortened`, say the note was cut to 500 characters. If the command fails,
-   show its message.
+   `shortened`, say the note was cut to 500 characters. If the answer has
+   `redacted`, secret redaction changed the note: show the stored `text` and
+   say that, if it lost its meaning, they can note it again in other words. If
+   the command fails, show its message.
 
 Do nothing else.
