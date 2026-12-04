@@ -5,6 +5,21 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.1.1
+
+From a full review after 1.1.0.
+
+- The plugin's data folder is made readable by your user account only. Files
+  Claude writes there during a run, such as a note's draft before redaction and
+  the approved entries, were readable by other accounts on the same computer
+  while they existed.
+- `/shiplog:today` always combines work on one ticket in two repositories into
+  one entry, such as a front end and a service found through `repoRoots`. The
+  page keeps one entry per ticket and day, so a second entry replaced the first.
+- `/shiplog:standup` lists unpushed work in repositories found outside
+  sessions, such as those under `repoRoots`, under "Today" too.
+- PRIVACY.md no longer says the data is always removed on uninstall.
+
 ## 1.1.0
 
 - New setting `repoRoots`: folders to look in for commits made outside

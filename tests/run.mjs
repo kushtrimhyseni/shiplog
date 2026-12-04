@@ -1277,6 +1277,15 @@ try {
       fs.chmodSync(path.join(data, 'pending.jsonl'), 0o644);
       digest(path.join(tmp, 'none'), '--data-dir', data);
       ok('files left readable by an older version are tightened on the next run', () => { assert.equal(mode('notes.jsonl').toString(8), '600'); assert.equal(mode('pending.jsonl').toString(8), '600'); });
+      // Claude writes the working files (the note draft, approved entries, copies of the page) with its own
+      // file tool and the default permissions. Inside a folder only its owner can open, nobody else can read them.
+      const pluginData = path.join(tmp, 'perm-home', '.claude', 'plugins', 'data', 'shiplog-kushtrimhyseni');
+      fs.mkdirSync(pluginData, { recursive: true, mode: 0o755 }); fs.chmodSync(pluginData, 0o755);
+      node(['--data-dir', pluginData, '--list-notes']);
+      ok('the plugin\'s data folder is made private, so the working files Claude writes in it are too', () => assert.equal((fs.statSync(pluginData).mode & 0o777).toString(8), '700'));
+      const other = path.join(tmp, 'perm-other'); fs.mkdirSync(other); fs.chmodSync(other, 0o755);
+      node(['--data-dir', other, '--list-notes']);
+      ok('a folder that is not a plugin data folder keeps its permissions', () => assert.equal((fs.statSync(other).mode & 0o777).toString(8), '755'));
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
     const changelog = fs.readFileSync(path.join(here, '..', 'CHANGELOG.md'), 'utf8');

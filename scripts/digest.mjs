@@ -164,6 +164,14 @@ function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVA
 function tightenDataFolder(dataDir) {
   if (!dataDir || !posix) return;
   for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) tighten(path.join(dataDir, name));
+  // Claude writes the working files (the note draft before redaction, approved entries, copies of the page)
+  // with its own file tool and the default permissions. The folder itself is made private, so that nobody
+  // else can open them either. Only a Claude Code plugin data folder (…/plugins/data/<plugin>) is changed:
+  // a folder given by hand for a test, or by mistake, keeps its permissions.
+  const full = path.resolve(dataDir);
+  if (path.basename(path.dirname(full)) === 'data' && path.basename(path.dirname(path.dirname(full))) === 'plugins') {
+    try { fs.chmodSync(full, PRIVATE.dir); } catch { /* not ours to change */ }
+  }
 }
 
 /**

@@ -113,9 +113,15 @@ finished work, alongside the finished groups.
 
 There is no conversation behind these commits, so the commit subjects are all
 you know. Take the `title` and `fix` from them, and ask the user for the
-`problem` and the `why` in the question described in step 4. If an item shares
-a project-key ticket with a finished group, offer to fold it into that entry
-instead of making a second one.
+`problem` and the `why` in the question described in step 4. A ticket such as
+`ACME-7` is one entry a day, whatever repositories its work is in: the page
+keeps one entry per ticket and day, and a second would replace the first. So
+when an item shares such a ticket with a finished group or another picked
+item, as when one ticket was worked on in a front end and in a service, fold
+it into that entry: name the repository with most of the work as `repo`, put
+both changes in `fix`, and say that you combined them. An issue number such as
+`#12` belongs to its repository, so the same number in two repositories is two
+entries.
 
 When `otherCommits` holds text lines instead of items, the day was too large
 to print them: the lines name the repository, the branch and the number of
