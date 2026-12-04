@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="9">
+<meta name="worklog-template" content="10">
 <title>Work Log</title>
 <style>
 /* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
@@ -136,7 +136,7 @@ button, input, select { font: inherit; color: inherit; }
   border: 1px solid var(--edge); border-radius: 10px; background: var(--surface);
   padding: 0 12px; min-height: 42px;
 }
-select.field { padding-right: 6px; cursor: pointer; max-width: 100%; }
+select.field { padding-right: 6px; cursor: pointer; max-width: min(100%, 200px); }
 input.field { flex: 1 1 160px; min-width: 120px; }
 input.field::placeholder { color: var(--ink-2); }
 .btn {
@@ -185,10 +185,14 @@ table.log .day-row + tr.row td { border-top: 0; }
 table.log tr.det td { padding: 0 20px 14px 10px; }
 .ticket { font-family: var(--mono); font-size: 13px; color: var(--accent); }
 .e-title { font-weight: 600; }
-.row-btn { display: flex; align-items: baseline; gap: 10px; max-width: 100%; border: 0; background: transparent; padding: 0; margin: 0; text-align: left; font-weight: 600; cursor: pointer; border-radius: 4px; }
-.row-btn::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: translateY(-3px) rotate(45deg); }
-.row-btn[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
-.row-btn:hover { color: var(--accent); }
+.t-line { display: flex; align-items: flex-start; gap: 6px; }
+.t-line .e-title { min-width: 0; }
+table.log tr.can-open { cursor: pointer; }
+table.log tr.can-open:hover .e-title { color: var(--accent); }
+.row-btn { flex: none; width: 28px; height: 24px; margin-top: -2px; border: 0; background: transparent; padding: 0; cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; }
+.row-btn::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: translateY(-2px) rotate(45deg); }
+.row-btn[aria-expanded="true"]::after { transform: translateY(2px) rotate(-135deg); }
+.row-btn:hover { background: var(--wash); }
 .t-meta { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
 .proj { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; }
 .mk { flex: none; width: 9px; height: 9px; display: inline-block; align-self: center; }
@@ -625,9 +629,18 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     return dl;
   }
   function hoursText(e) { return e.hours === null ? '' : hnum(e.hours) + (e.session ? ' in session' : ''); }
-  /* Whether an entry's detail is shown: as the reader last set it for that entry, else as the page is set.
-     A search shows the detail, as the words looked for are often there. */
-  function isOpen(e) { return e.id in state.open ? state.open[e.id] : (state.details || !!state.q); }
+  /* Whether an entry's detail is shown: as the reader last set it for that entry, else as the page is set. */
+  function isOpen(e) { return e.id in state.open ? state.open[e.id] : state.details; }
+  /* A search switches Details on, as the words looked for are often in the detail, and the end of the search
+     puts Details back as it was. In between, the button shows what is on and still switches it. */
+  function setQuery(text) {
+    var had = !!state.q;
+    state.q = text;
+    if (state.q && !had) { state.detailsBefore = state.details; state.details = true; }
+    else if (!state.q && had) state.details = !!state.detailsBefore;
+    state.shown = 40;
+    state.open = Object.create(null);
+  }
   function entryRows(e, cols, wide) {
     var tr = el('tr', 'row');
     var c1 = el('td', 'c-ticket');
@@ -637,8 +650,14 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var dl = detailList(e);
     var det = null;
     if (dl) {
-      var btn = el('button', 'row-btn', e.title || '(no title)');
+      /* The title stays plain text, so it can be selected and copied. The button beside it opens the row for
+         the keyboard and for screen readers, and a click anywhere on the row does the same. */
+      var line = el('div', 't-line');
+      line.appendChild(el('span', 'e-title', e.title || '(no title)'));
+      var btn = el('button', 'row-btn');
       btn.type = 'button';
+      btn.setAttribute('aria-label', 'Details of ' + (e.ticket ? e.ticket + ', ' : '') + (e.title || 'this entry'));
+      line.appendChild(btn);
       det = el('tr', 'det');
       det.id = 'det-' + e.id;
       det.appendChild(el('td', 'c-ticket'));
@@ -647,13 +666,17 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       det.hidden = !open;
       btn.setAttribute('aria-expanded', String(open));
       btn.setAttribute('aria-controls', det.id);
-      btn.addEventListener('click', function () {
+      var toggle = function () {
         var now = det.hidden;
         state.open[e.id] = now;
         det.hidden = !now;
         btn.setAttribute('aria-expanded', String(now));
-      });
-      c2.appendChild(btn);
+      };
+      btn.addEventListener('click', function (ev) { ev.stopPropagation(); toggle(); });
+      tr.className = 'row can-open';
+      /* A click that ends a text selection is the end of a selection, not a request to open the row. */
+      tr.addEventListener('click', function () { if (!String(window.getSelection ? window.getSelection() : '')) toggle(); });
+      c2.appendChild(line);
     } else {
       c2.appendChild(el('span', 'e-title', e.title || '(no title)'));
     }
@@ -705,7 +728,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       var reset = el('button', 'btn more', 'Show all entries');
       reset.type = 'button';
       reset.addEventListener('click', function () {
-        state.range = 'all'; state.project = ''; state.type = ''; state.q = '';
+        state.range = 'all'; state.project = ''; state.type = ''; setQuery('');
         $('f-q').value = ''; syncControls(); render();
       });
       box.appendChild(reset);
@@ -995,7 +1018,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
     $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
-    $('f-q').addEventListener('input', function () { state.q = this.value.trim(); state.shown = 40; state.open = Object.create(null); render(); });
+    $('f-q').addEventListener('input', function () { setQuery(this.value.trim()); syncControls(); render(); });
     /* One switch for every entry's detail. It forgets what was opened or closed one by one. */
     $('details').addEventListener('click', function () { state.details = !state.details; state.open = Object.create(null); syncControls(); render(); });
     $('copy').addEventListener('click', copyText);
