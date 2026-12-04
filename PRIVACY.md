@@ -27,8 +27,8 @@ recognises, saves the note with the date, the time and the name of the
 repository you are working in, and deletes the file. It reads no other file
 for a note.
 
-When you run `/shiplog:standup`, Claude saves a copy of your Work Log page to
-the plugin's data folder, the script reads the entries of the last logged day
+When you run `/shiplog:standup`, Claude saves a copy of the entries in your
+Work Log page to the plugin's data folder, the script reads the entries of the last logged day
 from it, and Claude deletes the copy. It also reads that day's sessions and
 today's notes as described here. The update is shown to you only.
 
@@ -70,8 +70,8 @@ agreement with Anthropic, not by this policy.
   of entries you approved that could not be posted yet, your notes until the
   day they belong to is logged, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
-  While a standup is being written there is also a copy of your Work Log
-  page, which the command deletes when it is done. While a run is in
+  While a standup is being written there is also a copy of the entries in
+  your Work Log page, which the command deletes when it is done. While a run is in
   progress there is also a working file holding the day's approved entries;
   the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/` and

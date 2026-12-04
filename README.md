@@ -44,8 +44,11 @@ the cache tomorrow", is shown to you but not drafted.
 A note is filed under the repository of the folder you wrote it in. A note
 written outside a repository is asked about at the end of the day. Notes are
 kept to one line of up to 500 characters, at most 30 a day, and go through the
-same secret redaction as the rest. Notes from a day you never logged are
-pointed out on the next run.
+same secret redaction as the rest. Redaction sometimes catches an ordinary
+word after "password:" or "token:"; when it changes a note, the command shows
+you what was stored. Notes from a day you never logged are pointed out on the
+next run, and a note written while the end-of-day draft is on screen is kept
+for the next run.
 
 ## Standup
 
@@ -84,7 +87,8 @@ evidence:
   the branch holds now. A commit you reset away, or deleted with its branch,
   does not. A branch you merged and deleted is counted once, under its own
   name.
-- A branch that is fully pushed to a remote is marked as such.
+- A branch that is fully pushed to a remote, or whose work a remote branch
+  already holds after a merge, is marked as such.
 - Work with no commits is listed separately and not logged unless you say so.
 - Commits you made that day without a Claude Code session are found too: on
   other branches, and in other repositories you used with Claude Code in the
