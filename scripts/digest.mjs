@@ -367,6 +367,13 @@ export function standupFrom(html, today, project, { since = null, days = null } 
     return o;
   });
   const out = { today, from, to, basis, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
+  // A name that matches nothing on the whole page is a typing mistake, or not a project at all.
+  if (want && ![...byKey.values()].some((e) => projectOf(e).toLowerCase() === want)) {
+    const count = new Map();
+    for (const e of byKey.values()) count.set(projectOf(e), (count.get(projectOf(e)) || 0) + 1);
+    out.unknownProject = true;
+    out.projects = [...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 20).map(([name]) => clip(name, 80));
+  }
   if (day.length > STANDUP.entries) out.entryCount = day.length;
   if (unreadable) out.unreadableLines = unreadable;
   return out;
@@ -575,7 +582,9 @@ const dayNotes = (notes, label) => notes.filter((n) => n.date === label).map(({ 
 /** How many notes each other day still holds, oldest first, so that notes from a day never logged are not forgotten. */
 function notesOtherDays(notes, label) {
   const count = new Map();
-  for (const n of notes) if (n.date !== label) count.set(n.date, (count.get(n.date) || 0) + 1);
+  // Notes written today are not left over: today's run has not happened yet.
+  const today = ymd(new Date());
+  for (const n of notes) if (n.date !== label && n.date !== today) count.set(n.date, (count.get(n.date) || 0) + 1);
   const days = [...count.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, n]) => ({ date, count: n }));
   return capList(days, NOTE.otherDays, 'days');
 }
@@ -863,6 +872,17 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
     }
 
     if (o.type !== 'user' && o.type !== 'assistant') { stats.otherTypes++; continue; }
+    const side = o.isSidechain === true;
+    const content = o.message && o.message.content;
+
+    // One of this plugin's own commands starts a turn that is about the log, and the next thing the user asks
+    // for ends it. Nothing in between is work: it adds no folder, no time, no prompt and no note to the day.
+    if (o.type === 'user' && !side && o.isMeta !== true && o.isCompactSummary !== true) {
+      if (OWN_COMMAND.test(rawText(content).slice(0, 2000))) ownTurn = true;
+      else if (ownTurn && humanText(content)) ownTurn = false;
+    }
+    if (ownTurn) { stats.own++; continue; }
+
     const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
     if (!cwd) { stats.noCwd++; continue; }
     const branch = typeof o.gitBranch === 'string' ? o.gitBranch : lastBranch;
@@ -873,17 +893,12 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
     const t = ts.getTime();
     g.times.push(t);
 
-    const side = o.isSidechain === true;
-    const content = o.message && o.message.content;
-
     if (o.type === 'user') {
       stats.userEntries++;
       if (content === undefined) stats.noContent++;
       if (side || o.isMeta === true || o.isCompactSummary === true) continue;
-      if (OWN_COMMAND.test(rawText(content).slice(0, 2000))) { ownTurn = true; continue; }
       const text = humanText(content);
       if (!text) continue;
-      ownTurn = false;
       stats.prompts++;
       g.promptCount++;
       g.prompts.push({ t, text: clip(redact(text), LIMITS.promptChars) });
@@ -893,7 +908,7 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
       if (!Array.isArray(content)) continue;
       for (const c of content) {
         if (!c || typeof c !== 'object') continue;
-        if (c.type === 'text' && !side && !ownTurn && typeof c.text === 'string' && c.text.trim().length > 40) {
+        if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
           g.notes.push({ t, text: clip(redact(c.text), LIMITS.noteChars) });
           if (g.notes.length > 40) g.notes.splice(0, 20);
         } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
@@ -1543,7 +1558,7 @@ async function main() {
   const utcDays = [...new Set([day.start.toISOString().slice(0, 10), new Date(day.end.getTime() - 1).toISOString().slice(0, 10)])];
   const files = fs.existsSync(root) ? listSessionFiles(root, day.start.getTime()) : [];
   const groups = new Map();
-  const stats = { entries: 0, withBranch: 0, badLines: 0, noTimestamp: 0, badTimestamp: 0, oddTimestamp: 0, otherTypes: 0, noCwd: 0, noContent: 0, userEntries: 0, assistantEntries: 0, prompts: 0, toolUses: 0, oddFiles: 0 };
+  const stats = { entries: 0, own: 0, withBranch: 0, badLines: 0, noTimestamp: 0, badTimestamp: 0, oddTimestamp: 0, otherTypes: 0, noCwd: 0, noContent: 0, userEntries: 0, assistantEntries: 0, prompts: 0, toolUses: 0, oddFiles: 0 };
   // No inherited names: a field called "toString" in a session file is just another field.
   const inspect = args.inspect ? { types: Object.create(null), blocks: Object.create(null), tools: Object.create(null) } : null;
   const seen = new Set();
@@ -1566,7 +1581,7 @@ async function main() {
   if (stats.badTimestamp) drift.push(`${stats.badTimestamp} entries had a timestamp that could not be read`);
   if (stats.oddTimestamp) drift.push('timestamps were numbers where text was expected');
   if (files.length && !stats.entries && (stats.noTimestamp > 20 || stats.oddFiles)) drift.push('entries had no timestamp in the expected form');
-  if (stats.entries >= 10 && !stats.userEntries && !stats.assistantEntries) drift.push('no entry had the type "user" or "assistant"');
+  if (stats.entries - stats.own >= 10 && !stats.userEntries && !stats.assistantEntries) drift.push('no entry had the type "user" or "assistant"');
   if (stats.userEntries >= 5 && !stats.prompts && stats.noContent === stats.userEntries) drift.push('user entries had no message content');
   if (stats.assistantEntries >= 10 && !stats.toolUses && !stats.prompts) drift.push('assistant entries had no readable content');
   if (stats.noCwd > 5 && !groups.size) drift.push('entries carried no working folder (cwd)');
