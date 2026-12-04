@@ -406,7 +406,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       date: d, key: keyOf(d), ticket: ticket,
       repo: str(r.repo),
       /* The repository names the project. An entry logged without one falls back to its ticket's letters
-         (ALPHA-7244), and one with neither is "No project". */
+         (ACME-7244), and one with neither is "No project". */
       project: str(r.repo) || (pm ? pm[1].toUpperCase() : 'No project'),
       title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
       problem: str(r.problem), fix: str(r.fix), why: str(r.why),
@@ -703,7 +703,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     box.appendChild(el('p', 'label', 'Example of how an entry will read. It is not part of the log and is not counted.'));
     var a = el('article', 'sample');
     var h = el('div', 'e-head');
-    h.appendChild(el('span', 'ticket', 'ALPHA-7244'));
+    h.appendChild(el('span', 'ticket', 'ACME-7244'));
     h.appendChild(el('span', 'e-title', 'One line on what the ticket was about'));
     h.appendChild(el('span', 'muted', 'bug'));
     a.appendChild(h);

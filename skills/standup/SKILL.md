@@ -130,7 +130,7 @@ Plain text, ready to paste into a chat:
 ```text
 Since Monday:
 Monday
-- ALPHA-7244: <title>. <the fix, in one short sentence>
+- ACME-7244: <title>. <the fix, in one short sentence>
 Tuesday
 - #486: <title>. <the fix>
 Today:
