@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 3 December 2026
+Last updated: 4 December 2026
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -19,7 +19,13 @@ When you run `/shiplog:today`, a script bundled with the plugin
 - the git history of the repositories in those folders, using read-only git
   commands, and the address of each repository's remote, from which only the
   repository's name is kept
-- its own settings file and its queue of approved entries
+- its own settings file, its queue of approved entries and your notes
+
+When you run `/shiplog:note`, Claude writes your note to a file in the
+plugin's data folder, and the script reads that file, removes secrets it
+recognises, saves the note with the date, the time and the name of the
+repository you are working in, and deletes the file. It reads no other file
+for a note.
 
 The script has no network code. It does not read any other file.
 
@@ -42,6 +48,8 @@ conversation in the same way as any other command output:
 - each repository's name as its remote names it, never the remote's address
 - entries you approved earlier that are still queued, and the address of your
   Work Log
+- the notes you wrote that day with `/shiplog:note`, and how many notes are
+  kept for other days
 
 Prompts, notes, commands, commit subjects and file names are passed through
 automatic redaction of common secret formats before they are printed.
@@ -53,9 +61,10 @@ agreement with Anthropic, not by this policy.
 ## What is stored, and where
 
 - **On your computer:** a settings file holding the address of your Work Log
-  and your preferences, and a queue
-  of entries you approved that could not be posted yet, and, if a line of
-  that queue was ever damaged, a file holding the damaged lines. While a run is in
+  and your preferences, a queue
+  of entries you approved that could not be posted yet, your notes until the
+  day they belong to is logged, and, if a line of
+  the queue or the notes was ever damaged, a file holding the damaged lines. While a run is in
   progress there is also a working file holding the day's approved entries;
   the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/` and
@@ -81,7 +90,7 @@ and it includes no analytics or telemetry.
 
 - Review and edit every entry before it is posted.
 - Delete entries by editing your Work Log artifact, or delete the artifact.
-- Uninstall the plugin to remove its settings and queue.
+- Uninstall the plugin to remove its settings, queue and notes.
 
 ## Your responsibility
 

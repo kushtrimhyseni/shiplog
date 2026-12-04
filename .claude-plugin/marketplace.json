@@ -8,7 +8,7 @@
     {
       "name": "shiplog",
       "source": "./",
-      "description": "End-of-day ticket log from your Claude Code sessions and git history, posted to a Work Log artifact."
+      "description": "End-of-day ticket log from your Claude Code sessions, git history and notes, posted to a Work Log artifact."
     }
   ]
 }

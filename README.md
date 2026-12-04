@@ -22,6 +22,30 @@ The same page has a Stats tab:
 
 Both pictures show invented sample data. Your own page starts empty.
 
+## Notes during the day
+
+Calls, reviews, deploys and investigations rarely leave a commit. Note them
+when they happen:
+
+```text
+/shiplog:note Call with the AutoZulu team about the launch date, 45 min
+/shiplog:note Reviewed the PR for ALPHA-7244
+/shiplog:note
+```
+
+The last one, with no text, lists today's notes. Notes stay on your machine
+until you run `/shiplog:today`, which shows them next to the day's git work. A
+note that names a ticket you also committed to goes into that ticket's entry;
+any other note becomes an entry of its own. As with everything else, nothing is
+posted until you approve it. A note that only plans work, such as "look into
+the cache tomorrow", is shown to you but not drafted.
+
+A note is filed under the repository of the folder you wrote it in. A note
+written outside a repository is asked about at the end of the day. Notes are
+kept to one line of up to 500 characters, at most 30 a day, and go through the
+same secret redaction as the rest. Notes from a day you never logged are
+pointed out on the next run.
+
 ## What counts as finished
 
 A conversation about a ticket is not a finished ticket, so the plugin looks for
@@ -100,8 +124,8 @@ access to it.
 
 ## What the plugin runs
 
-The plugin has one command and no hooks, MCP servers or background processes.
-When you run `/shiplog:today`, Claude runs the bundled script
+The plugin has two commands and no hooks, MCP servers or background processes.
+When you run `/shiplog:today` or `/shiplog:note`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
@@ -132,6 +156,8 @@ tool printed. The script passes Claude a reduced summary only:
 - each repository's name as its remote names it (never the remote's address)
 - entries you approved earlier that are still queued, and the address of your
   Work Log
+- the notes you wrote that day with `/shiplog:note`, and how many notes are kept
+  for other days
 
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form and
@@ -162,8 +188,9 @@ node scripts/digest.mjs --inspect
   days, is not looked at. Only the 40 most recently used projects are checked,
   and at most 8 branches with such commits are listed; the command says so
   when either limit is reached.
-- It cannot see work that never reaches git, such as reviews and meetings. Add
-  those by telling Claude when it shows the draft.
+- It cannot see work that never reaches git, such as reviews and meetings,
+  unless you note it with `/shiplog:note` or tell Claude when it shows the
+  draft.
 - A commit is evidence of work, not proof that a ticket is finished. The draft
   lists the commits each entry rests on, so check them before you approve.
 - Claude Code deletes session files after 30 days by default, so older days
@@ -219,6 +246,7 @@ Layout:
 .claude-plugin/plugin.json        manifest
 .claude-plugin/marketplace.json   lets the repository be added as a marketplace
 skills/today/SKILL.md             the /shiplog:today command
+skills/note/SKILL.md              the /shiplog:note command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
