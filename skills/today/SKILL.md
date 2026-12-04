@@ -455,21 +455,21 @@ older page has no Settings button: leave it alone until it is updated.
 1. Read the artifact's declaration with the `read_declaration` tool of the
    claude-artifacts server. If the tool is listed but not loaded, load it
    first.
-2. If it declares both `db` and `user`, change nothing and go on.
-3. Otherwise declare the missing one with `declare_capabilities`, passing:
+2. If it declares `db`, change nothing and go on.
+3. Otherwise declare it with `declare_capabilities`, passing:
    - `base_version`: the `version` that `read_declaration` returned;
    - `shared_live`: its `read` value, unless that is `owner`, and
      `artifact_title` too when it is `public`;
    - `capabilities`: every capability the page already declares, unchanged,
-     plus whichever of these two is missing:
+     plus this one:
 
      ```json
-     { "db": { "rules": [ { "path": "", "read": "view", "write": "owner" } ] }, "user": {} }
+     { "db": { "rules": [ { "path": "", "read": "view", "write": "owner" } ] } }
      ```
 
      With these rules everyone the page is shared with can read the
-     settings, and only the owner can change them. A `db` or `user` the
-     page already declares is kept as it is.
+     settings, and only the owner can change them. Declare nothing else: the
+     page needs no other capability.
 4. Tell the user once, in one line, that the page's Settings button is now
    on: it sets links to the ticket tracker, project names and the date
    format, and the settings stay with the page. Add that a page using its

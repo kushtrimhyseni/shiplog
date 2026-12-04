@@ -65,6 +65,9 @@ conversation in the same way as any other command output:
 - the notes you wrote that day with `/shiplog:note`, and how many notes are
   kept for other days
 
+When you run `/shiplog:standup`, Claude also reads your Work Log's settings
+(ticket link addresses, project names, date format) into the conversation.
+
 Prompts, notes, commands, commit subjects and file names are passed through
 automatic redaction of common secret formats before they are printed.
 Redaction is best effort and can miss a secret or a piece of personal data.
@@ -106,12 +109,18 @@ agreement with Anthropic, not by this policy.
 Nothing is posted without your approval of the draft in the conversation.
 
 The Work Log page itself is self-contained. Opening it loads nothing from any
-other site: no fonts, scripts, images or trackers.
+other site: no fonts, scripts, images or trackers. It reads its own settings
+from its artifact's database on claude.ai, and does not ask who is viewing it
+beyond whether the viewer is its owner, to show the Settings button.
 
 ## What is sent to anyone else
 
 Nothing. The plugin does not send data to its author or to any third party,
 and it includes no analytics or telemetry.
+
+When you set ticket links, clicking a ticket id on the page opens your
+tracker's address with that ticket id in it, in a new tab. The link is opened
+without a referrer, so the tracker is not told which page it came from.
 
 ## Your control
 
