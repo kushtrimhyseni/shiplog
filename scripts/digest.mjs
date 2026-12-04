@@ -134,13 +134,16 @@ function toDate(value) {
 
 const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean' };
 
-function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
-}
-
+const configState = { damaged: null };
 function loadConfig(dataDir) {
   if (!dataDir) return {};
-  const cfg = readJson(path.join(dataDir, 'config.json'), {});
+  const file = path.join(dataDir, 'config.json');
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return {}; }
+  let cfg;
+  // A file that is there but cannot be read as JSON is not the same as no settings: it is reported, and it is
+  // never replaced by a fresh one, which would lose the address of the Work Log.
+  try { cfg = JSON.parse(text); } catch { configState.damaged = file; return {}; }
   const out = {};
   if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
     for (const k of Object.keys(CONFIG_KEYS)) if (Object.hasOwn(cfg, k)) out[k] = cfg[k];
@@ -154,12 +157,14 @@ function loadConfig(dataDir) {
   return out;
 }
 
-// eslint-disable-next-line no-control-regex
-const cleanName = (text) => String(text).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+const cleanName = (text) => wholeChars(tidy(text), 80);
 
 /** A folder in one comparable spelling: forward slashes, no trailing slash, and lower case where the file system ignores case. */
 function folderKey(folder) {
-  const flat = String(folder).replace(/\\/g, '/').replace(/\/+$/, '');
+  let flat = String(folder).replace(/\\/g, '/').normalize('NFC');
+  let end = flat.length;
+  while (end > 1 && flat.charCodeAt(end - 1) === 47) end--;      // trailing slashes, without a pattern that slows on a long run
+  flat = flat.slice(0, end);
   return process.platform === 'win32' || process.platform === 'darwin' ? flat.toLowerCase() : flat;
 }
 
@@ -169,11 +174,13 @@ function folderKey(folder) {
  */
 export function clientFor(folder, clients) {
   if (!folder || !clients) return null;
-  const target = folderKey(folder);
+  // Rules are saved with links resolved, so a folder reached through a link is looked up under both names.
+  const targets = [folderKey(folder)];
+  try { const real = folderKey(fs.realpathSync.native(folder)); if (real !== targets[0]) targets.push(real); } catch { /* the folder is gone */ }
   let best = null, bestLength = -1;
   for (const [recorded, name] of Object.entries(clients)) {
     const key = folderKey(recorded);
-    if ((target === key || target.startsWith(key + '/')) && key.length > bestLength) { best = name; bestLength = key.length; }
+    if (targets.some((t) => t === key || t.startsWith(key + '/')) && key.length > bestLength) { best = name; bestLength = key.length; }
   }
   return best;
 }
@@ -183,7 +190,12 @@ function saveClient(dataDir, pair) {
   if (!dataDir) fail('--client needs --data-dir');
   const eq = pair.lastIndexOf('=');
   if (eq < 1) fail(`--client expects FOLDER=NAME, got "${pair}"`);
-  return saveClientRule(dataDir, pair.slice(0, eq), pair.slice(eq + 1));
+  const folder = pair.slice(0, eq);
+  // With more than one "=" the split is a guess. It is trusted only when the folder it gives is really there.
+  if (folder.includes('=') && !fs.existsSync(folder.startsWith('~') ? path.join(os.homedir(), folder.slice(1)) : folder)) {
+    fail(`--client cannot tell the folder from the name in "${pair}": a name cannot hold "=". Use --client-rules with a file instead.`);
+  }
+  return saveClientRule(dataDir, folder, pair.slice(eq + 1));
 }
 
 /** Rules from a file: a JSON array of { folder, client }. Nothing in it passes through a shell. */
@@ -209,6 +221,7 @@ function saveClientRule(dataDir, folderText, raw) {
   // git names a repository with links resolved, so record the resolved folder when it exists.
   try { folder = fs.realpathSync.native(folder); } catch { /* not on this machine: keep it as written */ }
   const cfg = loadConfig(dataDir);
+  refuseDamagedConfig();
   const clients = { ...(cfg.clients || {}) };
   for (const existing of Object.keys(clients)) if (folderKey(existing) === folderKey(folder)) delete clients[existing];
   if (raw.trim() === '-') clients[folder] = '';
@@ -217,6 +230,10 @@ function saveClientRule(dataDir, folderText, raw) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
   return cfg;
+}
+
+function refuseDamagedConfig() {
+  if (configState.damaged) fail(`${configState.damaged} is not valid JSON, so it was not changed. Repair it, or delete it to start with empty settings.`);
 }
 
 function checkPattern(text, label) {
@@ -237,6 +254,7 @@ function saveSetting(dataDir, pair) {
   }
   if (key === 'ticketPattern' && raw) checkPattern(raw, 'ticketPattern');
   const cfg = loadConfig(dataDir);
+  refuseDamagedConfig();
   if (raw === '') delete cfg[key]; else cfg[key] = value;
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
@@ -246,7 +264,22 @@ function saveSetting(dataDir, pair) {
 /* ---------------------------------------------------------------- entries */
 
 const ENTRY_TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
+const ENTRY_TEXT = ['ticket', 'repo', 'client', 'title', 'problem', 'fix', 'why'];
 const TEXT_FIELDS = { ticket: 60, repo: 80, client: 80, title: 200, problem: 1200, fix: 1200, why: 1200 };
+
+/**
+ * Text as it is stored: one line, with no control characters. Characters that cannot be seen, or that change
+ * the direction of the text around them, are removed, so two names that look the same are the same.
+ */
+// eslint-disable-next-line no-control-regex
+const tidy = (value) => String(value).replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** The first `max` units of a text, never ending in half of a character. */
+function wholeChars(text, max) {
+  if (text.length <= max) return text;
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
 
 export function cleanEntry(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('An entry must be a JSON object');
@@ -254,9 +287,8 @@ export function cleanEntry(obj) {
   const out = { date: String(obj.date), ticket: '' };
   for (const [f, max] of Object.entries(TEXT_FIELDS)) {
     if (obj[f] === undefined || obj[f] === null) continue;
-    // eslint-disable-next-line no-control-regex
-    const text = String(obj[f]).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (text || f === 'ticket') out[f] = text.slice(0, max);
+    const text = tidy(obj[f]);
+    if (text || f === 'ticket') out[f] = wholeChars(text, max);
   }
   if (!out.title) throw new Error('An entry needs a title');
   const type = String(obj.type ?? '').toLowerCase();
@@ -313,7 +345,12 @@ function dataLines(html) {
     if (legacy) {
       // Only whole comment lines are skipped. A line holding an entry is never touched, whatever its text contains.
       if (inComment) { if (text.endsWith('*/')) inComment = false; return; }
-      if (text.startsWith('/*') && !text.startsWith('{')) { if (!text.endsWith('*/')) inComment = true; return; }
+      if (text.startsWith('/*')) {
+        const close = text.indexOf('*/', 2);
+        if (close < 0) { inComment = true; return; }          // a comment block opens here
+        if (close === text.length - 2) return;                // a whole-line comment
+        // A comment followed by more text on the same line: the line is kept and judged like any other.
+      }
       if (/^(?:window\.WORKLOG\s*=\s*\[|\];?|\*\/)$/.test(text)) return;
     } else if (text.startsWith('#')) {
       // Notes are not entries. The one kind that is carried over is a line an earlier rebuild could not read.
@@ -330,20 +367,25 @@ export function rebuildPage(oldHtml, templateHtml) {
   const lines = dataLines(oldHtml);
   if (lines === null) throw new Error('This page has no Work Log data block');
   if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
-  const kept = [], unreadable = [];
+  const kept = [], unreadable = [], changed = [];
   const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
   let entries = 0, notes = 0;
   for (const l of lines) {
     if (l.note) { kept.push(safe(l.text)); notes++; continue; }
-    let entry = null;
-    try { entry = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { entry = null; }
-    if (entry) { kept.push(pageLine(entry)); entries++; continue; }
+    let entry = null, was = null;
+    try { was = JSON.parse(l.text.replace(/,$/, '')); entry = cleanEntry(was); } catch { entry = null; }
+    if (entry) {
+      // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
+      // the stored form, and the line is reported so that the person can look at what was cut.
+      if (ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (entry[f] ?? ''))) changed.push(l.n);
+      kept.push(pageLine(entry)); entries++; continue;
+    }
     unreadable.push(l.n);
     // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
     kept.push(UNREADABLE_NOTE + safe(l.text));
   }
   const html = templateHtml.replace(MARKER, () => [...kept, MARKER].join('\n'));
-  return { html, linesIn: lines.length - notes, entries, unreadable, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
+  return { html, linesIn: lines.length - notes, entries, unreadable, changed, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
 }
 
 function readEntriesFile(file) {
@@ -358,32 +400,52 @@ function readEntriesFile(file) {
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
 
+/** Queued entries. Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen. */
 function readPending(dataDir) {
-  if (!dataDir) return [];
-  let text;
-  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return []; }
   const out = [];
+  out.damaged = [];
+  if (!dataDir) return out;
+  let text;
+  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return out; }
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(cleanEntry(JSON.parse(line))); } catch { /* skip a damaged line */ }
+    try { out.push(cleanEntry(JSON.parse(line))); } catch { out.damaged.push(line); }
   }
   return out;
+}
+
+/** Move unreadable queue lines to a file of their own, where a person can still recover them. */
+function setAsideDamaged(dataDir, damaged) {
+  if (!damaged.length) return 0;
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.appendFileSync(path.join(dataDir, 'pending-unreadable.txt'), damaged.join('\n') + '\n');
+  return damaged.length;
 }
 
 function queueEntries(dataDir, entries) {
   if (!dataDir) fail('--queue-entries needs --data-dir');
   // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
+  const queued = readPending(dataDir);
   const byKey = new Map();
-  for (const e of [...readPending(dataDir), ...entries]) byKey.set(entryKey(e), e);
+  for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
   const all = [...byKey.values()];
   fs.mkdirSync(dataDir, { recursive: true });
+  const aside = setAsideDamaged(dataDir, queued.damaged);
   fs.writeFileSync(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  return all.length;
+  return { count: all.length, aside };
 }
 
 /* ---------------------------------------------------------------- redaction */
 
 const TRIVIAL_VALUE = /^["']?(?:true|false|null|none|undefined|yes|no|\d{1,6})["']?$/i;
+// A bare value runs to the next space, so it can end in punctuation. Two or three characters are a word such as
+// "it" or "is", not a secret.
+function isTrivialValue(value) {
+  const quoted = value.charAt(0) === '"' || value.charAt(0) === "'";
+  const core = quoted ? value : value.replace(/[,;.:)\]}]+$/, '');
+  return TRIVIAL_VALUE.test(core) || (!quoted && core.length < 4);
+}
+const looksLikeToken = (v) => /\d/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v)) || v.length >= 24;
 
 // Runs of token-like characters. A run is hidden only when one unbroken piece of it
 // looks random, so file paths and branch names survive.
@@ -394,7 +456,7 @@ function hideIfRandom(run) {
   return run;
 }
 
-const SECRET_WORDS = ['password', 'passwd', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
+const SECRET_WORDS = ['password', 'passwd', 'pass', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
 
 // "accessToken", "DB_PASSWORD" and "token" name a secret. "tokens", "tokenizer" and "secretary" do not:
 // there the word runs on in lower case.
@@ -403,7 +465,13 @@ function isSecretKey(key) {
   for (const word of SECRET_WORDS) {
     for (let i = lower.indexOf(word); i >= 0; i = lower.indexOf(word, i + 1)) {
       const next = key.charAt(i + word.length);
-      if (!(next >= 'a' && next <= 'z')) return true;
+      if (next >= 'a' && next <= 'z') continue;
+      // "pass" is a common ending: DB_PASS and dbPass name a secret, bypass and compass do not.
+      if (word === 'pass' && i > 0) {
+        const before = key.charAt(i - 1), first = key.charAt(i);
+        if (before >= 'a' && before <= 'z' && first === 'p') continue;
+      }
+      return true;
     }
   }
   return false;
@@ -429,15 +497,19 @@ const SECRET_RULES = [
   [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@]+:[^\s/]*@/gi, '$1[redacted]@'],
   // a bare token in front of the host name of a web address
   [/\b(https?:\/\/)[^\s/:@]{16,}@/gi, '$1[redacted]@'],
-  [/\b(authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s"',;]+/gi, '$1[redacted]'],
-  [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[redacted]'],
+  // With a scheme word the next word is the credential. Without one, only a value that looks like a token is
+  // hidden, so "the Authorization: header is missing" and "bearer authentication" stay readable.
+  [/\b(authorization\s*[:=]\s*)((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
+  [/\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, (m, head, value) => (looksLikeToken(value) ? head + '[redacted]' : m)],
   // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass
   [/(\s--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
   [/(\bmysql(?:dump|admin|import)?\b[^|;&\n]{0,200}?\s-p)(\S+)/g, '$1[redacted]'],
-  [/(\s(?:-u|--user)\s+)("[^"\s]*:[^"]*"|'[^'\s]*:[^']*'|[^\s:"']+:\S+)/g, '$1[redacted]'],
+  [/(\b(?:docker\s+login|sshpass)\b[^|;&\n]{0,200}?\s-p\s*)("[^"]*"|'[^']*'|\S+)/g, '$1[redacted]'],
+  // -u user:password, but not -u 1000:1000, which is a user and group id
+  [/(\s(?:-u|--user)\s+)(?!\d+:\d+(?:\s|$))("[^"\s]*:[^"]*"|'[^'\s]*:[^']*'|[^\s:"']+:\S+)/g, '$1[redacted]'],
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
-  [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"',;]+)/gi,
-    (m, key, value) => (TRIVIAL_VALUE.test(value) || !isSecretKey(key) ? m : key + '[redacted]')],
+  [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
+    (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]')],
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
   [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
 ];
@@ -447,6 +519,9 @@ export function redact(text) {
   for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
   return s;
 }
+
+/** Shorten without touching the text otherwise: names and paths must stay exactly as they are. */
+const cut = (text, max) => (text.length > max ? text.slice(0, max) : text);
 
 function clip(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -704,7 +779,7 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
 
 /* ---------------------------------------------------------------- git */
 
-const gitState = { missing: false, timeouts: 0, reflogCut: false };
+const gitState = { missing: false, timeouts: 0, reflogCut: false, redirected: [] };
 // Settings a repository's own config could use to run a program during a read-only command are switched off.
 // log.mailmap is off because a repository can point it at a file that never ends. safe.bareRepository stops git
 // from adopting a folder that merely looks like a repository inside a checkout, config and all.
@@ -745,11 +820,33 @@ export function safeBranch(name) {
     && !/^[-.]|[\u0000-\u0020~^:?*[\\\u007f]|\.\.|@\{|\/\/|\.lock$|\/$/.test(name);
 }
 
+/**
+ * Whether `root` is `folder` or one of the folders above it. Folders are compared by identity on disk, not by
+ * name, so links, letter case, short names and mapped drives cannot make one folder look like two.
+ */
+function holdsFolder(root, folder) {
+  let target;
+  try { target = fs.statSync(root, { bigint: true }); } catch { return true; }   // cannot tell: do not turn a repository away
+  let dir = path.resolve(folder);
+  for (let i = 0; i < 200; i++) {
+    let st;
+    try { st = fs.statSync(dir, { bigint: true }); } catch { return true; }
+    if (st.dev === target.dev && st.ino === target.ino) return true;
+    const up = path.dirname(dir);
+    if (up === dir) return false;
+    dir = up;
+  }
+  return false;
+}
+
 const rootCache = new Map();
 function repoRoot(cwd) {
   if (rootCache.has(cwd)) return rootCache.get(cwd);
   const info = { exists: fs.existsSync(cwd), root: null };
   if (info.exists) info.root = git(cwd, ['rev-parse', '--show-toplevel']);
+  // A repository's config can name any folder as its working folder (core.worktree). One that does not hold
+  // the session's folder is another project, and is not read in this one's name.
+  if (info.root && !holdsFolder(info.root, cwd)) { gitState.redirected.push({ cwd, root: info.root }); info.root = null; }
   rootCache.set(cwd, info);
   return info;
 }
@@ -933,8 +1030,8 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, clients, w
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       out.push({
-        repo: path.basename(root) || root,
-        path: root,
+        repo: cut(path.basename(root) || root, 120),
+        path: cut(root, 400),
         branch,
         branchExists: exists,
         ticket: info.ticket,
@@ -1063,20 +1160,21 @@ function buildGroups(rawGroups, day, opts, warnings) {
     let m = merged.get(key);
     if (!m) { m = { ...newGroup(base, branch), isRepo: !!info.root, folderExists: info.exists }; merged.set(key, m); }
     g.sessions.forEach((s) => m.sessions.add(s));
-    m.times.push(...g.times);
-    m.prompts.push(...g.prompts);
+    for (const t of g.times) m.times.push(t);          // a spread fails on a very long day
+    for (const x of g.prompts) m.prompts.push(x);
     m.promptCount += g.promptCount;
-    m.notes.push(...g.notes);
+    for (const x of g.notes) m.notes.push(x);
     g.files.forEach((f) => {
       // A session can reach its project through a link (on macOS, anything under /tmp or /var), while git
       // reports the resolved folder. Re-anchor each file on the folder git named so the two always line up.
       const within = path.relative(g.cwd, f);
       m.files.add(within && !within.startsWith('..') && !path.isAbsolute(within) ? path.join(base, sub, within) : f);
     });
-    m.gitCommands.push(...g.gitCommands);
+    for (const x of g.gitCommands) m.gitCommands.push(x);
   }
 
   const out = [];
+  const covered = new Set();
   for (const m of merged.values()) {
     m.times.sort((a, b) => a - b);
     m.prompts.sort((a, b) => a.t - b.t);
@@ -1085,9 +1183,9 @@ function buildGroups(rawGroups, day, opts, warnings) {
     const cmds = [...new Set(m.gitCommands)];
     const info = ticketInfo(m.branch, opts.pattern);
     const item = {
-      repo: path.basename(m.cwd) || m.cwd,
-      path: m.cwd,
-      branch: m.branch || null,
+      repo: cut(path.basename(m.cwd) || m.cwd, 120),
+      path: cut(m.cwd, 400),
+      branch: m.branch ? cut(m.branch, 200) : null,
       ticket: info.ticket,
       ticketGuess: info.guess || undefined,
       client: clientFor(m.cwd, opts.clients),
@@ -1125,10 +1223,13 @@ function buildGroups(rawGroups, day, opts, warnings) {
     if (item.evidence === 'no-commits' && ranCommit) item.note = 'This session ran git commit, but no commit made on this branch today was found.';
     if (item.evidence === 'committed' && ranPush) item.note = 'A push or pull request command ran in the session, but the branch is not known to be fully pushed.';
     item._sort = m.times[0];
+    // A session with no branch recorded accounts for nothing: commits made in that checkout are still looked for.
+    if (item.git && m.branch) covered.add(m.cwd + '\u0000' + m.branch);
     out.push(item);
   }
   out.sort((a, b) => a._sort - b._sort);
   out.forEach((g) => delete g._sort);
+  out.covered = covered;
   return out;
 }
 
@@ -1203,7 +1304,7 @@ async function main() {
     try { result = rebuildPage(fs.readFileSync(args.rebuildPage, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
     catch (e) { fail(e.message); }
     fs.writeFileSync(args.out, result.html);
-    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, changedLines: result.changed, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
     return;
   }
   if (args.formatPending) {
@@ -1221,13 +1322,18 @@ async function main() {
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
     for (const pair of args.client) cfg = saveClient(args.dataDir, pair);
     if (args.clientRules) cfg = saveClientRules(args.dataDir, args.clientRules);
+    let aside = 0;
     if (args.queueClear) {
       if (!args.dataDir) fail('--queue-clear needs --data-dir');
+      aside += setAsideDamaged(args.dataDir, readPending(args.dataDir).damaged);
       try { fs.rmSync(pendingFile(args.dataDir)); } catch { /* nothing queued */ }
       queued = 0;
     }
-    if (args.queueEntries) queued = queueEntries(args.dataDir, readEntriesFile(args.queueEntries));
-    process.stdout.write(JSON.stringify({ ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length }, null, 2) + '\n');
+    if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(args.queueEntries)); queued = r.count; aside += r.aside; }
+    const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
+    // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
+    if (aside) out.unreadableQueueLines = aside;
+    process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
 
@@ -1236,7 +1342,8 @@ async function main() {
   const root = args.root || path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
   const pattern = args.pattern || config.ticketPattern || '';
   if (pattern) checkPattern(pattern, 'The ticket pattern');
-  const warnings = [];
+  const warnings = [], perItem = [];
+  if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON and was ignored, so no Work Log address or client rule is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
 
   if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
 
@@ -1245,16 +1352,17 @@ async function main() {
   const files = fs.existsSync(root) ? listSessionFiles(root, day.start.getTime()) : [];
   const groups = new Map();
   const stats = { entries: 0, withBranch: 0, badLines: 0, noTimestamp: 0, badTimestamp: 0, oddTimestamp: 0, otherTypes: 0, noCwd: 0, noContent: 0, userEntries: 0, assistantEntries: 0, prompts: 0, toolUses: 0, oddFiles: 0 };
-  const inspect = args.inspect ? { types: {}, blocks: {}, tools: {} } : null;
+  // No inherited names: a field called "toString" in a session file is just another field.
+  const inspect = args.inspect ? { types: Object.create(null), blocks: Object.create(null), tools: Object.create(null) } : null;
   const seen = new Set();
 
   for (const f of files) {
     try { await scanFile(f, day, utcDays, groups, stats, inspect, seen); }
-    catch (e) { warnings.push(`Could not read ${path.basename(f)}: ${e.message}`); }
+    catch (e) { perItem.push(`Could not read ${path.basename(f)}: ${e.message}`); }
   }
 
   if (inspect) {
-    const types = {};
+    const types = Object.create(null);
     for (const [k, v] of Object.entries(inspect.types)) types[k] = { count: v.count, fields: [...v.fields].sort() };
     process.stdout.write(JSON.stringify({ date: day.label, root, filesScanned: files.length, entries: stats.entries, entryTypes: types, contentBlocks: inspect.blocks, tools: inspect.tools, skipped: { unparsableLines: stats.badLines, noTimestamp: stats.noTimestamp, badTimestamp: stats.badTimestamp } }, null, 2) + '\n');
     return;
@@ -1274,7 +1382,11 @@ async function main() {
   if (stats.badLines) warnings.push(`${stats.badLines} line(s) could not be parsed and were skipped.`);
   if (files.length && !stats.entries && !drift.length) warnings.push('Session files exist but none had activity on this date.');
 
-  const built = buildGroups(groups, day, { git: args.git, pattern, clients: config.clients }, warnings);
+  // Warnings about one folder or one file are kept apart and printed last, so that a long run of them cannot
+  // push the warnings about the whole run out of the capped list.
+  const pending = readPending(args.dataDir);
+  if (pending.damaged.length) warnings.push(`${pending.damaged.length} line(s) of the queue of approved entries could not be read and are not offered here. They are still in pending.jsonl in the plugin's data folder.`);
+  const built = buildGroups(groups, day, { git: args.git, pattern, clients: config.clients }, perItem);
 
   // Work committed without a Claude Code session that day: other branches of today's repositories, and
   // repositories that had a session in the last weeks.
@@ -1287,20 +1399,21 @@ async function main() {
       repoRoot(cwd);
     }
     const roots = [...new Set([...rootCache.values()].map((i) => i.root).filter(Boolean))];
-    // A session with no branch recorded accounts for nothing: commits made in that checkout are still looked for.
-    const covered = new Set(built.filter((g) => g.git && g.branch).map((g) => g.path + '\u0000' + g.branch));
+    const covered = built.covered;
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
     other = commitsOutsideSessions(roots, day, covered, listed, pattern, config.clients, warnings);
   }
   if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
   if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
+  if (gitState.reflogCut) warnings.push(`A repository's local history holds more than ${REFLOG_LINES} moves for this day's range, and only the newest were read. Commits made early in the day may be missing.`);
+  for (const r of gitState.redirected) perItem.push(`${path.basename(r.cwd)}: git names another folder (${cut(r.root, 200)}) as this repository's working folder, so its commits were not read.`);
 
   const result = {
     date: day.label,
-    warnings,
+    warnings: [...warnings, ...perItem],
     truncated: undefined,
     omittedGroups: undefined,
-    pending: readPending(args.dataDir),
+    pending: [...pending],
     pendingCount: undefined,
     pendingNote: undefined,
     config: {

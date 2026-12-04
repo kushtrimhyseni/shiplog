@@ -445,6 +445,8 @@ try {
     ok('a folder must be given in full', () => assert.throws(() => node(['--data-dir', dataDir, '--client', 'work=StarLabs'])));
     {
       const odd = path.join(tmp, 'odd=folder', 'repo');
+      ok('a pair with more than one = is refused unless the folder is really there', () => assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain'])));
+      fs.mkdirSync(odd, { recursive: true });
       const saved = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain', '--client', '~/shiplog-test-no-such-folder=Home Rule'])).config.clients;
       ok('a folder with = in its name keeps its whole name', () => assert.equal(clientFor(odd, saved), 'Plain'));
       ok('~ stands for the home folder', () => assert.equal(clientFor(path.join(os.homedir(), 'shiplog-test-no-such-folder', 'x'), saved), 'Home Rule'));
@@ -561,7 +563,7 @@ try {
       const oldFile = path.join(tmp, 'old-page.html'), newFile = path.join(tmp, 'new-page.html');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--rebuild-page', oldFile, '--out', newFile]));
-      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--rebuild-page', oldFile, '--out', oldFile])));
     }
