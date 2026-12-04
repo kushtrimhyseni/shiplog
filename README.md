@@ -34,7 +34,11 @@ evidence:
   that machine. The plugin reads this from git's own local history (the
   reflog), so commits that arrived through a merge, a pull or a rebase onto
   another branch are not counted as yours, and neither is a stash.
-- A branch that is fully pushed is marked as such.
+- A commit you later squashed, reworded or rebased still counts, as the commit
+  the branch holds now. A commit you reset away, or deleted with its branch,
+  does not. A branch you merged and deleted is counted once, under its own
+  name.
+- A branch that is fully pushed to a remote is marked as such.
 - Work with no commits is listed separately and not logged unless you say so.
 - Commits you made that day without a Claude Code session are found too: on
   other branches, and in other repositories you used with Claude Code in the

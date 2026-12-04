@@ -53,7 +53,8 @@ agreement with Anthropic, not by this policy.
 
 - **On your computer:** a settings file holding the address of your Work Log,
   your preferences and the client names you gave for your folders, and a queue
-  of entries you approved that could not be posted yet. While a run is in
+  of entries you approved that could not be posted yet, and, if a line of
+  that queue was ever damaged, a file holding the damaged lines. While a run is in
   progress there are also two working files, the day's approved entries and
   the client rules being saved; the command deletes them when it has posted or
   queued the entries, and a run that stops early can leave them behind. All of

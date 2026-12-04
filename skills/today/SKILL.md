@@ -59,11 +59,14 @@ A conversation about a ticket is not a finished ticket. Go by `evidence`:
 | `git-unavailable`, `folder-missing`, `cannot-tell`, `git-checks-skipped` | The commits could not be checked | Do not draft. Say why, and ask the user whether it was finished |
 
 `git.commits` holds commits made on that branch on this machine that day, taken
-from git's own local history. `git.commitScope` says how they were found:
+from git's own local history. A commit that was later squashed, reworded or
+rebased is listed as the commit the branch holds now. `git.commitScope` says how they were found:
 
 - `branch-history`: from the branch's own history. The normal case.
 - `checkout-history` or `checkout-history-branch-deleted`: worked out from
-  which branch was checked out when each commit was made.
+  which branch was checked out when each commit was made. For a deleted
+  branch, only commits that some branch still holds are listed: work deleted
+  with its branch is not finished work.
 - `moved-from-another-branch`: the commits were made while another branch was
   checked out and now belong to this one. Say so next to the entry.
 - `unique-to-branch`: no local history was available, so these are the user's
@@ -243,8 +246,12 @@ and `pending` holds a short list. Show that list to the user.
 
 ### Find the artifact
 
-The address is `config.artifact`. If it is null, ask whether to use an existing
-Work Log (they give its address) or create a new one. To create one, publish
+The address is `config.artifact`. If a warning says that the settings file is
+not valid JSON, stop here: the address is in that file, so tell the user to
+repair or delete it, queue the approved entries, and do not create a Work Log.
+
+If the address is null, ask whether to use an existing Work Log (they give its
+address) or create a new one. To create one, publish
 `${CLAUDE_PLUGIN_ROOT}/templates/work-log.html` unchanged as a new private
 artifact titled "Work Log". Then save the address:
 
@@ -310,10 +317,13 @@ To update:
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --rebuild-page <saved file> --out <new file>
    ```
 
-   It reports `linesIn`, `entries`, `unreadableLines` and
+   It reports `linesIn`, `entries`, `unreadableLines`, `changedLines` and
    `unreadableNotesKept`. Check that `entries` plus the number of unreadable
    lines equals `linesIn`, and tell the user the numbers. If they do not add
-   up, stop and do not publish. A line that could not be read is kept in the
+   up, stop and do not publish. `changedLines` lists entries that were
+   written by hand in a form the page does not store, such as a text longer
+   than a field allows: they are carried over shortened. Tell the user which
+   lines, so that they can compare them with the saved copy of the old page. A line that could not be read is kept in the
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
@@ -332,7 +342,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 ```
 
 Tell the user the entries are queued on this machine and why. The next run
-will offer them again.
+will offer them again. If the command reports `unreadableQueueLines`, say that
+this many damaged lines of the queue were moved to `pending-unreadable.txt` in
+the plugin's data folder, where the user can still read them.
 
 ### Tidy the queue
 
