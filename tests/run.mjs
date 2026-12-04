@@ -865,6 +865,11 @@ try {
     fs.writeFileSync(blockFile, block);
     ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(up(blockFile)), s); });
     {
+      const indented = path.join(sdata, 'standup-indented.html');
+      fs.writeFileSync(indented, '<script type="application/x-ndjson" id="worklog-data">\n  # a note line, indented\n' + lines.join('\n') + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
+      ok('an indented note line on the page is a note, not an unreadable line', () => assert.equal(JSON.parse(up(indented)).unreadableLines, undefined));
+    }
+    {
       // Standups on Monday, Wednesday and Friday: each covers the days since the one before. 2026-12-07 is a Monday.
       const sd = path.join(tmp, 'standup-days'); fs.mkdirSync(sd);
       const week = path.join(sd, 'standup-week.html');
@@ -891,9 +896,9 @@ try {
       const qfile = path.join(sd, 'approved-q1.json');
       fs.writeFileSync(qfile, JSON.stringify([
         { date: '2026-12-05', ticket: 'K-1', repo: 'Kestrel', title: 'Queued for Kestrel' },
-        { date: '2026-12-05', ticket: 'J-1', repo: 'Juniper', title: 'Queued for Juniper' },
+        { date: '2026-12-05', ticket: 'J-1', repo: 'Juniper', title: 'Queued work two' },
         { date: '2026-12-01', ticket: 'K-0', repo: 'Kestrel', title: 'Queued before the range' },
-        ...Array.from({ length: 7 }, (_, i) => ({ date: '2026-12-06', ticket: 'J-' + (10 + i), repo: 'Juniper', title: 'More for Juniper' }))
+        ...Array.from({ length: 7 }, (_, i) => ({ date: '2026-12-06', ticket: 'J-' + (10 + i), repo: 'Juniper', title: 'More queued work' }))
       ]));
       node(['--data-dir', sd, '--queue-entries', qfile]);
       ok('queued entries in the range are part of the standup', () => assert.deepEqual(run('--date', '2026-12-07').pending.map((e) => e.ticket).sort(), ['J-1', 'J-10', 'J-11', 'J-12', 'J-13', 'J-14', 'J-15', 'J-16', 'K-1']));
@@ -972,6 +977,19 @@ try {
     const root = sessions('tz', { '-t/a.jsonl': [e('2026-01-15T07:55:00.000Z', 'before midnight'), e('2026-01-15T08:05:00.000Z', 'just after midnight'), e('2026-01-16T07:55:00.000Z', 'just before midnight'), e('2026-01-16T08:05:00.000Z', 'next day')] });
     const d = JSON.parse(node(['--root', root, '--no-git', '--date', '2026-01-15'], { env: { ...baseEnv, PATH: process.env.PATH, TZ: 'America/Los_Angeles' } }));
     ok('a day is the local day, not the UTC day', () => assert.deepEqual(d.groups[0].prompts, ['just after midnight', 'just before midnight']));
+    // Days that are 23 and 25 hours long, when the clocks change in Europe.
+    const dst = sessions('tz-dst', { '-t/a.jsonl': [
+      e('2025-03-29T23:05:00.000Z', 'spring: just after midnight'), e('2025-03-30T21:55:00.000Z', 'spring: just before midnight'), e('2025-03-30T22:15:00.000Z', 'spring: next day'),
+      e('2025-10-25T22:05:00.000Z', 'autumn: just after midnight'), e('2025-10-26T22:55:00.000Z', 'autumn: just before midnight'), e('2025-10-26T23:05:00.000Z', 'autumn: next day')
+    ] });
+    const inZone = (date) => JSON.parse(node(['--root', dst, '--no-git', '--date', date], { env: { ...baseEnv, PATH: process.env.PATH, TZ: 'Europe/Belgrade' } })).groups[0].prompts;
+    ok('a day of 23 hours ends at its own midnight', () => assert.deepEqual(inZone('2025-03-30'), ['spring: just after midnight', 'spring: just before midnight']));
+    ok('a day of 25 hours ends at its own midnight', () => assert.deepEqual(inZone('2025-10-26'), ['autumn: just after midnight', 'autumn: just before midnight']));
+    // In UTC the day before is a separate date: one of the plugin's commands run just before midnight still hides its reply after it.
+    const cmdLine = (iso, name) => JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: iso, message: { role: 'user', content: `<command-message>shiplog:${name}</command-message>\n<command-name>/shiplog:${name}</command-name>\n<command-args></command-args>` } });
+    const replyLine = (iso, text) => JSON.stringify({ type: 'assistant', cwd: dir, gitBranch: '', timestamp: iso, message: { role: 'assistant', content: [{ type: 'text', text }] } });
+    const utcRoot = sessions('tz-utc-own', { '-t/a.jsonl': [cmdLine('2026-01-14T23:59:00.000Z', 'today'), replyLine('2026-01-15T00:01:00.000Z', 'The work log now holds the two entries you approved, and the notes were cleared.')] });
+    ok('in UTC too, a reply after midnight to a command from the day before is not work', () => assert.deepEqual(JSON.parse(node(['--root', utcRoot, '--no-git', '--date', '2026-01-15'], { env: { ...baseEnv, PATH: process.env.PATH, TZ: 'UTC' } })).groups, []));
   }
 
   /* ============================================================ entries and the page */
@@ -1001,6 +1019,27 @@ try {
     ok('the page script is valid JavaScript', () => { const code = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>')); assert.ok(code.length > 10000); new Function(code); });
     ok('the page loads nothing from another site', () => { const links = (page.match(/https?:\/\/[^\s'"<>)]+/g) || []).filter((u) => u !== 'http://www.w3.org/2000/svg'); assert.deepEqual(links, []); assert.ok(!/<link\b|<img\b|<iframe\b|@import|url\(/i.test(page)); assert.equal((page.match(/<script\b/g) || []).length, 2); });
     ok('the page never writes text as markup', () => assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(page)));
+    {
+      // The page's own reading of its data, run here without a browser: the part of its script between the markers.
+      const begin = page.indexOf('/* page-logic:begin'), end = page.indexOf('/* page-logic:end */');
+      const logic = page.slice(begin, end);
+      const shown = (entries) => {
+        const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
+        const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS };')(document);
+      };
+      const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
+      const fixed = shown([{ date: d0, ticket: 'ACME-1', repo: 'Kestrel', title: 'First wording' }, { date: d0, ticket: 'ACME-1', repo: 'Kestrel', title: 'Corrected wording' }]);
+      ok('the page shows the later of two lines for the same work', () => assert.deepEqual(fixed.ALL.map((e) => e.title), ['Corrected wording']));
+      const twelve = shown([{ date: d0, ticket: '#12', repo: 'frontend', title: 'Front' }, { date: d0, ticket: '#12', repo: 'billing-api', title: 'Billing' }]);
+      ok('the page keeps the same issue number in two repositories apart', () => assert.deepEqual(twelve.ALL.map((e) => e.title), ['Front', 'Billing']));
+      const two = shown([{ date: d0, ticket: 'K-1', repo: 'Kestrel', title: 'Kestrel work' }, { date: d0, ticket: 'J-1', repo: 'Juniper', title: 'Juniper work' }, '# a note line', '{"date": broken']);
+      two.state.project = 'Kestrel';
+      const copied = two.copyBody();
+      ok('copy as text holds only what the filters show', () => { assert.ok(copied.startsWith('Kestrel\n\n')); assert.ok(copied.includes('K-1: Kestrel work')); assert.ok(!copied.includes('Juniper')); });
+      ok('the page skips a bad line and says so, and passes over a note line', () => { assert.equal(two.ALL.length, 2); assert.equal(two.PROBLEMS.length, 1); });
+    }
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
 
     // Moving an older page onto the current template keeps every entry.
@@ -1149,6 +1188,13 @@ try {
     const notJson = path.join(data, 'approved-bad.json');
     fs.writeFileSync(notJson, 'my-secret-value-123 is not JSON');
     ok('a file in the data folder that is not JSON is reported without quoting it', () => { const err = refused(['--data-dir', data, '--format-entries', notJson]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
+    {
+      // A second name, inside the data folder, for a file that lives outside it.
+      const linked = path.join(data, 'approved-linked.json');
+      let made = true;
+      try { fs.linkSync(outsideEntries, linked); } catch { made = false; }
+      if (made) ok('a file with a second name on disk is refused, and nothing of it is printed', () => { const err = refused(['--data-dir', data, '--format-entries', linked]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
+    }
     const block = path.join(data, 'page-old.html');
     fs.writeFileSync(block, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine({ date: '2026-12-03', ticket: 'ACME-1', title: 'kept' }) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const keep = path.join(tmp, 'sec-keep.txt');
@@ -1206,6 +1252,8 @@ try {
   t('issue-486', '#486');
   t('fix/489_breadcrumbs', '#489');
   t('fix-123', '#123');
+  // A bot's branch is never the user's ticket, even when its name holds something shaped like one.
+  for (const b of ['dependabot/npm/ACME-7', 'renovate/ACME-7-lib', 'snyk-fix-ACME-7']) t(b, null);
   for (const b of ['release-2026', 'hotfix/v2-1', 'main', '', 'dependabot/npm_and_yarn/lodash-4.17.21', 'chore/bump-lodash-4.17.21', 'feature/oauth2-1-login', 'log4j-2-upgrade', 'py3-11-support', 'gpt-4-prompts', 'feature/2026-12-migration', '2026-12-03-cleanup', 'release/1.2', 'feat/d486-part-page', 'feature/v2']) t(b, null);
   const guess = (b, ticket, isGuess) => ok(`${b} is ${isGuess ? 'a guess' : 'certain'}`, () => assert.deepEqual(ticketInfo(b), { ticket, guess: isGuess }));
   guess('feature/ACME-7244-vat-export', 'ACME-7244', false);
