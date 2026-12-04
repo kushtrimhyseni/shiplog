@@ -82,10 +82,15 @@ The answer has:
 - `lastDay`: the last day before today that has entries at all, or null.
 - `entryCount` when there were more entries than were printed, and
   `unreadableLines` for page lines that could not be read.
+- `unknownProject` and `projects` when no entry on the page belongs to the
+  project that was asked for. Say that there is no project by that name, list
+  `projects`, and stop. If what was typed reads like a sentence, add that
+  `/shiplog:note` records what was said.
 
 ## 2. Find what is still open
 
-Read the sessions of the most recent day worked. Start with `to`:
+Read the sessions of the most recent day worked. Start with `to`, or with
+`yesterday` when `to` is null:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --date <to> --data-dir "${CLAUDE_PLUGIN_DATA}"
