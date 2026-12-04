@@ -5,13 +5,16 @@
  * Reads one day of Claude Code session files on this machine and prints a
  * compact, redacted JSON summary grouped by repository and branch. It has no
  * network code and never changes a repository: the only git commands it runs
- * are read-only (rev-parse, log, rev-list, for-each-ref, config --get).
+ * are read-only (rev-parse, log, rev-list, for-each-ref, merge-base,
+ * symbolic-ref, config --get).
  *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
  *                   [--root DIR] [--pattern REGEX] [--no-git]
  *   node digest.mjs --inspect [--date ...]          field names only, no content
  *   node digest.mjs --data-dir DIR --set key=value
+ *   node digest.mjs --data-dir DIR --client FOLDER=NAME
+ *   node digest.mjs --data-dir DIR --client-rules FILE
  *   node digest.mjs --format-entries FILE           print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries FILE
  *   node digest.mjs --data-dir DIR --format-pending
@@ -51,6 +54,7 @@ function parseArgs(argv) {
     else if (a === '--inspect') out.inspect = true;
     else if (a === '--set') out.set.push(next());
     else if (a === '--client') out.client.push(next());
+    else if (a === '--client-rules') out.clientRules = next();
     else if (a === '--format-entries') out.formatEntries = next();
     else if (a === '--queue-entries') out.queueEntries = next();
     else if (a === '--queue-clear') out.queueClear = true;
@@ -76,6 +80,7 @@ function printHelp() {
     '  --inspect                           print field names found, no content',
     '  --set key=value                     save a config value and exit',
     '  --client FOLDER=NAME                remember who the work in a folder is for and exit (NAME "-": no one, empty: forget)',
+    '  --client-rules FILE                 the same, read from a JSON array of {"folder": ..., "client": ...}, for names or folders with = or quotes',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
     '  --format-pending                    print one page-safe line per queued entry and exit',
@@ -83,7 +88,7 @@ function printHelp() {
     '  --template-version                  print the version of the bundled page template and exit',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
-    'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
+    'FILE holds a JSON array of entries: date, ticket, repo, client, title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
 }
@@ -173,12 +178,31 @@ export function clientFor(folder, clients) {
   return best;
 }
 
+/** FOLDER=NAME from the command line. The name is what follows the last "=", so a name cannot hold one: use --client-rules for that. */
 function saveClient(dataDir, pair) {
   if (!dataDir) fail('--client needs --data-dir');
   const eq = pair.lastIndexOf('=');
   if (eq < 1) fail(`--client expects FOLDER=NAME, got "${pair}"`);
-  let folder = pair.slice(0, eq).trim();
-  const raw = pair.slice(eq + 1);
+  return saveClientRule(dataDir, pair.slice(0, eq), pair.slice(eq + 1));
+}
+
+/** Rules from a file: a JSON array of { folder, client }. Nothing in it passes through a shell. */
+function saveClientRules(dataDir, file) {
+  if (!dataDir) fail('--client-rules needs --data-dir');
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Could not read client rules from ${file}: ${e.message}`); }
+  const list = Array.isArray(data) ? data : [data];
+  if (!list.length) fail(`${file} holds no client rules`);
+  let cfg;
+  list.forEach((rule, i) => {
+    if (!rule || typeof rule !== 'object' || typeof rule.folder !== 'string' || typeof rule.client !== 'string') fail(`Rule ${i + 1} in ${file} needs a "folder" and a "client", both text`);
+    cfg = saveClientRule(dataDir, rule.folder, rule.client);
+  });
+  return cfg;
+}
+
+function saveClientRule(dataDir, folderText, raw) {
+  let folder = String(folderText).trim();
   if (folder === '~' || folder.startsWith('~/') || folder.startsWith('~\\')) folder = path.join(os.homedir(), folder.slice(1));
   if (!path.isAbsolute(folder)) fail(`--client needs a full folder path, got "${folder}"`);
   folder = path.resolve(folder);
@@ -267,6 +291,7 @@ export function pageLine(entry) {
 }
 
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
+const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
 const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
 
 /** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
@@ -290,7 +315,11 @@ function dataLines(html) {
       if (inComment) { if (text.endsWith('*/')) inComment = false; return; }
       if (text.startsWith('/*') && !text.startsWith('{')) { if (!text.endsWith('*/')) inComment = true; return; }
       if (/^(?:window\.WORKLOG\s*=\s*\[|\];?|\*\/)$/.test(text)) return;
-    } else if (text.startsWith('#')) return;
+    } else if (text.startsWith('#')) {
+      // Notes are not entries. The one kind that is carried over is a line an earlier rebuild could not read.
+      if (text.startsWith(UNREADABLE_NOTE)) out.push({ n: before + i, text, note: true });
+      return;
+    }
     out.push({ n: before + i, text });
   });
   return out;
@@ -302,17 +331,19 @@ export function rebuildPage(oldHtml, templateHtml) {
   if (lines === null) throw new Error('This page has no Work Log data block');
   if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
   const kept = [], unreadable = [];
-  let entries = 0;
+  const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
+  let entries = 0, notes = 0;
   for (const l of lines) {
+    if (l.note) { kept.push(safe(l.text)); notes++; continue; }
     let entry = null;
     try { entry = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { entry = null; }
     if (entry) { kept.push(pageLine(entry)); entries++; continue; }
     unreadable.push(l.n);
     // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
-    kept.push('# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + l.text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE'));
+    kept.push(UNREADABLE_NOTE + safe(l.text));
   }
   const html = templateHtml.replace(MARKER, () => [...kept, MARKER].join('\n'));
-  return { html, linesIn: lines.length, entries, unreadable, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
+  return { html, linesIn: lines.length - notes, entries, unreadable, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
 }
 
 function readEntriesFile(file) {
@@ -341,19 +372,13 @@ function readPending(dataDir) {
 
 function queueEntries(dataDir, entries) {
   if (!dataDir) fail('--queue-entries needs --data-dir');
-  const existing = readPending(dataDir);
-  const seen = new Set(existing.map(entryKey));
-  const fresh = [];
-  for (const e of entries) {
-    if (seen.has(entryKey(e))) continue;
-    seen.add(entryKey(e));
-    fresh.push(e);
-  }
-  if (fresh.length) {
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.appendFileSync(pendingFile(dataDir), fresh.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  }
-  return existing.length + fresh.length;
+  // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
+  const byKey = new Map();
+  for (const e of [...readPending(dataDir), ...entries]) byKey.set(entryKey(e), e);
+  const all = [...byKey.values()];
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  return all.length;
 }
 
 /* ---------------------------------------------------------------- redaction */
@@ -529,7 +554,7 @@ async function folderOf(file) {
 }
 
 /** Working folders of projects with a session since `sinceMs`, most recent first. One session file is opened per project. */
-async function recentFolders(root, sinceMs) {
+async function recentFolders(root, sinceMs, warnings) {
   let dirs;
   try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
   const newest = [];
@@ -547,6 +572,7 @@ async function recentFolders(root, sinceMs) {
     if (best) newest.push(best);
   }
   newest.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (newest.length > OUTSIDE.folders) warnings.push(`${newest.length} projects had a session in the last ${OUTSIDE.days} days. Commits outside sessions were looked for in the ${OUTSIDE.folders} used most recently only.`);
   const folders = [];
   for (const n of newest.slice(0, OUTSIDE.folders)) {
     const cwd = await folderOf(n.file);
@@ -1115,7 +1141,7 @@ async function main() {
     try { result = rebuildPage(fs.readFileSync(args.rebuildPage, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
     catch (e) { fail(e.message); }
     fs.writeFileSync(args.out, result.html);
-    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
     return;
   }
   if (args.formatPending) {
@@ -1128,10 +1154,11 @@ async function main() {
     process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
     return;
   }
-  if (args.set.length || args.client.length || args.queueEntries || args.queueClear) {
+  if (args.set.length || args.client.length || args.clientRules || args.queueEntries || args.queueClear) {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
     for (const pair of args.client) cfg = saveClient(args.dataDir, pair);
+    if (args.clientRules) cfg = saveClientRules(args.dataDir, args.clientRules);
     if (args.queueClear) {
       if (!args.dataDir) fail('--queue-clear needs --data-dir');
       try { fs.rmSync(pendingFile(args.dataDir)); } catch { /* nothing queued */ }
@@ -1193,7 +1220,7 @@ async function main() {
   if (args.git && !gitState.missing) {
     const sinceMs = day.start.getTime() - OUTSIDE.days * 24 * 60 * 60 * 1000;
     const started = Date.now();
-    for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs) : []) {
+    for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs, warnings) : []) {
       if (gitState.missing || Date.now() - started > OUTSIDE.timeMs) break;
       repoRoot(cwd);
     }

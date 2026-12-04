@@ -41,6 +41,11 @@ evidence:
   last 30 days. They are offered separately and logged only if you say so.
 - Work on `main`, or on a branch with no id, is offered with a question about
   its ticket.
+- If git is missing, or a folder no longer exists, the plugin says so. It does
+  not report that as "nothing was committed".
+
+The draft lists the commits each entry rests on. Nothing is posted until you
+approve it.
 
 ## Clients
 
@@ -53,11 +58,6 @@ client selected holds only that client's entries.
 
 The page itself holds every client's entries. Share a filtered copy, not the
 page.
-- If git is missing, or a folder no longer exists, the plugin says so. It does
-  not report that as "nothing was committed".
-
-The draft lists the commits each entry rests on. Nothing is posted until you
-approve it.
 
 ## Requirements
 
@@ -111,17 +111,23 @@ tool printed. The script passes Claude a reduced summary only:
 
 - your own prompts, cut to 240 characters each
 - the last two notes Claude wrote per branch
-- git commands that were run and the subjects of that day's commits
-- names of edited files, branch names and repository folder names
-- for commits made without a session: the repository, the branch and the
-  commit subjects
+- git commands that were run, and the subjects, short ids and times of that
+  day's commits
+- names of edited files and branches, and the full folder path of each
+  repository, which includes your account name and the folders above it
+- when each session started and ended, how long it was active, and your time
+  zone
+- for commits made without a session, in any repository used with Claude Code
+  in the last 30 days: its folder path, the branch and the commit subjects
 - the client name you recorded for each folder
+- entries you approved earlier that are still queued, and the address of your
+  Work Log
 
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form and
 on command lines, credentials in URLs, private keys, and long random strings.
-Branch names, folder names and client names are passed as they are. The whole summary is
-capped at about 24,000 characters.
+Branch names, folder paths and client names are passed as they are. The whole
+summary is capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
 approve it. What you approve is published to your artifact, which is private
@@ -143,7 +149,9 @@ node scripts/digest.mjs --inspect
   made on that machine. Run it on each machine you worked on; entries with the
   same date and ticket are not posted twice.
 - A repository you have never opened in Claude Code, or not in the last 30
-  days, is not looked at.
+  days, is not looked at. Only the 40 most recently used projects are checked,
+  and at most 8 branches with such commits are listed; the command says so
+  when either limit is reached.
 - It cannot see work that never reaches git, such as reviews and meetings. Add
   those by telling Claude when it shows the draft.
 - A commit is evidence of work, not proof that a ticket is finished. The draft
@@ -154,7 +162,8 @@ node scripts/digest.mjs --inspect
   cannot be rebuilt.
 - The session file format is not documented and may change. The command warns
   when the files do not look as expected; run `--inspect` and open an issue
-  with the field names it prints.
+  with the field names it prints. Remove the `root` line first: it holds your
+  home folder path.
 - Ticket ids are read from branch names. An id that is only a guess, such as
   `#404` from `fix/404-page`, is shown to you for confirmation. Set
   `ticketPattern` if your ids do not look like `ALPHA-1234` or `#486`.
@@ -176,8 +185,12 @@ node scripts/digest.mjs --inspect
 Ask Claude to change a setting, or run the script yourself:
 
 ```bash
-node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/)(\d{3,})-'
+node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/)(T\d{4,})'
 ```
+
+That example reads `T10482` from `feature/T10482-login`. An id captured
+without a `#` in front is treated as one ticket across all repositories, so
+two repositories with the same id on the same day make one entry.
 
 | Setting | Meaning |
 | :-- | :-- |
@@ -186,8 +199,11 @@ node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/
 | `recordSessionTime` | `true` to fill `hours` from session activity |
 
 Client rules are kept in the same settings file. Set one with
-`--client "<folder>=<name>"`; use `-` as the name for "no client" and an empty
-name to remove the rule.
+`--client '<folder>=<name>'`, in single quotes; use `-` as the name for "no
+client" and an empty name to remove the rule. The name is what follows the
+last `=`. For a name that holds an `=` or a quote, put the rules in a file as
+a JSON array of `{"folder": ..., "client": ...}` and pass it with
+`--client-rules <file>`.
 
 ## Development
 

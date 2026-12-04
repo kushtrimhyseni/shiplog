@@ -29,8 +29,18 @@ conversation in the same way as any other command output:
 
 - your own prompts from that day, shortened to 240 characters each
 - the last two notes Claude wrote for each branch
-- the git commands that were run and the subjects of that day's commits
-- the names of edited files, branches and repository folders
+- the git commands that were run, and the subjects, short ids and times of
+  that day's commits
+- the names of edited files and branches, and the full folder path of each
+  repository, which includes your account name and the names of the folders
+  above it
+- when each session started and ended, how long it was active, and your time
+  zone
+- for commits made without a session, in any repository used with Claude Code
+  in the last 30 days: its folder path, the branch and the commit subjects
+- the client name you recorded for each folder
+- entries you approved earlier that are still queued, and the address of your
+  Work Log
 
 Prompts, notes, commands, commit subjects and file names are passed through
 automatic redaction of common secret formats before they are printed.
@@ -42,13 +52,19 @@ agreement with Anthropic, not by this policy.
 ## What is stored, and where
 
 - **On your computer:** a settings file holding the address of your Work Log,
-  your preferences and the client names you gave for your folders, and a queue of entries you approved that could not be
-  posted yet. Both are in the plugin's data folder under
-  `~/.claude/plugins/data/` and are removed when you uninstall the plugin.
+  your preferences and the client names you gave for your folders, and a queue
+  of entries you approved that could not be posted yet. While a run is in
+  progress there are also two working files, the day's approved entries and
+  the client rules being saved; the command deletes them when it has posted or
+  queued the entries, and a run that stops early can leave them behind. All of
+  these are in the plugin's data folder under `~/.claude/plugins/data/` and
+  are removed when you uninstall the plugin.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
   share it. Each entry holds a date, a ticket id, a repository name, the
-  client's name if you gave one, a title, and short descriptions of the problem, the fix and the reason.
+  client's name if you gave one, a title, a type, short descriptions of the
+  problem, the fix and the reason, and hours if you stated them or turned on
+  `recordSessionTime`.
 
 Nothing is posted without your approval of the draft in the conversation.
 

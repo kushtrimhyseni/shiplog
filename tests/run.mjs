@@ -227,7 +227,9 @@ try {
       ok('git is started, and without the shell\'s other variables', () => { assert.ok(dump.includes('GIT_NO_LAZY_FETCH=1')); assert.ok(!dump.includes('made-up-value-123')); });
     }
     ok('a folder that no longer exists is reported, not treated as no commits', () => { assert.equal(group(d, 'removed-worktree').evidence, 'folder-missing'); assert.ok(d.warnings.some((w) => w.includes('no longer exists'))); });
-    const noGit = JSON.parse(node(['--root', root], { env: { ...baseEnv, PATH: path.dirname(process.execPath) } }));
+    // An empty folder as the whole PATH: node's own folder would do on most machines, but not where git sits beside it.
+    const noGit = JSON.parse(node(['--root', root], { env: { ...baseEnv, PATH: fs.mkdtempSync(path.join(tmp, 'no-git-')) } }));
+    ok('skipped git checks are reported as skipped', () => assert.equal(group(digest(root, '--no-git'), 'nogit').evidence, 'git-checks-skipped'));
     ok('missing git is reported, not treated as no commits', () => { assert.equal(group(noGit, 'nogit').evidence, 'git-unavailable'); assert.ok(noGit.warnings.some((w) => w.includes('git was not found'))); });
   }
 
@@ -301,6 +303,44 @@ try {
     else console.log('  --  skipped: this git version does not fetch missing objects on demand');
   }
 
+  {
+    // A commit dated the day before, on a branch with a session today.
+    const repo = makeRepo('dated');
+    const B = 'feature/ALPHA-70-dated';
+    sh(repo, 'checkout', '-q', '-b', B);
+    fs.writeFileSync(path.join(repo, 'old.txt'), 'x\n');
+    sh(repo, 'add', '-A');
+    const when = yesterday(15, 0);
+    execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ALPHA-70 committed the day before'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } });
+    const root = sessions('dated', { '-d/a.jsonl': [user(at(9, 0), repo, B, 'hello')] });
+    ok('a commit made the day before is not today\'s work', () => { const g = group(digest(root), 'dated'); assert.equal(g.evidence, 'no-commits'); assert.equal(g.git.commitCount, 0); });
+    const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const label = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0');
+    const dy = digest(root, '--date', 'yesterday');
+    ok('asking for yesterday reads yesterday', () => { assert.equal(dy.date, label); assert.ok(dy.otherCommits.some((o) => o.branch === B && o.commits[0].subject.includes('the day before'))); });
+  }
+  {
+    // Every kind of text that reaches the output is redacted, not only the prompts.
+    const repo = makeRepo('leaky');
+    const B = 'fix/404-page';
+    sh(repo, 'checkout', '-q', '-b', B);
+    commit(repo, 'rotate the key token=abcd1234efgh5678');
+    sh(repo, 'checkout', '-q', '-b', 'fix/500-error', 'main');
+    commit(repo, 'by hand on a guessed branch');
+    sh(repo, 'checkout', '-q', B);
+    const root = sessions('leaky', { '-k/a.jsonl': [
+      user(at(9, 0), repo, B, 'fix the page'),
+      asst(at(9, 1), repo, B, [{ type: 'tool_use', id: 'k1', name: 'Edit', input: { file_path: path.join(repo, 'conf', 'token=abcd1234efgh5678.env'), old_string: 'a', new_string: 'b' } }]),
+      bash(at(9, 2), repo, B, 'git commit -am "x" && echo token=abcd1234efgh5678'),
+      say(at(9, 3), repo, B, 'Done. I set token=abcd1234efgh5678 in the config and pushed the change to the branch.')
+    ] });
+    const d = digest(root);
+    const g = group(d, 'leaky', B);
+    ok('the fixture reached every field', () => { assert.equal(g.filesEdited.length, 1); assert.equal(g.gitCommands.length, 1); assert.equal(g.closingNotes.length, 1); assert.equal(g.git.commits.length, 1); });
+    ok('notes, commands, file names and commit subjects are redacted too', () => assert.ok(!JSON.stringify(d).includes('abcd1234efgh5678')));
+    ok('a guessed ticket is marked as a guess, in a session and outside one', () => { assert.equal(g.ticket, '#404'); assert.equal(g.ticketGuess, true); const o = d.otherCommits.find((x) => x.branch === 'fix/500-error'); assert.equal(o.ticket, '#500'); assert.equal(o.ticketGuess, true); });
+  }
+
   /* ============================================================ commits outside sessions */
   section('commits made outside sessions');
   {
@@ -350,12 +390,28 @@ try {
       assert.equal(new Set(all).size, all.length);
     });
     ok('nothing is looked up when git checks are off', () => assert.deepEqual(digest(root, '--no-git').otherCommits, []));
+    {
+      // A project last used more than 30 days ago is not looked at. One used last week is.
+      const stale = makeRepo('outside-stale'), recent = makeRepo('outside-recent');
+      commit(stale, 'by hand in a stale project'); commit(recent, 'by hand in a recent project');
+      const aged = sessions('aged', { '-s/s.jsonl': [user(yesterday(15, 0), stale, 'main', 'old')], '-r/s.jsonl': [user(yesterday(15, 0), recent, 'main', 'old')] });
+      const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+      fs.utimesSync(path.join(aged, '-s', 's.jsonl'), daysAgo(40), daysAgo(40));
+      fs.utimesSync(path.join(aged, '-r', 's.jsonl'), daysAgo(7), daysAgo(7));
+      const da = digest(aged);
+      ok('a project not used for over 30 days is left alone', () => { assert.ok(da.otherCommits.some((o) => o.repo === 'outside-recent')); assert.ok(!da.otherCommits.some((o) => o.repo === 'outside-stale')); });
+      const files = {};
+      for (let i = 0; i < 45; i++) files['-many' + i + '/s.jsonl'] = [user(yesterday(15, 0), path.join(tmp, 'no-such-folder-' + i), 'main', 'old')];
+      const dm = digest(sessions('manyprojects', files));
+      ok('more projects than are looked at is said, not hidden', () => assert.ok(dm.warnings.some((w) => w.includes('45 projects') && w.includes('most recently'))));
+    }
 
     const many = { warnings: [], groups: [], otherCommits: [] };
     for (let i = 0; i < 8; i++) many.otherCommits.push({ repo: 'r' + i, branch: 'feature/' + 'x'.repeat(150), evidence: 'committed', commitCount: 5, commits: Array.from({ length: 5 }, (_, k) => ({ hash: 'abcdef0' + k, time: '10:00', subject: 'y'.repeat(110) })) });
     for (let i = 0; i < 40; i++) many.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: Array.from({ length: 20 }, () => 'f'.repeat(120)), gitCommands: ['git commit'], git: { commits: [] } });
     const fittedMany = fitToBudget(many);
     ok('a long list of them still fits the output limit', () => { assert.ok(JSON.stringify(fittedMany).length <= 24000, String(JSON.stringify(fittedMany).length)); assert.ok(fittedMany.truncated); });
+    ok('when they are cut to short lines, each line still names the repository, the branch and the count', () => { assert.ok(fittedMany.otherCommitsNote); assert.equal(fittedMany.otherCommits.length, 8); assert.ok(fittedMany.otherCommits.every((o) => typeof o === 'string' && /^r\d @ feature\/x+.*: 5 commit\(s\), committed$/.test(o))); });
   }
 
   /* ============================================================ clients */
@@ -387,6 +443,19 @@ try {
     node(['--data-dir', dataDir, '--set', 'recordSessionTime=true']);
     ok('other settings leave the client rules alone', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'shop').client, 'StarLabs'));
     ok('a folder must be given in full', () => assert.throws(() => node(['--data-dir', dataDir, '--client', 'work=StarLabs'])));
+    {
+      const odd = path.join(tmp, 'odd=folder', 'repo');
+      const saved = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain', '--client', '~/shiplog-test-no-such-folder=Home Rule'])).config.clients;
+      ok('a folder with = in its name keeps its whole name', () => assert.equal(clientFor(odd, saved), 'Plain'));
+      ok('~ stands for the home folder', () => assert.equal(clientFor(path.join(os.homedir(), 'shiplog-test-no-such-folder', 'x'), saved), 'Home Rule'));
+      const rules = path.join(tmp, 'rules.json');
+      const tricky = 'A=B "Ca$h" & Sons `x` $(y)';
+      fs.writeFileSync(rules, JSON.stringify([{ folder: path.join(tmp, 'rule$(touch nope)=folder'), client: tricky }, { folder: thing, client: '-' }]));
+      const fromFile = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])).config.clients;
+      ok('rules from a file keep any name and any folder exactly', () => { assert.equal(clientFor(path.join(tmp, 'rule$(touch nope)=folder', 'sub'), fromFile), tricky); assert.equal(clientFor(thing, fromFile), ''); });
+      fs.writeFileSync(rules, JSON.stringify([{ folder: 'relative', client: 'x' }]));
+      ok('a rule file with a bad rule is refused', () => { assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); fs.writeFileSync(rules, '[{"folder": 5}]'); assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); });
+    }
     ok('a folder name that only starts the same is not a match', () => { assert.equal(clientFor('/srv/workshop/api', { '/srv/work': 'A' }), null); assert.equal(clientFor('/srv/work/api', { '/srv/work': 'A' }), 'A'); assert.equal(clientFor('/srv/work', { '/srv/work/': 'A' }), 'A'); });
     ok('an entry keeps its client, in a fixed place', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: '  StarLabs \n', repo: 'r' }); assert.equal(e.client, 'StarLabs'); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'client', 'title', 'type']); assert.ok(pageLine(e).includes('"client":"StarLabs"')); });
   }
@@ -486,7 +555,16 @@ try {
     ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
     ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.ok(rebuilt.html.includes('UNREADABLE LINE KEPT')); });
     const again = rebuildPage(rebuilt.html, page);
-    ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); });
+    ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
+    ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.ok(again.html.includes('UNREADABLE LINE KEPT')); });
+    {
+      const oldFile = path.join(tmp, 'old-page.html'), newFile = path.join(tmp, 'new-page.html');
+      fs.writeFileSync(oldFile, old);
+      const r = JSON.parse(node(['--rebuild-page', oldFile, '--out', newFile]));
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
+      ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--rebuild-page', oldFile, '--out', oldFile])));
+    }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ALPHA-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
@@ -523,6 +601,19 @@ try {
     ]));
     const lines = node(['--format-entries', file]).trim().split('\n');
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ALPHA-7244'); });
+    {
+      // What the commands print is what gets pasted into the page, so it must be the escaped form.
+      const hostileFile = path.join(tmp, 'hostile.json'), hostileData = path.join(tmp, 'hostile-data');
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ALPHA-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
+      const printed = node(['--format-entries', hostileFile]);
+      node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
+      const queued = node(['--data-dir', hostileData, '--format-pending']);
+      ok('format-entries and format-pending print escaped lines', () => { for (const out of [printed, queued]) { assert.ok(!/[<>&]/.test(out)); assert.ok(!out.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(out).title, 'Removed </script> & <!-- <script>'); } });
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'alpha-9', title: 'Corrected wording', type: 'bug' }]));
+      const after = JSON.parse(node(['--data-dir', hostileData, '--queue-entries', hostileFile]));
+      ok('queueing the same ticket again keeps the later wording', () => { assert.equal(after.pendingCount, 1); assert.equal(JSON.parse(node(['--data-dir', hostileData, '--format-pending'])).title, 'Corrected wording'); });
+      ok('hours taken from session time stay labelled', () => { assert.equal(cleanEntry({ date: '2026-12-03', title: 't', hours: 1.5, hoursSource: 'session' }).hoursSource, 'session'); assert.equal(cleanEntry({ date: '2026-12-03', title: 't', hoursSource: 'session' }).hoursSource, undefined); });
+    }
     node(['--data-dir', data, '--queue-entries', file]);
     node(['--data-dir', data, '--queue-entries', file]);
     const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://log.example/my-log', '--set', 'recordSessionTime=true']));
