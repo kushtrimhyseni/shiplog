@@ -113,8 +113,13 @@ From `groups`, take the work that is still open:
   true: committed, not pushed. A branch that is gone, or whose pushed state is
   not known, is not open work.
 
-When a project was requested, keep only groups whose `repo` matches it,
-ignoring letter case. Leave out this plugin's own conversation, as in
+From `otherCommits`, the branches committed to without a session, such as a
+service found through the `repoRoots` setting, take the items whose `evidence`
+is `committed` and whose `branchExists` is true: committed, and not known to be
+pushed. Do not draft them as done work: they are not on the Work Log.
+
+When a project was requested, keep only groups and items whose `repo` matches
+it, ignoring letter case. Leave out this plugin's own conversation, as in
 `/shiplog:today`.
 
 If the answer to step 1 has `pending`, those entries were approved but are not
