@@ -901,6 +901,9 @@ try {
     block.split('\n').forEach((l) => { const t = l.trim(); if (!t || t[0] === '#') return; try { rows.push(JSON.parse(t)); } catch { bad.push(t); } });
     ok('one bad line costs that line only', () => { assert.equal(rows.length, 2); assert.equal(bad.length, 1); assert.equal(rows[0].title, hostile.title); });
     ok('the template does not run its data as script', () => { assert.ok(!page.includes('window.WORKLOG')); assert.ok(page.includes('type="application/x-ndjson"')); });
+    ok('the page script is valid JavaScript', () => { const code = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>')); assert.ok(code.length > 10000); new Function(code); });
+    ok('the page loads nothing from another site', () => { const links = (page.match(/https?:\/\/[^\s'"<>)]+/g) || []).filter((u) => u !== 'http://www.w3.org/2000/svg'); assert.deepEqual(links, []); assert.ok(!/<link\b|<img\b|<iframe\b|@import|url\(/i.test(page)); assert.equal((page.match(/<script\b/g) || []).length, 2); });
+    ok('the page never writes text as markup', () => assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(page)));
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
 
     // Moving an older page onto the current template keeps every entry.

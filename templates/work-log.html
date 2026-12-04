@@ -3,76 +3,94 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="8">
+<meta name="worklog-template" content="9">
 <title>Work Log</title>
 <style>
-/* Layout idea: a ledger. One filter row, a strip of figures, then two views (Log, Stats) of the same slice. */
+/* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
+   table of one row per ticket beside the totals by project, type and week. */
 :root {
   color-scheme: light;
-  --page: #f5f6f8;
+  --page: #eef1f5;
   --surface: #ffffff;
-  --ink: #15181c;
-  --ink-2: #5c636d;
-  --line: #e2e5e9;
-  --edge: #878d96;            /* borders of controls: 3:1 against the page and the surface */
-  --axis: #c2c7ce;
-  --accent: #1b64be;
-  --wash: rgba(37, 125, 224, 0.08);
-  --series: #257de0;
-  --seq-0: #eceef2;
-  --seq-1: #84b9f3;
-  --seq-2: #519ced;
-  --seq-3: #2370cd;
-  --seq-4: #0f4a96;
-  --tip-bg: #15181c;
-  --tip-ink: #f5f6f8;
-  --tip-ink-2: #b3b9c2;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --raised: #e6eaf0;
+  --ink: #17202e;
+  --ink-2: #55617a;
+  --line: #dde2ea;
+  --edge: #7c889c;            /* borders of controls: 3:1 against the page and the surface */
+  --axis: #b9c1ce;
+  --accent: #8a5a00;          /* amber as text */
+  --accent-bg: #f5b942;       /* amber as a fill, with --on-accent on it */
+  --on-accent: #1c2330;
+  --focus: #17202e;
+  --wash: rgba(245, 185, 66, 0.2);
+  --series: #b07a00;
+  --seq-0: #e6eaf0;
+  --seq-1: #f3d488;
+  --seq-2: #e3ad2e;
+  --seq-3: #b98209;
+  --seq-4: #7a5000;
+  --mk-0: #257de0;
+  --mk-1: #f47230;
+  --mk-2: #00b894;
+  --tip-bg: #17202e;
+  --tip-ink: #f2f5f9;
+  --tip-ink-2: #b9c4d6;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #0c0e11;
-    --surface: #171a1e;
-    --ink: #eceef1;
-    --ink-2: #9aa1ab;
-    --line: #2a2f36;
-    --edge: #6f7782;
-    --axis: #454b54;
-    --accent: #6aabf1;
-    --wash: rgba(51, 140, 237, 0.14);
-    --series: #338ced;
-    --seq-0: #22262c;
-    --seq-1: #1757ac;
-    --seq-2: #257de0;
-    --seq-3: #6aabf1;
-    --seq-4: #b6d5f8;
-    --tip-bg: #eceef1;
-    --tip-ink: #15181c;
-    --tip-ink-2: #5c636d;
+    --page: #1c2330;
+    --surface: #242d3d;
+    --raised: #2d384b;
+    --ink: #e8edf5;
+    --ink-2: #a9b5c7;
+    --line: #364256;
+    --edge: #7386a3;
+    --axis: #55647c;
+    --accent: #f5b942;
+    --focus: #f5b942;
+    --wash: rgba(245, 185, 66, 0.12);
+    --series: #f5b942;
+    --seq-0: #2d384b;
+    --seq-1: #6f5a26;
+    --seq-2: #a8842a;
+    --seq-3: #dba632;
+    --seq-4: #ffd573;
+    --mk-0: #338ced;
+    --mk-1: #e76624;
+    --mk-2: #00a888;
+    --tip-bg: #e8edf5;
+    --tip-ink: #1c2330;
+    --tip-ink-2: #55617a;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0c0e11;
-  --surface: #171a1e;
-  --ink: #eceef1;
-  --ink-2: #9aa1ab;
-  --line: #2a2f36;
-  --edge: #6f7782;
-  --axis: #454b54;
-  --accent: #6aabf1;
-  --wash: rgba(51, 140, 237, 0.14);
-  --series: #338ced;
-  --seq-0: #22262c;
-  --seq-1: #1757ac;
-  --seq-2: #257de0;
-  --seq-3: #6aabf1;
-  --seq-4: #b6d5f8;
-  --tip-bg: #eceef1;
-  --tip-ink: #15181c;
-  --tip-ink-2: #5c636d;
+  --page: #1c2330;
+  --surface: #242d3d;
+  --raised: #2d384b;
+  --ink: #e8edf5;
+  --ink-2: #a9b5c7;
+  --line: #364256;
+  --edge: #7386a3;
+  --axis: #55647c;
+  --accent: #f5b942;
+  --focus: #f5b942;
+  --wash: rgba(245, 185, 66, 0.12);
+  --series: #f5b942;
+  --seq-0: #2d384b;
+  --seq-1: #6f5a26;
+  --seq-2: #a8842a;
+  --seq-3: #dba632;
+  --seq-4: #ffd573;
+  --mk-0: #338ced;
+  --mk-1: #e76624;
+  --mk-2: #00a888;
+  --tip-bg: #e8edf5;
+  --tip-ink: #1c2330;
+  --tip-ink-2: #55617a;
 }
 
 * { box-sizing: border-box; }
@@ -82,13 +100,13 @@ body {
   background: var(--page);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.45;
 }
 .wrap {
-  max-width: 1040px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 28px 20px 64px;
+  padding: 28px 24px 56px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -96,85 +114,104 @@ body {
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { text-wrap: balance; }
 button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 /* Header */
-.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
-.top h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
-.top .sub { color: var(--ink-2); }
-.top .meta { color: var(--ink-2); font-size: 13px; text-align: right; }
-.top .meta b { color: var(--ink); font-weight: 500; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
+.top h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+.top .meta { color: var(--ink-2); font-size: 13px; }
+.top .meta b { color: var(--ink); font-weight: 600; }
 
 /* Filter row */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
-.seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); padding: 2px; gap: 2px; }
+.seg { display: inline-flex; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); padding: 3px; gap: 2px; }
 .seg button {
-  border: 0; background: transparent; padding: 5px 11px; border-radius: 6px;
-  font-size: 13px; color: var(--ink-2); cursor: pointer; white-space: nowrap;
+  border: 0; background: transparent; padding: 0 10px; min-height: 34px; border-radius: 7px;
+  color: var(--ink-2); cursor: pointer; white-space: nowrap;
 }
 .seg button:hover { background: var(--wash); color: var(--ink); }
-.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg button[aria-pressed="true"] { background: var(--accent-bg); color: var(--on-accent); font-weight: 600; }
 .field {
-  border: 1px solid var(--edge); border-radius: 8px; background: var(--surface);
-  padding: 6px 10px; font-size: 13px; min-height: 34px;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--surface);
+  padding: 0 12px; min-height: 42px;
 }
 select.field { padding-right: 6px; cursor: pointer; max-width: 100%; }
-input.field { flex: 1 1 180px; min-width: 140px; }
+input.field { flex: 1 1 160px; min-width: 120px; }
 input.field::placeholder { color: var(--ink-2); }
 .btn {
-  border: 1px solid var(--edge); border-radius: 8px; background: var(--surface);
-  padding: 6px 12px; font-size: 13px; cursor: pointer; min-height: 34px; white-space: nowrap;
+  border: 1px solid var(--edge); border-radius: 10px; background: var(--surface);
+  padding: 0 14px; cursor: pointer; min-height: 42px; white-space: nowrap;
 }
 .btn:hover { background: var(--wash); }
+.btn[aria-pressed="true"] { background: var(--accent-bg); color: var(--on-accent); border-color: var(--accent-bg); font-weight: 600; }
 
-/* Figures */
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
-.tile .k { font-size: 12.5px; color: var(--ink-2); }
-.tile .v { font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+/* Band: the daily grid and the figures */
+.band { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: flex-start; background: var(--surface); border-radius: 14px; padding: 20px 24px; }
+.band h2, .card h2 { font-size: 14px; font-weight: 600; }
+.band-heat { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.band-figs { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+.tile { min-width: 0; }
+.tile .v { font-size: 28px; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.tile .k { font-size: 13px; }
 .tile .d { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.note { font-size: 12.5px; color: var(--ink-2); }
 
-/* Tabs */
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-.tabs a {
-  padding: 8px 14px; text-decoration: none; color: var(--ink-2); font-weight: 500;
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
+/* Log and side column */
+.cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.panel { flex: 999 1 560px; min-width: 0; background: var(--surface); border-radius: 14px; padding: 4px 0 6px; }
+.side { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+/* Beside the log the totals stay in view while the log scrolls. Stacked under it, on a narrower screen, they are
+   simply the end of the page. */
+@media (min-width: 940px) {
+  .side { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; border-radius: 14px; }
 }
-.tabs a:hover { color: var(--ink); }
-.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.card { background: var(--surface); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
-/* Log */
-.days { display: flex; flex-direction: column; gap: 24px; }
-.day { display: flex; flex-direction: column; gap: 8px; }
-.day-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
-.day-head h2 { font-size: 15px; font-weight: 600; }
-.day-head .n { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.entry { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.entry.sample { border-style: dashed; }
-.e-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-.ticket { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--accent); background: var(--wash); padding: 1px 7px; border-radius: 5px; overflow-wrap: anywhere; min-width: 0; }
-.e-title { font-weight: 600; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.pill { font-size: 12px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
-.e-repo { font-family: var(--mono); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; min-width: 0; }
-.e-hours { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.e-body { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+table.log { width: 100%; border-collapse: collapse; table-layout: fixed; }
+table.log th, table.log td { text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+table.log thead th { padding: 12px 10px 8px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
+table.log .c-ticket { width: 118px; padding-left: 20px; }
+table.log .c-project { width: 26%; }
+table.log .c-type { width: 84px; }
+table.log .c-hours { width: 68px; padding-right: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+table.log .day-row th { position: sticky; top: 0; z-index: 1; background: var(--raised); padding: 9px 20px; font-size: 13px; font-weight: 600; }
+table.log .day-row .n { font-weight: 400; color: var(--ink-2); margin-left: 10px; font-variant-numeric: tabular-nums; }
+table.log tr.row td { padding: 11px 10px; border-top: 1px solid var(--line); }
+table.log tr.row td.c-ticket { padding-left: 20px; }
+table.log tr.row td.c-hours { padding-right: 20px; }
+table.log .day-row + tr.row td { border-top: 0; }
+table.log tr.det td { padding: 0 20px 14px 10px; }
+.ticket { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+.e-title { font-weight: 600; }
+.row-btn { display: flex; align-items: baseline; gap: 10px; max-width: 100%; border: 0; background: transparent; padding: 0; margin: 0; text-align: left; font-weight: 600; cursor: pointer; border-radius: 4px; }
+.row-btn::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: translateY(-3px) rotate(45deg); }
+.row-btn[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
+.row-btn:hover { color: var(--accent); }
+.t-meta { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+.proj { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; }
+.mk { flex: none; width: 9px; height: 9px; display: inline-block; align-self: center; }
+.mk-0 { background: var(--mk-0); border-radius: 50%; }
+.mk-1 { background: var(--mk-1); border-radius: 2px; }
+.mk-2 { background: var(--mk-2); transform: rotate(45deg); }
+.mk-x { border: 2px solid var(--edge); border-radius: 50%; }
+.muted { color: var(--ink-2); }
+.e-body { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0; max-width: 78ch; }
 .e-body dt { font-size: 12.5px; color: var(--ink-2); padding-top: 2px; }
-.e-body dd { margin: 0; max-width: 72ch; overflow-wrap: anywhere; white-space: pre-wrap; }
-.more { align-self: flex-start; }
+.e-body dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.more-box { padding: 12px 20px 14px; }
 
-.empty { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.empty { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .empty h2 { font-size: 17px; font-weight: 600; }
 .empty p { color: var(--ink-2); max-width: 68ch; }
 .empty .say { font-family: var(--mono); font-size: 13px; background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink); overflow-wrap: anywhere; }
-.empty .label { font-size: 12.5px; color: var(--ink-2); }
+.empty .label { font-size: 12.5px; }
+.empty .more { align-self: flex-start; }
+.sample { border: 1px dashed var(--edge); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sample .e-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 
-/* Stats */
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.card.wide { grid-column: 1 / -1; }
-.card h2 { font-size: 15px; font-weight: 600; }
-.card .note { font-size: 12.5px; color: var(--ink-2); }
+/* Charts */
 .chart { position: relative; border-radius: 6px; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chart text { font-family: var(--font); font-size: 11px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -194,11 +231,10 @@ input.field::placeholder { color: var(--ink-2); }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.rank { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr) max-content; gap: 8px 12px; align-items: center; }
+.rank { display: grid; grid-template-columns: fit-content(52%) minmax(0, 1fr) max-content; gap: 10px 12px; align-items: center; }
 .rank .name { font-size: 13px; overflow-wrap: anywhere; }
-.rank .name.mono { font-family: var(--mono); }
 .rank .track { height: 14px; display: flex; align-items: center; }
-.rank .fill { height: 12px; min-width: 2px; background: var(--series); border-radius: 0 4px 4px 0; }
+.rank .fill { height: 10px; min-width: 2px; background: var(--series); border-radius: 0 5px 5px 0; }
 .rank .num { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 details.tbl summary { font-size: 12.5px; color: var(--ink-2); cursor: pointer; width: max-content; }
 details.tbl table { border-collapse: collapse; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -209,21 +245,23 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 .tip {
   position: fixed; z-index: 10; pointer-events: none; background: var(--tip-bg); color: var(--tip-ink);
   border-radius: 6px; padding: 6px 9px; font-size: 12.5px; line-height: 1.35; max-width: 240px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 .tip b { display: block; font-weight: 600; font-size: 13.5px; }
 .tip span { color: var(--tip-ink-2); }
 
-.notice { background: var(--surface); border: 1px solid var(--axis); border-left: 4px solid var(--ink); border-radius: 8px; padding: 12px 16px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.notice { background: var(--surface); border: 1px solid var(--edge); border-radius: 10px; padding: 12px 16px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
 .notice b { font-weight: 600; }
 .notice ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .foot { color: var(--ink-2); font-size: 12.5px; max-width: 80ch; }
-.copy-out { width: 100%; min-height: 160px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 10px; }
+.copy-out { width: 100%; min-height: 160px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 10px; }
 
 @media (max-width: 720px) {
-  .grid { grid-template-columns: minmax(0, 1fr); }
-  .top .meta { text-align: left; }
+  .wrap { padding: 20px 14px 48px; }
+  table.log .c-ticket { width: 96px; padding-left: 14px; }
+  table.log tr.row td.c-ticket { padding-left: 14px; }
+  table.log .day-row th { padding-left: 14px; padding-right: 14px; }
   .e-body { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .e-body dt { padding-top: 6px; }
 }
@@ -256,10 +294,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 
 <div class="wrap">
   <header class="top">
-    <div>
-      <h1>Work Log</h1>
-      <p class="sub">Every ticket finished, by day.</p>
-    </div>
+    <h1>Work Log</h1>
     <p class="meta" id="meta"></p>
   </header>
 
@@ -279,37 +314,29 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       <button type="button" data-v="hours">Hours</button>
     </div>
     <input class="field" id="f-q" type="search" placeholder="Search ticket, title or text" aria-label="Search entries">
+    <button class="btn" type="button" id="details" aria-pressed="false">Details</button>
     <button class="btn" type="button" id="copy">Copy as text</button>
   </div>
   <textarea class="copy-out" id="copy-out" aria-label="Entries as text" readonly hidden></textarea>
 
-  <section class="tiles" id="tiles" aria-label="Summary of the selected range"></section>
-
-  <nav class="tabs" aria-label="Views">
-    <a href="#log" id="tab-log">Log</a>
-    <a href="#stats" id="tab-stats">Stats</a>
-  </nav>
-
-  <main id="view-log"></main>
-
-  <main id="view-stats" hidden>
-    <div class="empty" id="stats-empty" hidden>
-      <h2>No figures yet</h2>
-      <p>Charts for tickets per day, daily activity, projects and types appear here once the first entry is logged.</p>
+  <section class="band" id="band" aria-label="Activity and figures">
+    <div class="band-heat">
+      <h2 id="heat-title">Daily activity</h2>
+      <div class="scroll-x" id="heat-scroll"><div class="chart heat" id="heat" tabindex="0" role="group"></div></div>
+      <div class="legend" id="heat-legend"></div>
+      <p class="note" id="heat-note"></p>
+      <details class="tbl" id="heat-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
     </div>
-    <div class="grid" id="stats-grid">
-      <section class="card wide">
-        <h2 id="trend-title">Tickets per day</h2>
-        <div class="chart" id="trend" tabindex="0" role="group"></div>
-        <details class="tbl" id="trend-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
-      </section>
-      <section class="card wide">
-        <h2 id="heat-title">Daily activity</h2>
-        <p class="note" id="heat-note"></p>
-        <div class="scroll-x" id="heat-scroll"><div class="chart heat" id="heat" tabindex="0" role="group"></div></div>
-        <div class="legend" id="heat-legend"></div>
-        <details class="tbl" id="heat-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
-      </section>
+    <div class="band-figs">
+      <h2 id="figs-title">In this range</h2>
+      <div class="tiles" id="tiles"></div>
+    </div>
+  </section>
+
+  <div class="cols">
+    <main class="panel" id="view-log"></main>
+
+    <aside class="side" id="side" aria-label="Totals">
       <section class="card">
         <h2 id="proj-title">By project</h2>
         <div class="rank" id="proj"></div>
@@ -318,8 +345,13 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
         <h2 id="type-title">By type</h2>
         <div class="rank" id="type"></div>
       </section>
-    </div>
-  </main>
+      <section class="card">
+        <h2 id="trend-title">Tickets per day</h2>
+        <div class="chart" id="trend" tabindex="0" role="group"></div>
+        <details class="tbl" id="trend-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
+      </section>
+    </aside>
+  </div>
 
   <p class="foot" id="foot">Figures count the tickets logged here. They measure output that was written down, and say nothing about time unless an entry records its hours.</p>
 </div>
@@ -414,13 +446,19 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   });
   if (future.length) PROBLEMS.push(future.length + (future.length === 1 ? ' entry is' : ' entries are') + ' dated in the future and left out, probably a typo: ' + future.slice(0, 3).join(', ') + (future.length > 3 ? ' and more' : '') + '.');
   var ALL = order.map(function (k) { return byKey[k]; });
+  ALL.forEach(function (e, i) { e.id = i; });
   var HAS_HOURS = ALL.some(function (e) { return e.hours !== null; });
+  /* The first three projects in the log, in the order they first appear, get a marker of their own: three is as
+     many as stay easy to tell apart side by side. That order never changes as the log grows, so a project keeps
+     its marker whatever is filtered. Every later project shares a plain ring. The name is always beside it. */
+  var MARK = Object.create(null), marks = 0;
+  ALL.forEach(function (e) { if (!(e.project in MARK)) { MARK[e.project] = marks < 3 ? marks : -1; marks++; } });
 
   var LATEST = ALL.reduce(function (m, e) { return e.date > m ? e.date : m; }, new Date(0));
   var EARLIEST = ALL.reduce(function (m, e) { return e.date < m ? e.date : m; }, TODAY);
   var END = LATEST > TODAY ? LATEST : TODAY;
 
-  var state = { range: '90', project: '', type: '', q: '', metric: 'tickets', shown: 40 };
+  var state = { range: '90', project: '', type: '', q: '', metric: 'tickets', shown: 40, details: false, open: Object.create(null) };
 
   function bounds(range) {
     if (range === 'all') return { start: EARLIEST, end: END, days: dayDiff(EARLIEST, END) + 1 };
@@ -518,12 +556,12 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     };
   }
 
-  /* ---------- tiles ---------- */
+  /* ---------- figures ---------- */
   function tile(k, v, d) {
     var t = el('div', 'tile');
-    t.appendChild(el('div', 'k', k));
     t.appendChild(el('div', 'v', v));
-    t.appendChild(el('div', 'd', d || ' '));
+    t.appendChild(el('div', 'k', k));
+    if (d) t.appendChild(el('div', 'd', d));
     return t;
   }
   function byDay(list) {
@@ -531,8 +569,10 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     list.forEach(function (e) { (map[e.key] = map[e.key] || { date: e.date, list: [] }).list.push(e); });
     return map;
   }
+  var RANGE_NAME = { '30': 'Last 30 days', '90': 'Last 90 days', '365': 'Last 12 months', all: 'All time' };
   function renderTiles(b, list) {
     var host = $('tiles'); clear(host);
+    $('figs-title').textContent = RANGE_NAME[state.range] || 'In this range';
     var days = byDay(list);
     var keys = Object.keys(days);
     var count = list.length;
@@ -550,11 +590,11 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     }
     host.appendChild(tile('Tickets logged', num(count), delta));
     host.appendChild(tile('Active days', num(keys.length), 'of ' + num(b.days) + (b.days === 1 ? ' day' : ' days') + ' in range'));
-    host.appendChild(tile('Tickets per active day', keys.length ? num(count / keys.length) : '0', keys.length ? 'average on days with an entry' : ''));
+    host.appendChild(tile('Tickets per active day', keys.length ? num(count / keys.length) : '0', keys.length ? 'on days with an entry' : ''));
 
     var best = null;
     keys.forEach(function (k) { if (!best || days[k].list.length > best.list.length || (days[k].list.length === best.list.length && days[k].date > best.date)) best = days[k]; });
-    host.appendChild(tile('Busiest day', best ? num(best.list.length) : '0', best ? fmtMed(best.date) : ''));
+    host.appendChild(tile('On the busiest day', best ? num(best.list.length) : '0', best ? fmtMed(best.date) : ''));
 
     if (HAS_HOURS) {
       var withH = list.filter(function (e) { return e.hours !== null; });
@@ -564,36 +604,88 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   }
 
   /* ---------- log ---------- */
-  function entryNode(e, sample) {
-    var a = el('article', 'entry' + (sample ? ' sample' : ''));
-    var h = el('div', 'e-head');
-    if (e.ticket) h.appendChild(el('span', 'ticket', e.ticket));
-    h.appendChild(el('span', 'e-title', e.title || '(no title)'));
-    if (e.repo) h.appendChild(el('span', 'e-repo', e.repo));
-    h.appendChild(el('span', 'pill', e.type));
-    if (e.hours !== null) h.appendChild(el('span', 'e-hours', hnum(e.hours) + (e.session ? ' h in session' : ' h')));
-    a.appendChild(h);
+  var NARROW = window.matchMedia ? window.matchMedia('(max-width: 720px)') : null;
+  function isNarrow() { return !!(NARROW && NARROW.matches); }
+  function markNode(project) {
+    var n = el('span', 'mk ' + (MARK[project] >= 0 ? 'mk-' + MARK[project] : 'mk-x'));
+    n.setAttribute('aria-hidden', 'true');
+    return n;
+  }
+  function projectNode(project) {
+    var p = el('span', 'proj');
+    p.appendChild(markNode(project));
+    p.appendChild(el('span', null, project));
+    return p;
+  }
+  function detailList(e) {
     var rows = [['Problem', e.problem], ['Fix', e.fix], ['Why', e.why]].filter(function (r) { return r[1]; });
-    if (rows.length) {
-      var dl = el('dl', 'e-body');
-      rows.forEach(function (r) { dl.appendChild(el('dt', null, r[0])); dl.appendChild(el('dd', null, r[1])); });
-      a.appendChild(dl);
+    if (!rows.length) return null;
+    var dl = el('dl', 'e-body');
+    rows.forEach(function (r) { dl.appendChild(el('dt', null, r[0])); dl.appendChild(el('dd', null, r[1])); });
+    return dl;
+  }
+  function hoursText(e) { return e.hours === null ? '' : hnum(e.hours) + (e.session ? ' in session' : ''); }
+  /* Whether an entry's detail is shown: as the reader last set it for that entry, else as the page is set.
+     A search shows the detail, as the words looked for are often there. */
+  function isOpen(e) { return e.id in state.open ? state.open[e.id] : (state.details || !!state.q); }
+  function entryRows(e, cols, wide) {
+    var tr = el('tr', 'row');
+    var c1 = el('td', 'c-ticket');
+    if (e.ticket) c1.appendChild(el('span', 'ticket', e.ticket));
+    tr.appendChild(c1);
+    var c2 = el('td', 'c-title');
+    var dl = detailList(e);
+    var det = null;
+    if (dl) {
+      var btn = el('button', 'row-btn', e.title || '(no title)');
+      btn.type = 'button';
+      det = el('tr', 'det');
+      det.id = 'det-' + e.id;
+      det.appendChild(el('td', 'c-ticket'));
+      var cell = el('td'); cell.colSpan = cols - 1; cell.appendChild(dl); det.appendChild(cell);
+      var open = isOpen(e);
+      det.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-controls', det.id);
+      btn.addEventListener('click', function () {
+        var now = det.hidden;
+        state.open[e.id] = now;
+        det.hidden = !now;
+        btn.setAttribute('aria-expanded', String(now));
+      });
+      c2.appendChild(btn);
+    } else {
+      c2.appendChild(el('span', 'e-title', e.title || '(no title)'));
     }
-    return a;
+    tr.appendChild(c2);
+    if (wide) {
+      var c3 = el('td', 'c-project'); c3.appendChild(projectNode(e.project)); tr.appendChild(c3);
+      tr.appendChild(el('td', 'c-type muted', e.type));
+    } else {
+      /* On a narrow screen there is no room for the project and type columns: this line stands in for them. */
+      var meta = el('div', 't-meta');
+      meta.appendChild(projectNode(e.project));
+      meta.appendChild(document.createTextNode(', ' + e.type));
+      c2.appendChild(meta);
+    }
+    if (HAS_HOURS) tr.appendChild(el('td', 'c-hours', hoursText(e)));
+    return det ? [tr, det] : [tr];
   }
   function emptyLog() {
     var box = el('div', 'empty');
     box.appendChild(el('h2', null, 'No entries yet'));
     box.appendChild(el('p', null, 'Entries are added by Claude. At the end of the day, run this in Claude Code on each machine you worked on:'));
     box.appendChild(el('div', 'say', '/shiplog:today'));
-    box.appendChild(el('p', null, 'It reads the day\u2019s sessions and git history, drafts one entry per finished ticket, and posts the ones you approve.'));
-    box.appendChild(el('p', 'label', 'Example of how an entry will look. It is not part of the log and is not counted.'));
-    box.appendChild(entryNode({
-      ticket: 'ALPHA-7244', repo: '', title: 'One line on what the ticket was about', type: 'bug', hours: null,
-      problem: 'What was wrong, or what was asked for.',
-      fix: 'What was changed to resolve it.',
-      why: 'The root cause, or the reason this approach was chosen.'
-    }, true));
+    box.appendChild(el('p', null, 'It reads the day’s sessions, git history and notes, drafts one entry per finished ticket, and posts the ones you approve.'));
+    box.appendChild(el('p', 'label', 'Example of how an entry will read. It is not part of the log and is not counted.'));
+    var a = el('article', 'sample');
+    var h = el('div', 'e-head');
+    h.appendChild(el('span', 'ticket', 'ALPHA-7244'));
+    h.appendChild(el('span', 'e-title', 'One line on what the ticket was about'));
+    h.appendChild(el('span', 'muted', 'bug'));
+    a.appendChild(h);
+    a.appendChild(detailList({ problem: 'What was wrong, or what was asked for.', fix: 'What was changed to resolve it.', why: 'The root cause, or the reason this approach was chosen.' }));
+    box.appendChild(a);
     return box;
   }
   function renderLog(b, list) {
@@ -622,33 +714,44 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     }
     var days = byDay(list);
     var keys = Object.keys(days).sort().reverse();
-    var wrap = el('div', 'days');
+    /* The table has only the columns that fit, so that a row spanning all of them spans exactly those. */
+    var wide = !isNarrow();
+    var heads = [['Ticket', 'c-ticket'], ['Title', 'c-title']].concat(wide ? [['Project', 'c-project'], ['Type', 'c-type']] : []).concat(HAS_HOURS ? [['Hours', 'c-hours']] : []);
+    var cols = heads.length;
+    var t = el('table', 'log');
+    var head = el('tr');
+    heads.forEach(function (c) {
+      var th = el('th', c[1], c[0]); th.scope = 'col'; head.appendChild(th);
+    });
+    var thead = el('thead'); thead.appendChild(head); t.appendChild(thead);
+    var tb = el('tbody');
     keys.slice(0, state.shown).forEach(function (k) {
       var d = days[k];
-      var sec = el('section', 'day');
-      var head = el('div', 'day-head');
-      head.appendChild(el('h2', null, fmtLong(d.date)));
+      var dr = el('tr', 'day-row');
+      var th = el('th'); th.colSpan = cols; th.scope = 'colgroup';
+      th.appendChild(el('span', 'd', fmtLong(d.date)));
       var n = d.list.length + (d.list.length === 1 ? ' ticket' : ' tickets');
-      var hrs = d.list.reduce(function (t, e) { return t + (e.hours || 0); }, 0);
-      if (hrs > 0) n += ' · ' + hnum(hrs) + ' h';
-      head.appendChild(el('span', 'n', n));
-      sec.appendChild(head);
-      d.list.forEach(function (e) { sec.appendChild(entryNode(e)); });
-      wrap.appendChild(sec);
+      var hrs = d.list.reduce(function (sumH, e) { return sumH + (e.hours || 0); }, 0);
+      if (hrs > 0) n += ', ' + hnum(hrs) + ' h';
+      th.appendChild(el('span', 'n', n));
+      dr.appendChild(th); tb.appendChild(dr);
+      d.list.forEach(function (e) { entryRows(e, cols, wide).forEach(function (r) { tb.appendChild(r); }); });
     });
-    host.appendChild(wrap);
+    t.appendChild(tb);
+    host.appendChild(t);
     if (keys.length > state.shown) {
-      var more = el('button', 'btn more', 'Show ' + Math.min(40, keys.length - state.shown) + ' more days');
+      var wrapMore = el('div', 'more-box');
+      var more = el('button', 'btn', 'Show ' + Math.min(40, keys.length - state.shown) + ' more days');
       more.type = 'button';
-      more.style.marginTop = '20px';
       more.addEventListener('click', function () {
         /* The list is rebuilt, which removes this button. Keep the reader's place and hand focus to the first new day. */
         var y = window.scrollY, was = state.shown;
-        state.shown += 40; render(); window.scrollTo(0, y);
-        var heads = document.querySelectorAll('#view-log .day-head h2');
+        state.shown += 40; renderLog(b, list); window.scrollTo(0, y);
+        var heads = document.querySelectorAll('#view-log .day-row th');
         if (heads[was]) { heads[was].tabIndex = -1; heads[was].focus({ preventScroll: true }); }
       });
-      host.appendChild(more);
+      wrapMore.appendChild(more);
+      host.appendChild(wrapMore);
     }
   }
 
@@ -750,12 +853,18 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   }
 
   /* ---------- daily activity grid ---------- */
-  function renderHeat(b, list) {
+  /* The grid always shows the most recent weeks, as many as fit, whatever range is picked: it is the page's
+     view of the long run. The project, type and search filters still apply to it. */
+  function renderHeat() {
     var host = $('heat'); clear(host);
-    var start = b.start, capped = false;
-    var first = monday(start);
-    var weeks = Math.ceil((dayDiff(first, b.end) + 1) / 7);
-    if (weeks > 53) { first = addDays(monday(b.end), -52 * 7); start = first; weeks = 53; capped = true; }
+    var gap = 4, mL = 30, mT = 18, cell = 16;
+    var pitch = cell + gap;
+    var avail = ($('heat-scroll').clientWidth || 600) - mL;
+    var weeks = Math.max(8, Math.min(53, Math.floor(avail / pitch)));
+    var b = { end: END };
+    var first = addDays(monday(b.end), -(weeks - 1) * 7);
+    var start = first;
+    var list = ALL.filter(function (e) { return e.date >= start && e.date <= b.end && matches(e); });
 
     var totals = {};
     list.forEach(function (e) { if (e.date >= start) totals[e.key] = (totals[e.key] || 0) + val(e); });
@@ -765,10 +874,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var stp = whole ? Math.max(1, Math.ceil(max / 4)) : (max / 4 || 1);
     function level(v) { return v <= 0 ? 0 : Math.min(4, Math.ceil(v / stp - 1e-9)); }
 
-    var gap = 3, mL = 30, mT = 18;
-    var avail = ($('heat-scroll').clientWidth || 600) - mL;
-    var cell = Math.max(13, Math.min(20, Math.floor(avail / weeks) - gap));
-    var pitch = cell + gap;
     var W = mL + weeks * pitch, H = mT + 7 * pitch;
     var svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H });
     svg.style.width = W + 'px';
@@ -788,7 +893,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
           }
         }
         var v = totals[keyOf(d)] || 0;
-        var rect = s('rect', { x: mL + w * pitch, y: mT + r * pitch, width: cell, height: cell, rx: 3, 'class': 'c' + level(v) });
+        var rect = s('rect', { x: mL + w * pitch, y: mT + r * pitch, width: cell, height: cell, rx: 4, 'class': 'c' + level(v) });
         svg.appendChild(rect);
         marks.push({ node: rect, hit: rect, strong: v ? unit(v) : (state.metric === 'hours' ? 'No hours recorded' : 'Nothing logged'), sub: fmtMed(d) });
       }
@@ -799,8 +904,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     wire(host, marks, { keys: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 } });
     var sc = $('heat-scroll'); sc.scrollLeft = sc.scrollWidth;
 
-    $('heat-title').textContent = 'Daily activity';
-    $('heat-note').textContent = (capped ? 'Last 53 weeks of the range. ' : '') + 'One square per day, weeks run left to right and start on Monday. ' + (state.metric === 'hours' ? 'Shade shows hours recorded.' : 'Shade shows tickets logged.');
+    $('heat-title').textContent = 'Daily activity, last ' + weeks + ' weeks';
+    $('heat-note').textContent = 'One square per day, weeks run left to right and start on Monday. ' + (state.metric === 'hours' ? 'Shade shows hours recorded.' : 'Shade shows tickets logged.');
 
     var lg = $('heat-legend'); clear(lg);
     var top = max > 0 ? level(max) : 0;
@@ -835,7 +940,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var max = rows[0].v, total = rows.reduce(function (t, r) { return t + r.v; }, 0);
     rows.forEach(function (r) { if (r.v > max) max = r.v; });
     rows.forEach(function (r) {
-      var name = el('div', 'name' + (mono && !r.other && r.name !== 'No project' ? ' mono' : ''), r.name);
+      var name = el('div', 'name');
+      if (mono && !r.other) name.appendChild(projectNode(r.name)); else name.textContent = r.name;
       var track = el('div', 'track');
       var fill = el('div', 'fill');
       fill.style.width = (r.v / max * 100) + '%';
@@ -879,6 +985,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     Array.prototype.forEach.call($('f-metric').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.metric)); });
     $('f-project').value = state.project;
     $('f-type').value = state.type;
+    $('details').setAttribute('aria-pressed', String(state.details));
   }
   function initControls() {
     fillSelect('f-project', 'All projects', counts('project'));
@@ -888,7 +995,9 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
     $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
-    $('f-q').addEventListener('input', function () { state.q = this.value.trim(); state.shown = 40; render(); });
+    $('f-q').addEventListener('input', function () { state.q = this.value.trim(); state.shown = 40; state.open = Object.create(null); render(); });
+    /* One switch for every entry's detail. It forgets what was opened or closed one by one. */
+    $('details').addEventListener('click', function () { state.details = !state.details; state.open = Object.create(null); syncControls(); render(); });
     $('copy').addEventListener('click', copyText);
     /* Open on a range that has something in it. */
     if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
@@ -923,40 +1032,34 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   }
 
   /* ---------- render ---------- */
-  function view() { return location.hash === '#stats' ? 'stats' : 'log'; }
+  function renderCharts(b, list) {
+    renderHeat();
+    renderTrend(b, list);
+    $('proj-title').textContent = noun() + ' by project';
+    $('type-title').textContent = noun() + ' by type';
+    renderRank('proj', list, 'project', true);
+    renderRank('type', list, 'type', false);
+  }
   function render() {
     var box = $('copy-out');
     if (!box.hidden) { box.hidden = true; box.value = ''; $('copy').textContent = 'Copy as text'; }
     var b = bounds(state.range);
     var list = slice(b);
-    var v = view();
-    $('view-log').hidden = v !== 'log';
-    $('view-stats').hidden = v !== 'stats';
-    ['log', 'stats'].forEach(function (name) {
-      if (name === v) $('tab-' + name).setAttribute('aria-current', 'page');
-      else $('tab-' + name).removeAttribute('aria-current');
-    });
 
     var meta = $('meta'); clear(meta);
     if (ALL.length) {
       meta.appendChild(el('b', null, ALL.length + (ALL.length === 1 ? ' entry' : ' entries')));
-      meta.appendChild(document.createTextNode(' · last on ' + fmtMed(LATEST)));
+      meta.appendChild(document.createTextNode(', the last on ' + fmtMed(LATEST)));
     } else {
       meta.textContent = 'Nothing logged yet';
     }
 
-    renderTiles(b, list);
-    $('stats-empty').hidden = !!ALL.length;
-    $('stats-grid').hidden = !ALL.length;
-    if (v === 'log') renderLog(b, list);
-    else if (ALL.length) {
-      renderTrend(b, list);
-      renderHeat(b, list);
-      $('proj-title').textContent = noun() + ' by project';
-      $('type-title').textContent = noun() + ' by type';
-      renderRank('proj', list, 'project', true);
-      renderRank('type', list, 'type', false);
-    }
+    /* With nothing logged there is nothing to chart: the page is the note on how to start. */
+    $('band').hidden = !ALL.length;
+    $('side').hidden = !ALL.length;
+    $('details').hidden = !ALL.length;
+    renderLog(b, list);
+    if (ALL.length) { renderTiles(b, list); renderCharts(b, list); }
   }
 
   if (PROBLEMS.length) {
@@ -971,14 +1074,19 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 
   initControls();
   render();
-  window.addEventListener('hashchange', render);
-  var lastW = 0, timer = null;
+  /* The charts are drawn to the width they have. A new width redraws them, and leaves the log as it is. */
+  var lastW = window.innerWidth, timer = null;
   window.addEventListener('resize', function () {
-    if (view() !== 'stats' || window.innerWidth === lastW) return;
+    if (!ALL.length || window.innerWidth === lastW) return;
     lastW = window.innerWidth;
     clearTimeout(timer);
-    timer = setTimeout(render, 120);
+    timer = setTimeout(function () { var b = bounds(state.range); renderCharts(b, slice(b)); }, 120);
   });
+  /* The log has other columns on a narrow screen, so it is drawn again when the screen crosses that width. */
+  if (NARROW) {
+    var redraw = function () { var b = bounds(state.range); renderLog(b, slice(b)); };
+    if (NARROW.addEventListener) NARROW.addEventListener('change', redraw); else if (NARROW.addListener) NARROW.addListener(redraw);
+  }
 })();
 </script>
 </body>
