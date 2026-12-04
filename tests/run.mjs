@@ -1111,7 +1111,7 @@ try {
       const shown = (entries) => {
         const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
         const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
-        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; } };')(document);
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText };')(document);
       };
       const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
@@ -1162,6 +1162,25 @@ try {
       ok('a name an entry could be filed under is merged even when it reads like an object key', () => { const k = shown([{ date: d0, ticket: '', repo: 'constructor', title: 'odd name' }]); k.applySettings(JSON.parse('{"aliases":{"constructor":"Plain"}}')); assert.equal(k.ALL[0].project, 'Plain'); });
       ok('the date format is one of those offered, or the browser\'s own', () => { assert.equal(j.applySettings({ locale: 'en-US' }).locale, 'en-US'); assert.equal(j.applySettings({ locale: 'en-GB' }).locale, 'en-GB'); assert.equal(j.applySettings({}).locale, ''); });
       ok('there is a cap on how many settings are read', () => { const many = {}; for (let i = 0; i < 500; i++) many['R' + i] = 'X'; const s = j.applySettings({ aliases: many }); assert.equal(Object.keys(s.aliases).length, 200); });
+
+      // The viewer's own range and measure, kept in their browser.
+      const store = (text) => ({ getItem: (k) => (k === 'worklog-view' ? text : null) });
+      ok('a kept view is read back', () => assert.deepEqual(j.readView(store('{"v":1,"range":"30","metric":"hours"}')), { range: '30', metric: 'hours' }));
+      ok('a kept view that is not one the page offers is left out', () => { assert.deepEqual(j.readView(store('{"range":"7","metric":"money"}')), { range: '', metric: '' }); assert.deepEqual(j.readView(store('{"range":{"toString":1}}')), { range: '', metric: '' }); });
+      ok('no storage, nothing kept, or text that is not a view, is no view', () => { [null, store(null), store('not json'), store('[1]'), store('"30"'), { getItem: () => { throw new Error('denied'); } }].forEach((st) => assert.equal(j.readView(st), null)); });
+      const old = shown([{ date: '2020-01-02', ticket: 'OLD-1', repo: 'Kestrel', title: 'Long ago' }]);
+      old.startView(null);
+      ok('with no view kept, the page opens on a range that has something in it', () => assert.equal(old.state.range, 'all'));
+      const kept = shown([{ date: '2020-01-02', ticket: 'OLD-1', repo: 'Kestrel', title: 'Long ago' }]);
+      kept.startView({ range: '30', metric: 'hours' });
+      ok('a kept range wins, even an empty one, and hours are not shown on a log with none', () => { assert.equal(kept.state.range, '30'); assert.equal(kept.state.metric, 'tickets'); });
+      const hours = shown([{ date: d0, ticket: 'H-1', repo: 'Kestrel', title: 'Timed', hours: 2 }]);
+      hours.startView({ range: '', metric: 'hours' });
+      ok('a kept measure of hours is used on a log with hours', () => { assert.equal(hours.state.metric, 'hours'); assert.equal(hours.state.range, '90'); });
+      ok('the kept view holds the range and measure only, never shared settings', () => assert.deepEqual(Object.keys(JSON.parse(hours.viewText())), ['v', 'range', 'metric']));
+      hours.state.range = '365';
+      hours.applySettings({ aliases: { Kestrel: 'Merged' }, links: { H: 'https://h.example/{ticket}' } });
+      ok('settings that arrive late never change the range or measure picked', () => { assert.equal(hours.state.range, '365'); assert.equal(hours.state.metric, 'hours'); });
     }
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
 

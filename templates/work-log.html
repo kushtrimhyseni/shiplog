@@ -300,6 +300,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   <header class="top">
     <h1>Work Log</h1>
     <p class="meta" id="meta"></p>
+    <p class="meta" id="settings-note" role="status" hidden></p>
   </header>
 
   <div class="notice" id="notice" role="alert" hidden></div>
@@ -601,6 +602,26 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     }
     return t ? t.split('{ticket}').join(encodeURIComponent(id)) : '';
   }
+
+  /* ---------- the viewer's own view ---------- */
+  /* The range and measure a viewer last picked are kept in their own browser, never in the shared settings, so
+     one viewer's clicks never become another's default. They are read before the first drawing, so nothing
+     that arrives later can undo a click. */
+  var VIEW_KEY = 'worklog-view';
+  var RANGES = ['30', '90', '365', 'all'], METRICS = ['tickets', 'hours'];
+  function readView(storage) {
+    var v = null;
+    try { v = JSON.parse(storage.getItem(VIEW_KEY)); } catch (err) { v = null; }   /* no storage, or not JSON: no view kept */
+    if (!isMap(v)) return null;
+    return { range: RANGES.indexOf(v.range) >= 0 ? v.range : '', metric: METRICS.indexOf(v.metric) >= 0 ? v.metric : '' };
+  }
+  function startView(stored) {
+    if (stored && stored.range) state.range = stored.range;
+    /* Open on a range that has something in it. */
+    else if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
+    if (stored && stored.metric && (stored.metric === 'tickets' || HAS_HOURS)) state.metric = stored.metric;
+  }
+  function viewText() { return JSON.stringify({ v: 1, range: state.range, metric: state.metric }); }
   /* page-logic:end */
 
   /* ---------- dom helpers ---------- */
@@ -1118,17 +1139,58 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     fillSelect('f-project', 'All projects', counts('project'));
     fillSelect('f-type', 'All types', counts('type'), function (v) { return v.charAt(0).toUpperCase() + v.slice(1); });
     $('f-metric').hidden = !HAS_HOURS;
-    $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; syncControls(); render(); });
-    $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
+    $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; saveView(); syncControls(); render(); });
+    $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; saveView(); syncControls(); render(); });
     $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
     $('f-q').addEventListener('input', function () { setQuery(this.value.trim()); syncControls(); render(); });
     /* One switch for every entry's detail. It forgets what was opened or closed one by one. */
     $('details').addEventListener('click', function () { state.details = !state.details; state.open = Object.create(null); syncControls(); render(); });
     $('copy').addEventListener('click', copyText);
-    /* Open on a range that has something in it. */
-    if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
+    startView(readView(store));
+    savedView = viewText();
     syncControls();
+  }
+  /* A viewer's range and measure, kept in this browser. Storage can be missing or refuse a write (a private
+     window, a full quota): the page then simply does not remember, and stops trying for this visit. */
+  var store = null, savedView = '';
+  try { store = window.localStorage; } catch (err) { store = null; }
+  function saveView() {
+    var t = viewText();
+    if (!store || t === savedView) return;
+    try { store.setItem(VIEW_KEY, t); savedView = t; } catch (err) { store = null; }
+  }
+
+  /* ---------- shared settings ---------- */
+  /* The settings are read from the page's database once it answers. Until then, and when this page has no
+     database (opened outside Claude, or from an older declaration), it shows its defaults. */
+  var SETTINGS_PATH = 'config/settings', SETTINGS_WAIT = 10000;
+  var settingsShown = JSON.stringify(cleanSettings(null));
+  function settingsNote(text) { var n = $('settings-note'); n.textContent = text; n.hidden = !text; }
+  function takeSettings(raw) {
+    var before = settingsShown;
+    settingsShown = JSON.stringify(cleanSettings(raw));
+    if (settingsShown === before) return;
+    applySettings(raw);
+    fillSelect('f-project', 'All projects', counts('project'));
+    syncControls();
+    render();
+  }
+  function startSettings() {
+    if (!window.claude || typeof window.claude.use !== 'function') return;
+    var waiting = setTimeout(function () { settingsNote('Saved settings could not be reached yet, so the page shows its defaults.'); }, SETTINGS_WAIT);
+    function done() { clearTimeout(waiting); }
+    window.claude.use('db').then(function (db) {
+      if (!db) { done(); return; }
+      db.doc(SETTINGS_PATH).onSnapshot(function (snap) {
+        if (!snap.metadata.fromCache) { done(); settingsNote(''); }
+        takeSettings(snap.exists ? snap.data() : null);
+      }, function (err) {
+        done();
+        /* Access withdrawn while open: the surrounding app says why. Anything else: say the settings are not in use. */
+        if (!err || err.code !== 'revoked') settingsNote('Saved settings could not be read, so the page shows its defaults.');
+      });
+    }, done);
   }
 
   function copyText() {
@@ -1186,6 +1248,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 
   initControls();
   render();
+  startSettings();
   /* The charts are drawn to the width they have. A new width redraws them, and leaves the log as it is. */
   var lastW = window.innerWidth, timer = null;
   window.addEventListener('resize', function () {
