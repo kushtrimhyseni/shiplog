@@ -227,7 +227,9 @@ try {
       ok('git is started, and without the shell\'s other variables', () => { assert.ok(dump.includes('GIT_NO_LAZY_FETCH=1')); assert.ok(!dump.includes('made-up-value-123')); });
     }
     ok('a folder that no longer exists is reported, not treated as no commits', () => { assert.equal(group(d, 'removed-worktree').evidence, 'folder-missing'); assert.ok(d.warnings.some((w) => w.includes('no longer exists'))); });
-    const noGit = JSON.parse(node(['--root', root], { env: { ...baseEnv, PATH: path.dirname(process.execPath) } }));
+    // An empty folder as the whole PATH: node's own folder would do on most machines, but not where git sits beside it.
+    const noGit = JSON.parse(node(['--root', root], { env: { ...baseEnv, PATH: fs.mkdtempSync(path.join(tmp, 'no-git-')) } }));
+    ok('skipped git checks are reported as skipped', () => assert.equal(group(digest(root, '--no-git'), 'nogit').evidence, 'git-checks-skipped'));
     ok('missing git is reported, not treated as no commits', () => { assert.equal(group(noGit, 'nogit').evidence, 'git-unavailable'); assert.ok(noGit.warnings.some((w) => w.includes('git was not found'))); });
   }
 
@@ -301,6 +303,198 @@ try {
     else console.log('  --  skipped: this git version does not fetch missing objects on demand');
   }
 
+  {
+    // A commit dated the day before, on a branch with a session today.
+    const repo = makeRepo('dated');
+    const B = 'feature/ALPHA-70-dated';
+    sh(repo, 'checkout', '-q', '-b', B);
+    fs.writeFileSync(path.join(repo, 'old.txt'), 'x\n');
+    sh(repo, 'add', '-A');
+    const when = yesterday(15, 0);
+    execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ALPHA-70 committed the day before'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } });
+    const root = sessions('dated', { '-d/a.jsonl': [user(at(9, 0), repo, B, 'hello')] });
+    ok('a commit made the day before is not today\'s work', () => { const g = group(digest(root), 'dated'); assert.equal(g.evidence, 'no-commits'); assert.equal(g.git.commitCount, 0); });
+    const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const label = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0');
+    const dy = digest(root, '--date', 'yesterday');
+    ok('asking for yesterday reads yesterday', () => { assert.equal(dy.date, label); assert.ok(dy.otherCommits.some((o) => o.branch === B && o.commits[0].subject.includes('the day before'))); });
+  }
+  {
+    // Every kind of text that reaches the output is redacted, not only the prompts.
+    const repo = makeRepo('leaky');
+    const B = 'fix/404-page';
+    sh(repo, 'checkout', '-q', '-b', B);
+    commit(repo, 'rotate the key token=abcd1234efgh5678');
+    sh(repo, 'checkout', '-q', '-b', 'fix/500-error', 'main');
+    commit(repo, 'by hand on a guessed branch');
+    sh(repo, 'checkout', '-q', B);
+    const root = sessions('leaky', { '-k/a.jsonl': [
+      user(at(9, 0), repo, B, 'fix the page'),
+      asst(at(9, 1), repo, B, [{ type: 'tool_use', id: 'k1', name: 'Edit', input: { file_path: path.join(repo, 'conf', 'token=abcd1234efgh5678.env'), old_string: 'a', new_string: 'b' } }]),
+      bash(at(9, 2), repo, B, 'git commit -am "x" && echo token=abcd1234efgh5678'),
+      say(at(9, 3), repo, B, 'Done. I set token=abcd1234efgh5678 in the config and pushed the change to the branch.')
+    ] });
+    const d = digest(root);
+    const g = group(d, 'leaky', B);
+    ok('the fixture reached every field', () => { assert.equal(g.filesEdited.length, 1); assert.equal(g.gitCommands.length, 1); assert.equal(g.closingNotes.length, 1); assert.equal(g.git.commits.length, 1); });
+    ok('notes, commands, file names and commit subjects are redacted too', () => assert.ok(!JSON.stringify(d).includes('abcd1234efgh5678')));
+    ok('a guessed ticket is marked as a guess, in a session and outside one', () => { assert.equal(g.ticket, '#404'); assert.equal(g.ticketGuess, true); const o = d.otherCommits.find((x) => x.branch === 'fix/500-error'); assert.equal(o.ticket, '#500'); assert.equal(o.ticketGuess, true); });
+  }
+
+  /* ============================================================ hostile and odd repositories */
+  section('hostile and odd repositories');
+  {
+    const today = (...lines) => lines;
+    const gitAt = (repo, when, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } });
+    const run = (name, repo, branches) => digest(sessions(name, { ['-' + name + '/a.jsonl']: today(...branches.map((b, i) => user(at(9, i), repo, b, 'hello'))) }));
+
+    {
+      // The repository's config names an "upstream" shaped like a git option that writes a file.
+      const repo = makeRepo('upstream-trap');
+      fs.mkdirSync(path.join(repo, 'x..refs', 'heads'), { recursive: true });
+      const victim = path.join(repo, 'x..refs', 'heads', 'main');
+      fs.writeFileSync(victim, 'keep me\n');
+      sh(repo, 'config', 'branch.main.remote', '.');
+      sh(repo, 'config', 'branch.main.merge', '--output=x');
+      const d = run('upstream-trap', repo, ['main']);
+      ok('an upstream shaped like an option cannot make git write a file', () => assert.equal(fs.readFileSync(victim, 'utf8'), 'keep me\n'));
+      ok('and such a branch is not called pushed', () => { const g = group(d, 'upstream-trap'); assert.equal(g.evidence, 'committed'); assert.equal(g.git.pushed, null); });
+    }
+    {
+      // A branch that tracks another local branch has been pushed nowhere.
+      const repo = makeRepo('local-upstream');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-60-local', '--track', 'main');
+      commit(repo, 'ALPHA-60 local only');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', 'feature/ALPHA-60-local'); sh(repo, 'checkout', '-q', 'feature/ALPHA-60-local');
+      ok('tracking a local branch is not being pushed', () => assert.equal(group(run('local-upstream', repo, ['feature/ALPHA-60-local']), 'local-upstream').evidence, 'committed'));
+    }
+    {
+      // A commit subject with a very long run of spaces, written by someone else long ago.
+      const repo = makeRepo('spaces');
+      const msg = path.join(tmp, 'spaces-msg.txt');
+      fs.writeFileSync(msg, 'a' + ' '.repeat(300000) + 'b\n');
+      gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-F', msg);
+      const started = Date.now();
+      run('spaces', repo, ['main']);
+      ok('a long run of spaces in a commit subject does not stall the run', () => assert.ok(Date.now() - started < 8000, 'took ' + (Date.now() - started) + ' ms'));
+    }
+    {
+      // The repository's config says its working folder is another repository.
+      const other = makeRepo('private-notes');
+      commit(other, 'private: not this project');
+      const repo = makeRepo('redirected');
+      sh(repo, 'config', 'core.worktree', other);
+      const d = run('redirected', repo, ['main']);
+      ok('a repository pointed at another folder is not read in its name', () => { assert.ok(!JSON.stringify(d).includes('not this project')); assert.ok(d.warnings.some((w) => w.includes('another folder'))); assert.equal(d.groups.length, 1); assert.notEqual(d.groups[0].evidence, 'committed'); });
+    }
+    {
+      // Merged into main and deleted, with a session on both branches.
+      // main must have no commit of its own today, or the case is not reached: so its first commit is dated yesterday.
+      const repo = path.join(tmp, 'repos', 'merged-once');
+      fs.mkdirSync(repo, { recursive: true });
+      sh(repo, 'init', '-q', '-b', 'main'); sh(repo, 'config', 'user.email', 'dev@mail.example'); sh(repo, 'config', 'user.name', 'Dev'); sh(repo, 'config', 'commit.gpgsign', 'false');
+      const B = 'feature/ALPHA-12-cron';
+      gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'older work on main');
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ALPHA-12 fix the cron schedule');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', B); sh(repo, 'branch', '-q', '-d', B);
+      const d = run('merged-once', repo, [B, 'main']);
+      ok('a branch merged and deleted is counted once, under its own name', () => { assert.equal(group(d, 'merged-once', B).evidence, 'committed'); assert.equal(group(d, 'merged-once', 'main').evidence, 'no-commits'); });
+    }
+    {
+      // Deleted without being merged: the work is gone.
+      const repo = makeRepo('dropped');
+      const B = 'feature/ALPHA-5-dropped';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ALPHA-5 an idea that did not work');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'branch', '-q', '-D', B);
+      ok('work deleted with its branch is not finished work, session or not', () => assert.equal(group(run('dropped', repo, [B]), 'dropped', B).evidence, 'no-commits'));
+    }
+    {
+      // A commit rewritten under a new message, as a squash or a reword leaves it: same author time, new id.
+      const repo = makeRepo('reworded');
+      const B = 'feature/ALPHA-20-export';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'wip export');
+      const authored = sh(repo, 'show', '-s', '--format=%at', 'HEAD').trim();
+      const tree = sh(repo, 'rev-parse', 'HEAD^{tree}').trim(), parent = sh(repo, 'rev-parse', 'HEAD~1').trim();
+      const rewritten = gitAt(repo, authored + ' +0000', 'commit-tree', tree, '-p', parent, '-m', 'ALPHA-20 export invoices as CSV').trim();
+      sh(repo, 'reset', '-q', '--hard', rewritten);
+      const g = group(run('reworded', repo, [B]), 'reworded', B);
+      ok('a commit rewritten under a new message still counts, as the commit the branch holds', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ALPHA-20 export invoices as CSV']); assert.equal(g.git.commits[0].hash, rewritten.slice(0, 8)); });
+    }
+    {
+      // A commit that was reset away, whose subject an older commit on the branch already has.
+      const repo = makeRepo('same-subject');
+      const B = 'feature/ALPHA-6-form';
+      sh(repo, 'checkout', '-q', '-b', B);
+      gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'fix lint');
+      commit(repo, 'fix lint'); sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+      ok('a discarded commit does not count because an older one has its subject', () => assert.equal(group(run('same-subject', repo, [B]), 'same-subject', B).evidence, 'no-commits'));
+    }
+    {
+      // Yesterday's commit, amended today.
+      const repo = makeRepo('amended-later');
+      const B = 'feature/ALPHA-50-report';
+      sh(repo, 'checkout', '-q', '-b', B);
+      gitAt(repo, yesterday(17, 0), 'commit', '-q', '--allow-empty', '-m', 'ALPHA-50 add the report');
+      sh(repo, 'commit', '-q', '--allow-empty', '--amend', '-m', 'ALPHA-50 add the monthly report');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-51-today', 'main'); commit(repo, 'ALPHA-51 made today');
+      const root = sessions('amended-later', { '-al/a.jsonl': [user(at(9, 0), repo, 'main', 'hello')] });
+      const dy = digest(root, '--date', 'yesterday');
+      ok('amending a commit today leaves it in the day it was made', () => assert.ok(dy.otherCommits.some((o) => o.branch === B && o.commits.length === 1)));
+      ok('and what was committed today is not part of yesterday', () => assert.ok(!JSON.stringify(dy.otherCommits).includes('made today')));
+    }
+    {
+      // Work done under a branch's old name, and work done with a tag checked out.
+      const repo = makeRepo('renamed');
+      sh(repo, 'checkout', '-q', '-b', 'fix-thing'); commit(repo, 'first part');
+      sh(repo, 'branch', '-m', 'fix-thing', 'feature/ALPHA-30-fix-thing'); commit(repo, 'second part');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'tag', 'v1.0'); sh(repo, 'checkout', '-q', 'v1.0'); commit(repo, 'ALPHA-40 patch the release');
+      sh(repo, 'switch', '-q', '-c', 'feature/ALPHA-40-patch');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-31-topic', 'main'); sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-32-other', 'main');
+      sh(repo, 'rebase', '-q', 'main', 'feature/ALPHA-31-topic'); commit(repo, 'work on the topic branch');
+      const d = digest(sessions('renamed', { '-rn/a.jsonl': [user(yesterday(15, 0), repo, 'main', 'an older session')] }));
+      const by = (subject) => d.otherCommits.find((o) => o.commits.some((c) => c.subject === subject));
+      ok('work done before a branch was renamed is listed under its new name', () => { const o = by('first part'); assert.equal(o.branch, 'feature/ALPHA-30-fix-thing'); assert.equal(o.ticket, 'ALPHA-30'); assert.equal(o.commitCount, 2); assert.ok(!d.otherCommits.some((x) => x.branch === 'fix-thing')); });
+      ok('a tag is not reported as the branch of work done with nothing checked out', () => { const o = by('ALPHA-40 patch the release'); assert.ok(o); assert.equal(o.branch, null); assert.equal(o.ticket, null); });
+      ok('a commit made after "git rebase main topic" is found on topic', () => assert.equal(by('work on the topic branch').branch, 'feature/ALPHA-31-topic'));
+    }
+    {
+      // A checkout that never recorded a branch, with a session in it today.
+      const src = makeRepo('tagged-source');
+      sh(src, 'tag', 'v1.0');
+      const dst = path.join(tmp, 'repos', 'at-tag');
+      execFileSync('git', ['clone', '-q', '--branch', 'v1.0', src, dst], { stdio: 'ignore' });
+      sh(dst, 'config', 'user.email', 'dev@mail.example'); sh(dst, 'config', 'user.name', 'Dev'); sh(dst, 'config', 'commit.gpgsign', 'false');
+      commit(dst, 'OPS-3 hotfix on top of the tag');
+      const d = digest(sessions('at-tag', { '-tag/a.jsonl': [user(at(9, 0), dst, 'HEAD', 'hello')] }));
+      ok('a commit made with no branch is listed even when that checkout had a session', () => assert.ok(d.otherCommits.some((o) => o.branch === null && o.commits.some((c) => c.subject.includes('OPS-3')))));
+    }
+    {
+      // One folder and branch with a very long day.
+      const lines = [];
+      const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0).getTime();
+      for (let i = 0; i < 130000; i++) lines.push(JSON.stringify({ type: 'assistant', cwd: path.join(tmp, 'long-day'), gitBranch: 'main', uuid: 'L' + i, timestamp: new Date(t0 + (i % 900)).toISOString(), message: { role: 'assistant', content: [] } }));
+      const d = digest(sessions('long-day', { '-ld/a.jsonl': lines }), '--no-git');
+      ok('a very long day in one folder does not crash the run', () => assert.equal(d.groups.length, 1));
+    }
+    {
+      // Many removed worktrees, plus something to say about the whole run.
+      const files = {};
+      for (let i = 0; i < 45; i++) files['-gone' + i + '/s.jsonl'] = [user(at(9, 0), path.join(tmp, 'removed-worktree-' + i), 'main', 'work in a worktree')];
+      const d = digest(sessions('many-gone', files));
+      ok('warnings about the whole run are not pushed out by a long list about single folders', () => { assert.ok(d.warnings.some((w) => w.includes('45 projects'))); assert.ok(d.warnings.some((w) => /and \d+ more warnings/.test(w))); assert.ok(d.warnings.length <= 9); });
+    }
+    {
+      // Names from a session file that are far too long.
+      const big = digest(sessions('big-names', { '-bn/a.jsonl': [user(at(9, 0), path.join(tmp, 'p'.repeat(3000)), 'b'.repeat(40000), 'hello')] }), '--no-git');
+      ok('an over-long branch or folder name cannot blow the output limit', () => { assert.ok(JSON.stringify(big).length <= 24000); assert.ok(big.groups[0].branch.length <= 200); });
+      const dataDir = path.join(tmp, 'slash-data');
+      node(['--data-dir', dataDir, '--client', path.join(tmp, 'some-folder') + '=Acme']);
+      const started = Date.now();
+      digest(sessions('slashes', { '-sl/a.jsonl': [user(at(9, 0), '/' + '/'.repeat(100000), '', 'hello')] }), '--no-git', '--data-dir', dataDir);
+      ok('a folder name made of slashes does not stall the client lookup', () => assert.ok(Date.now() - started < 5000, 'took ' + (Date.now() - started) + ' ms'));
+    }
+  }
+
   /* ============================================================ commits outside sessions */
   section('commits made outside sessions');
   {
@@ -350,12 +544,28 @@ try {
       assert.equal(new Set(all).size, all.length);
     });
     ok('nothing is looked up when git checks are off', () => assert.deepEqual(digest(root, '--no-git').otherCommits, []));
+    {
+      // A project last used more than 30 days ago is not looked at. One used last week is.
+      const stale = makeRepo('outside-stale'), recent = makeRepo('outside-recent');
+      commit(stale, 'by hand in a stale project'); commit(recent, 'by hand in a recent project');
+      const aged = sessions('aged', { '-s/s.jsonl': [user(yesterday(15, 0), stale, 'main', 'old')], '-r/s.jsonl': [user(yesterday(15, 0), recent, 'main', 'old')] });
+      const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+      fs.utimesSync(path.join(aged, '-s', 's.jsonl'), daysAgo(40), daysAgo(40));
+      fs.utimesSync(path.join(aged, '-r', 's.jsonl'), daysAgo(7), daysAgo(7));
+      const da = digest(aged);
+      ok('a project not used for over 30 days is left alone', () => { assert.ok(da.otherCommits.some((o) => o.repo === 'outside-recent')); assert.ok(!da.otherCommits.some((o) => o.repo === 'outside-stale')); });
+      const files = {};
+      for (let i = 0; i < 45; i++) files['-many' + i + '/s.jsonl'] = [user(yesterday(15, 0), path.join(tmp, 'no-such-folder-' + i), 'main', 'old')];
+      const dm = digest(sessions('manyprojects', files));
+      ok('more projects than are looked at is said, not hidden', () => assert.ok(dm.warnings.some((w) => w.includes('45 projects') && w.includes('most recently'))));
+    }
 
     const many = { warnings: [], groups: [], otherCommits: [] };
     for (let i = 0; i < 8; i++) many.otherCommits.push({ repo: 'r' + i, branch: 'feature/' + 'x'.repeat(150), evidence: 'committed', commitCount: 5, commits: Array.from({ length: 5 }, (_, k) => ({ hash: 'abcdef0' + k, time: '10:00', subject: 'y'.repeat(110) })) });
     for (let i = 0; i < 40; i++) many.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: Array.from({ length: 20 }, () => 'f'.repeat(120)), gitCommands: ['git commit'], git: { commits: [] } });
     const fittedMany = fitToBudget(many);
     ok('a long list of them still fits the output limit', () => { assert.ok(JSON.stringify(fittedMany).length <= 24000, String(JSON.stringify(fittedMany).length)); assert.ok(fittedMany.truncated); });
+    ok('when they are cut to short lines, each line still names the repository, the branch and the count', () => { assert.ok(fittedMany.otherCommitsNote); assert.equal(fittedMany.otherCommits.length, 8); assert.ok(fittedMany.otherCommits.every((o) => typeof o === 'string' && /^r\d @ feature\/x+.*: 5 commit\(s\), committed$/.test(o))); });
   }
 
   /* ============================================================ clients */
@@ -387,6 +597,41 @@ try {
     node(['--data-dir', dataDir, '--set', 'recordSessionTime=true']);
     ok('other settings leave the client rules alone', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'shop').client, 'StarLabs'));
     ok('a folder must be given in full', () => assert.throws(() => node(['--data-dir', dataDir, '--client', 'work=StarLabs'])));
+    {
+      // A folder that is not a repository, reached through a link: the rule saved from the printed path must apply to it.
+      const realNotes = path.join(tmp, 'real-notes'), linkNotes = path.join(tmp, 'notes-link');
+      fs.mkdirSync(realNotes); fs.symlinkSync(realNotes, linkNotes, 'junction');
+      const nroot = sessions('linked-notes', { '-ln/a.jsonl': [user(at(9, 0), linkNotes, '', 'hello')] });
+      const ndata = path.join(tmp, 'client-data-4');
+      const printed = digest(nroot, '--data-dir', ndata).groups[0].path;
+      node(['--data-dir', ndata, '--client', printed + '=Acme']);
+      ok('a rule saved from the printed path applies to a folder reached through a link', () => assert.equal(digest(nroot, '--data-dir', ndata).groups[0].client, 'Acme'));
+    }
+    {
+      // A settings file that is not valid JSON.
+      const broken = path.join(tmp, 'broken-data');
+      fs.mkdirSync(broken);
+      const text = '{\n  "artifact": "https://log.example/my-log",\n  "clients": { "/srv/work": "StarLabs" },\n}\n';
+      fs.writeFileSync(path.join(broken, 'config.json'), text);
+      const d = digest(path.join(tmp, 'none'), '--data-dir', broken);
+      ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
+      ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--client', path.join(tmp, 'x') + '=Acme'])); assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=true'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
+    }
+    {
+      const odd = path.join(tmp, 'odd=folder', 'repo');
+      ok('a pair with more than one = is refused unless the folder is really there', () => assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain'])));
+      fs.mkdirSync(odd, { recursive: true });
+      const saved = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain', '--client', '~/shiplog-test-no-such-folder=Home Rule'])).config.clients;
+      ok('a folder with = in its name keeps its whole name', () => assert.equal(clientFor(odd, saved), 'Plain'));
+      ok('~ stands for the home folder', () => assert.equal(clientFor(path.join(os.homedir(), 'shiplog-test-no-such-folder', 'x'), saved), 'Home Rule'));
+      const rules = path.join(tmp, 'rules.json');
+      const tricky = 'A=B "Ca$h" & Sons `x` $(y)';
+      fs.writeFileSync(rules, JSON.stringify([{ folder: path.join(tmp, 'rule$(touch nope)=folder'), client: tricky }, { folder: thing, client: '-' }]));
+      const fromFile = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])).config.clients;
+      ok('rules from a file keep any name and any folder exactly', () => { assert.equal(clientFor(path.join(tmp, 'rule$(touch nope)=folder', 'sub'), fromFile), tricky); assert.equal(clientFor(thing, fromFile), ''); });
+      fs.writeFileSync(rules, JSON.stringify([{ folder: 'relative', client: 'x' }]));
+      ok('a rule file with a bad rule is refused', () => { assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); fs.writeFileSync(rules, '[{"folder": 5}]'); assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); });
+    }
     ok('a folder name that only starts the same is not a match', () => { assert.equal(clientFor('/srv/workshop/api', { '/srv/work': 'A' }), null); assert.equal(clientFor('/srv/work/api', { '/srv/work': 'A' }), 'A'); assert.equal(clientFor('/srv/work', { '/srv/work/': 'A' }), 'A'); });
     ok('an entry keeps its client, in a fixed place', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: '  StarLabs \n', repo: 'r' }); assert.equal(e.client, 'StarLabs'); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'client', 'title', 'type']); assert.ok(pageLine(e).includes('"client":"StarLabs"')); });
   }
@@ -486,10 +731,28 @@ try {
     ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
     ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.ok(rebuilt.html.includes('UNREADABLE LINE KEPT')); });
     const again = rebuildPage(rebuilt.html, page);
-    ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); });
+    ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
+    ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.ok(again.html.includes('UNREADABLE LINE KEPT')); });
+    {
+      const oldFile = path.join(tmp, 'old-page.html'), newFile = path.join(tmp, 'new-page.html');
+      fs.writeFileSync(oldFile, old);
+      const r = JSON.parse(node(['--rebuild-page', oldFile, '--out', newFile]));
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
+      ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--rebuild-page', oldFile, '--out', oldFile])));
+    }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ALPHA-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
+    {
+      const commented = '<script id="worklog-data">\nwindow.WORKLOG = [\n{"date":"2026-11-01","ticket":"A-1","title":"one"},\n/* corrected on the 3rd */ {"date":"2026-11-02","ticket":"A-2","title":"two"},\n{"date":"2026-11-03","ticket":"A-3","title":"three"},\n/* a note\n   over two lines */\n{"date":"2026-11-04","ticket":"A-4","title":"four"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
+      const r = rebuildPage(commented, page);
+      ok('a one-line comment in a first-format page does not swallow the entries after it', () => { assert.equal(r.linesIn, 4); assert.equal(r.entries, 3); assert.equal(r.unreadable.length, 1); assert.ok(r.html.includes('"ticket":"A-4"')); });
+      const long = '<script id="worklog-data">\nwindow.WORKLOG = [\n' + JSON.stringify({ date: '2026-11-01', ticket: 'A-1', title: 'one', fix: 'x'.repeat(1500) }) + ',\n' + JSON.stringify({ date: '2026-11-02', ticket: 'A-2', title: 'plain' }) + ',\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
+      ok('a rebuild says which entries it had to shorten', () => assert.deepEqual(rebuildPage(long, page).changed, [3]));
+    }
+    ok('text is never cut through a character', () => { const t = cleanEntry({ date: '2026-12-03', title: 't'.repeat(199) + '\ud83d\ude00' }).title; assert.equal(t.length, 199); });
+    ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', client: 'Acme\u200b', ticket: 'ALPHA-1\u200b', repo: 'x\u202e' }); assert.equal(e.client, 'Acme'); assert.equal(e.ticket, 'ALPHA-1'); assert.equal(e.repo, 'x'); });
 
     // Entry text with comment-like characters must survive a rebuild untouched.
     const globs = [
@@ -523,6 +786,28 @@ try {
     ]));
     const lines = node(['--format-entries', file]).trim().split('\n');
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ALPHA-7244'); });
+    {
+      // What the commands print is what gets pasted into the page, so it must be the escaped form.
+      const hostileFile = path.join(tmp, 'hostile.json'), hostileData = path.join(tmp, 'hostile-data');
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ALPHA-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
+      const printed = node(['--format-entries', hostileFile]);
+      node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
+      const queued = node(['--data-dir', hostileData, '--format-pending']);
+      ok('format-entries and format-pending print escaped lines', () => { for (const out of [printed, queued]) { assert.ok(!/[<>&]/.test(out)); assert.ok(!out.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(out).title, 'Removed </script> & <!-- <script>'); } });
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'alpha-9', title: 'Corrected wording', type: 'bug' }]));
+      const after = JSON.parse(node(['--data-dir', hostileData, '--queue-entries', hostileFile]));
+      {
+        // A queue whose last line was cut off while being written.
+        const cutData = path.join(tmp, 'cut-queue');
+        fs.mkdirSync(cutData);
+        fs.writeFileSync(path.join(cutData, 'pending.jsonl'), '{"date":"2026-12-01","ticket":"ALPHA-1","title":"cut off while being wri');
+        const warned = digest(path.join(tmp, 'none'), '--data-dir', cutData).warnings.some((w) => w.includes('could not be read'));
+        const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', hostileFile]));
+        ok('a cut line in the queue is reported, set aside, and does not swallow the next entry', () => { assert.ok(warned); assert.equal(r.pendingCount, 1); assert.equal(r.unreadableQueueLines, 1); assert.equal(node(['--data-dir', cutData, '--format-pending']).trim().split('\n').length, 1); assert.ok(fs.readFileSync(path.join(cutData, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
+      }
+      ok('queueing the same ticket again keeps the later wording', () => { assert.equal(after.pendingCount, 1); assert.equal(JSON.parse(node(['--data-dir', hostileData, '--format-pending'])).title, 'Corrected wording'); });
+      ok('hours taken from session time stay labelled', () => { assert.equal(cleanEntry({ date: '2026-12-03', title: 't', hours: 1.5, hoursSource: 'session' }).hoursSource, 'session'); assert.equal(cleanEntry({ date: '2026-12-03', title: 't', hoursSource: 'session' }).hoursSource, undefined); });
+    }
     node(['--data-dir', data, '--queue-entries', file]);
     node(['--data-dir', data, '--queue-entries', file]);
     const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://log.example/my-log', '--set', 'recordSessionTime=true']));
@@ -598,7 +883,18 @@ try {
   hides('authToken=abc123def', 'abc123def');
   hides('refreshToken: "r1.xyzxyz"', 'r1.xyzxyz');
   hides('tokens_secret=abc999', 'abc999');
+  hides('DB_PASS=Tr0ub4dor9 npm run migrate', 'Tr0ub4dor9');
+  hides('DB_PASSWORD=Tr0ub4dor,x7Kq! in .env', 'x7Kq');
+  hides('password: "Tr0ub4\\"dor9x"', 'dor9x');
+  hides('docker login -u deploy -p Tr0ub4dor registry.example', 'Tr0ub4dor');
+  hides('sshpass -p Tr0ub4dor ssh deploy@host', 'Tr0ub4dor');
+  hides('dbPass=Tr0ub4dor9', 'Tr0ub4dor9');
   const keeps = (text) => ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text));
+  keeps('Add bearer authentication to the API client');
+  keeps('The Authorization: header is missing on the retry');
+  keeps('docker run -u 1000:1000 node:22 npm test');
+  keeps('the token: it expires after 15 minutes');
+  keeps('bypass=enabled for the compass: north setting');
   keeps('tokens: 12000 used by the tokenizer');
   keeps('Fix the VAT export for ALPHA-7244 in export.js');
   keeps('app/Http/Controllers/Api/V2/InvoiceExportController.php');
