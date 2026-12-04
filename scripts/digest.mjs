@@ -265,6 +265,8 @@ const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fix: 1200
 // eslint-disable-next-line no-control-regex
 const INVISIBLE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 const tidy = (value) => String(value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** A project name as an entry stores it, so the digest, the page and the standup all use the same one. */
+const projectName = (value) => wholeChars(tidy(value), TEXT_FIELDS.repo);
 
 /** The first `max` units of a text, never ending in half of a character. */
 function wholeChars(text, max) {
@@ -663,7 +665,7 @@ function addNote(dataDir, file, useGit) {
     let cwd = null;
     try { cwd = process.cwd(); } catch { /* the folder was removed */ }
     const info = cwd ? repoRoot(cwd) : {};
-    if (info.root) repo = remoteName(info.root) || cut(path.basename(info.root), TEXT_FIELDS.repo);
+    if (info.root) repo = remoteName(info.root) || projectName(path.basename(info.root));
   }
   const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
   appendPrivate(notesFile(dataDir), JSON.stringify(note) + '\n');
@@ -833,6 +835,8 @@ const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|command-args|local
 // One of this plugin's own commands. What Claude says in answer is about the log, not about the work.
 // Only a message that begins with the command counts: a summary that merely quotes one does not.
 const OWN_COMMAND = /^\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?<command-name>\/?shiplog:[a-z-]+<\/command-name>/;
+// Any slash command, ours or another one. A command that is not ours is the user asking for something again.
+const ANY_COMMAND = /^\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?<command-name>/;
 
 /** The text of a message as it was stored, whatever it holds. */
 function rawText(content) {
@@ -870,28 +874,52 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
   // True from one of this plugin's commands until the user next asks for something.
   let ownTurn = false;
   const fallbackSession = path.basename(file, '.jsonl');
+  // The day before is read too, but only to see whether one of this plugin's commands was still running at
+  // midnight: a reply just after midnight to a command run just before it is not work either.
+  const before = new Date(day.start.getTime() - 1).toISOString().slice(0, 10);
+  const wanted = utcDays.includes(before) ? utcDays : [before, ...utcDays];
+  const head = [];
   for await (const line of rl) {
     if (!line) continue;
     lines++;
+    // Timestamps are expected as UTC ISO strings. The first lines decide: if none of them shows that form,
+    // every line is read. They are held back until then, so that they are read either way.
     if (lines <= 25) {
       if (line.includes('"timestamp":"')) isoLines++;
-      // Timestamps are expected as UTC ISO strings. If the first lines show another form, read every line.
-      if (lines === 25 && isoLines === 0) usePrefilter = false;
+      head.push(line);
+      if (lines < 25) continue;
+      if (isoLines === 0) usePrefilter = false;
+      for (const l of head.splice(0)) handle(l);
+      continue;
     }
-    if (usePrefilter && !utcDays.some((d) => line.includes(d))) continue;
+    handle(line);
+  }
+  if (head.length) {
+    if (isoLines === 0) usePrefilter = false;
+    for (const l of head.splice(0)) handle(l);
+  }
+  if (lines && !hits && isoLines === 0) stats.oddFiles++;
+
+  function handle(line) {
+    if (usePrefilter && !wanted.some((d) => line.includes(d))) return;
     let o;
-    try { o = JSON.parse(line); } catch { stats.badLines++; continue; }
-    if (!o || typeof o !== 'object') continue;
+    try { o = JSON.parse(line); } catch { stats.badLines++; return; }
+    if (!o || typeof o !== 'object') return;
 
     if (typeof o.cwd === 'string' && o.cwd) lastCwd = o.cwd;
     if (typeof o.gitBranch === 'string') lastBranch = o.gitBranch;
-    if (o.timestamp === undefined) { stats.noTimestamp++; continue; }
+    if (o.timestamp === undefined) { stats.noTimestamp++; return; }
     const ts = toDate(o.timestamp);
-    if (!ts) { stats.badTimestamp++; continue; }
+    if (!ts) { stats.badTimestamp++; return; }
     if (typeof o.timestamp !== 'string') stats.oddTimestamp++;
-    if (ts < day.start || ts >= day.end) continue;
+    const user = o.type === 'user' && o.isSidechain !== true && o.isMeta !== true && o.isCompactSummary !== true;
+    if (ts < day.start) {
+      if (user) ownTurn = turnState(ownTurn, o.message && o.message.content);
+      return;
+    }
+    if (ts >= day.end) return;
     if (typeof o.uuid === 'string') {
-      if (seen.has(o.uuid)) continue;   // the same message copied into a resumed session
+      if (seen.has(o.uuid)) return;   // the same message copied into a resumed session
       seen.add(o.uuid);
     }
 
@@ -912,23 +940,20 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
           if (c.type === 'tool_use') inspect.tools[c.name] = (inspect.tools[c.name] || 0) + 1;
         }
       }
-      continue;
+      return;
     }
 
-    if (o.type !== 'user' && o.type !== 'assistant') { stats.otherTypes++; continue; }
+    if (o.type !== 'user' && o.type !== 'assistant') { stats.otherTypes++; return; }
     const side = o.isSidechain === true;
     const content = o.message && o.message.content;
 
     // One of this plugin's own commands starts a turn that is about the log, and the next thing the user asks
     // for ends it. Nothing in between is work: it adds no folder, no time, no prompt and no note to the day.
-    if (o.type === 'user' && !side && o.isMeta !== true && o.isCompactSummary !== true) {
-      if (OWN_COMMAND.test(rawText(content).slice(0, 2000))) ownTurn = true;
-      else if (ownTurn && humanText(content)) ownTurn = false;
-    }
-    if (ownTurn) { stats.own++; continue; }
+    if (user) ownTurn = turnState(ownTurn, content);
+    if (ownTurn) { stats.own++; return; }
 
     const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
-    if (!cwd) { stats.noCwd++; continue; }
+    if (!cwd) { stats.noCwd++; return; }
     const branch = typeof o.gitBranch === 'string' ? o.gitBranch : lastBranch;
     const key = cwd + '\u0000' + branch;
     let g = groups.get(key);
@@ -940,16 +965,16 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
     if (o.type === 'user') {
       stats.userEntries++;
       if (content === undefined) stats.noContent++;
-      if (side || o.isMeta === true || o.isCompactSummary === true) continue;
+      if (side || o.isMeta === true || o.isCompactSummary === true) return;
       const text = humanText(content);
-      if (!text) continue;
+      if (!text) return;
       stats.prompts++;
       g.promptCount++;
       g.prompts.push({ t, text: clip(redact(text), LIMITS.promptChars) });
       if (g.prompts.length > 400) g.prompts.splice(200, 100);   // keep the start and the end of a very long day
     } else {
       stats.assistantEntries++;
-      if (!Array.isArray(content)) continue;
+      if (!Array.isArray(content)) return;
       for (const c of content) {
         if (!c || typeof c !== 'object') continue;
         if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
@@ -966,9 +991,18 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
         }
       }
     }
+
   }
-  if (lines && !hits && isoLines === 0) stats.oddFiles++;
 }
+
+/** Whether one of this plugin's turns is still running after this message from the user. */
+function turnState(ownTurn, content) {
+  const raw = rawText(content).slice(0, 2000);
+  if (OWN_COMMAND.test(raw)) return true;
+  if (ownTurn && (humanText(content) || ANY_COMMAND.test(raw))) return false;
+  return ownTurn;
+}
+
 
 /* ---------------------------------------------------------------- git */
 
@@ -1062,7 +1096,7 @@ function remoteName(root) {
   if (url) {
     const tail = url.replace(/[?#].*$/, '').split(/[/:\\]/).filter(Boolean).pop() || '';
     const bare = tail.endsWith('.git') ? tail.slice(0, -4) : tail;
-    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(bare)) name = bare;
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(bare)) name = projectName(bare);
   }
   remoteNames.set(root, name);
   return name;
@@ -1110,9 +1144,35 @@ function ownCommits(entries, day, onBranch) {
 
 /**
  * The commits of a list that are still part of a branch. A commit counts as itself, or as the commit the branch
- * now holds with the same author time: that is what a rebase, a squash or a reworded message leaves behind,
- * and the branch's own commit is the one listed. A commit that was reset away matches nothing.
+ * now holds with the same author time and some sign that it is a rewrite: the same subject, the same change,
+ * or git's own record that an amend or a rebase made it. That is what a rebase, a squash or a reworded message
+ * leaves behind, and the branch's own commit is the one listed. A commit that was reset away matches nothing,
+ * even when another commit was written in the same second.
  */
+/** Commits that git records as made by an amend, a rebase step or a cherry-pick, from the local history of HEAD. */
+const rewrittenCache = new Map();
+function rewritten(root) {
+  if (rewrittenCache.has(root)) return rewrittenCache.get(root);
+  const set = new Set();
+  for (const line of (git(root, ['log', '-g', '--format=%H%x09%gs', '-n', String(REFLOG_LINES), 'HEAD', '--']) || '').split('\n')) {
+    const [hash, ...rest] = line.split('\t');
+    if (/^[0-9a-f]{40,64}$/.test(hash) && /^(?:commit \(amend\)|rebase.*\((?:pick|reword|edit|squash|fixup)\)|cherry-pick)/.test(rest.join('\t'))) set.add(hash);
+  }
+  rewrittenCache.set(root, set);
+  return set;
+}
+
+/** The change a commit makes, without the details a rebase alters: blob ids and line numbers. Null when unknown or empty. */
+function changeOf(root, hash) {
+  const raw = git(root, ['diff-tree', '-p', '--no-color', '--no-commit-id', '--no-ext-diff', hash, '--']);
+  if (!raw) return null;
+  return raw.split('\n').filter((l) => !l.startsWith('index ')).map((l) => (l.startsWith('@@') ? '@@' : l)).join('\n');
+}
+function sameChange(root, a, b) {
+  const x = changeOf(root, a);
+  return x !== null && x === changeOf(root, b);
+}
+
 function stillOnBranch(root, ref, commits) {
   const byAuthored = new Map();
   for (const line of (git(root, ['log', ref, '--format=%H%x09%at%x09%s', '-n', '300', '--']) || '').split('\n')) {
@@ -1128,7 +1188,7 @@ function stillOnBranch(root, ref, commits) {
     else if (c.authored !== null) {
       // A commit this one was built on is not a rewrite of it, even when both were written in the same second.
       const same = (byAuthored.get(c.authored) || []).filter((b) => !gitOk(root, ['merge-base', '--is-ancestor', b.hash, c.hash]));
-      const match = same.find((b) => b.subject === c.subject) || same[0];
+      const match = same.find((b) => b.subject === c.subject) || same.find((b) => rewritten(root).has(b.hash) || sameChange(root, b.hash, c.hash));
       if (match) now = { ...c, hash: match.hash, subject: match.subject };
     }
     if (!now || seen.has(now.hash)) continue;
@@ -1236,11 +1296,10 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) 
       // Still part of the branch. When the branch is gone, or nothing was checked out by name, the work counts
       // only if some branch still holds it.
       const kept = exists ? stillOnBranch(root, ref, commits.slice(-30)) : commits.slice(-30).filter((c) => heldSomewhere(root, c.hash));
-      const seenSubjects = new Set();
-      const list = [];
+      const list = [], seenHere = new Set();
       for (const c of kept.slice().reverse()) {
-        if (listed.has(String(c.hash).slice(0, 8)) || seenSubjects.has(c.subject)) continue;
-        seenSubjects.add(c.subject);
+        if (listed.has(String(c.hash).slice(0, 8)) || seenHere.has(c.hash)) continue;
+        seenHere.add(c.hash);
         list.push({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
       }
       if (!list.length) continue;
@@ -1250,7 +1309,7 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) 
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       out.push({
-        repo: remoteName(root) || cut(path.basename(root) || root, 120),
+        repo: remoteName(root) || projectName(path.basename(root) || root),
         path: cut(root, 400),
         branch,
         branchExists: exists,
@@ -1308,7 +1367,8 @@ function gitEvidence(root, branch, day) {
       const others = (git(root, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes']) || '').split('\n')
         .filter((r) => r && r !== ref && !r.endsWith('/HEAD') && !r.endsWith('/' + branch)).slice(0, 400);
       const raw = git(root, ['log', ref, '--no-merges', '--since=' + day.start.toISOString(), '--until=' + day.end.toISOString(),
-        '--author=' + email, '--format=%H%x09%cI%x09%s', '-n', '50', '--not', ...others, '--']);
+        // The whole address, as a fixed string: a pattern would also match an address that only contains it.
+        '--fixed-strings', '--regexp-ignore-case', '--author=<' + email.trim() + '>', '--format=%H%x09%cI%x09%s', '-n', '50', '--not', ...others, '--']);
       commits = (raw || '').split('\n').filter(Boolean).map((l) => {
         const [hash, when, ...rest] = l.split('\t');
         return { hash, time: new Date(when), subject: rest.join('\t') };
@@ -1321,11 +1381,11 @@ function gitEvidence(root, branch, day) {
   if (commits === null) commits = [];
 
   const pushed = exists ? pushedState(root, ref) : null;
-  const seenSubjects = new Set();
+  const seenHashes = new Set();
   const list = [];
-  for (const c of commits.slice().reverse()) {          // newest first; a rebase can leave the same subject twice
-    if (seenSubjects.has(c.subject)) continue;
-    seenSubjects.add(c.subject);
+  for (const c of commits.slice().reverse()) {          // newest first; two commits with one subject are still two
+    if (seenHashes.has(c.hash)) continue;
+    seenHashes.add(c.hash);
     list.push({ hash: String(c.hash).slice(0, 8), time: Number.isNaN(c.time.getTime()) ? '' : hm(c.time), subject: clip(redact(c.subject), 160) });
   }
   return { commits: list.slice(0, LIMITS.commits), commitCount: list.length, commitScope: scope, pushed, branchExists: exists };
@@ -1404,7 +1464,7 @@ function buildGroups(rawGroups, day, opts, warnings) {
     const item = {
       // The name the repository has on GitHub or GitLab, so that a project cloned into a folder of another
       // name, on any machine, is still one project. Without a remote, the folder's name.
-      repo: (m.isRepo && opts.git && remoteName(m.cwd)) || cut(path.basename(m.cwd) || m.cwd, 120),
+      repo: (m.isRepo && opts.git && remoteName(m.cwd)) || projectName(path.basename(m.cwd) || m.cwd),
       path: cut(m.cwd, 400),
       branch: m.branch ? cut(m.branch, 200) : null,
       ticket: info.ticket,

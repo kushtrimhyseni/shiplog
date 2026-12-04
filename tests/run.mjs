@@ -192,6 +192,26 @@ try {
         say(at(9, 5), dir, '', 'Fixed the importer: it read the header row as data when the file began with a blank line.')
       ] });
       ok('a message that only quotes one of the commands does not hide the work that follows', () => assert.equal(digest(quoted, '--no-git').groups[0].closingNotes.length, 1));
+      const other = sessions('own-then-other', { '-t/a.jsonl': [
+        cmd(at(9, 0), 'note', 'Call with the team'),
+        say(at(9, 1), dir, '', 'Noted for today at 09:00 under Kestrel: the end-of-day run will offer it.'),
+        user(at(9, 2), dir, '', '<command-message>maple:review</command-message>\n<command-name>/maple:review</command-name>\n<command-args>the export module</command-args>'),
+        asst(at(9, 3), dir, '', [{ type: 'tool_use', id: 'mx1', name: 'Edit', input: { file_path: path.join(dir, 'export.js'), old_string: 'a', new_string: 'b' } }]),
+        say(at(9, 4), dir, '', 'Reviewed the export module and fixed the join that dropped customers without a VAT id.')
+      ] });
+      const otherDay = digest(other, '--no-git');
+      ok('another plugin\'s command after one of ours is work again', () => { assert.equal(otherDay.groups.length, 1); assert.deepEqual(otherDay.groups[0].filesEdited, ['export.js']); });
+      const lateCmd = sessions('own-at-midnight', { '-m/a.jsonl': [
+        user(yesterday(23, 59), dir, '', '<command-message>shiplog:today</command-message>\n<command-name>/shiplog:today</command-name>\n<command-args></command-args>'),
+        say(at(0, 0), dir, '', 'The work log now holds the two entries you approved, and the notes were cleared.')
+      ] });
+      ok('a reply after midnight to one of our commands from the day before is not work', () => assert.deepEqual(digest(lateCmd, '--no-git').groups, []));
+      const lateWork = sessions('work-at-midnight', { '-w/a.jsonl': [
+        user(yesterday(23, 50), dir, '', '<command-message>shiplog:today</command-message>\n<command-name>/shiplog:today</command-name>\n<command-args></command-args>'),
+        user(yesterday(23, 55), dir, '', 'one more fix: the importer reads the header as data'),
+        say(at(0, 5), dir, '', 'Fixed the importer: it now skips the header row when the file begins with one.')
+      ] });
+      ok('work asked for before midnight, after one of our commands, still counts the next day', () => assert.equal(digest(lateWork, '--no-git').groups[0].closingNotes.length, 1));
     }
     {
       // A branch merged into main by hand has no upstream of its own, but its work is on the remote.
@@ -480,6 +500,50 @@ try {
       gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'fix lint');
       commit(repo, 'fix lint'); sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
       ok('a discarded commit does not count because an older one has its subject', () => assert.equal(group(run('same-subject', repo, [B]), 'same-subject', B).evidence, 'no-commits'));
+    }
+    {
+      // A commit reset away, and an unrelated commit written in the same second that the branch now holds.
+      const repo = makeRepo('same-second');
+      const B = 'feature/ACME-8-withdrawn';
+      const when = at(9, 30);
+      sh(repo, 'checkout', '-q', '-b', B);
+      fs.writeFileSync(path.join(repo, 'withdrawn.txt'), 'withdrawn\n'); sh(repo, 'add', '-A');
+      gitAt(repo, when, 'commit', '-q', '-m', 'Withdrawn work');
+      sh(repo, 'checkout', '-q', '-b', 'sibling', 'main');
+      fs.writeFileSync(path.join(repo, 'independent.txt'), 'independent\n'); sh(repo, 'add', '-A');
+      gitAt(repo, when, 'commit', '-q', '-m', 'Independent work');
+      sh(repo, 'checkout', '-q', B); sh(repo, 'reset', '-q', '--hard', 'sibling');
+      ok('an unrelated commit written in the same second is not taken for a rewrite', () => assert.equal(group(run('same-second', repo, [B]), 'same-second', B).evidence, 'no-commits'));
+    }
+    {
+      // Two commits with the same subject, both still on the branch.
+      const repo = makeRepo('repeated-subject');
+      const B = 'feature/ACME-9-wip';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'wip'); commit(repo, 'wip');
+      ok('two commits with the same subject are two commits', () => { const g = group(run('repeated-subject', repo, [B]), 'repeated-subject', B); assert.equal(g.git.commitCount, 2); assert.equal(g.git.commits.length, 2); });
+    }
+    {
+      // No reflogs, and another author whose address contains this one's.
+      const repo = makeRepo('other-author');
+      sh(repo, 'config', 'core.logAllRefUpdates', 'false');
+      const B = 'feature/ACME-10-theirs';
+      sh(repo, 'checkout', '-q', '-b', B);
+      fs.rmSync(path.join(repo, '.git', 'logs'), { recursive: true, force: true });
+      fs.writeFileSync(path.join(repo, 'theirs.txt'), 'theirs\n'); sh(repo, 'add', '-A');
+      sh(repo, '-c', 'user.name=Other', '-c', 'user.email=adev@mail.example', 'commit', '-q', '-m', 'ACME-10 their work');
+      const g = group(run('other-author', repo, [B]), 'other-author', B);
+      ok('without reflogs, another author\'s commit is not counted as the user\'s', () => { assert.equal(g.git.commitScope, 'unique-to-branch'); assert.equal(g.evidence, 'no-commits'); });
+      fs.writeFileSync(path.join(repo, 'mine.txt'), 'mine\n'); sh(repo, 'add', '-A');
+      sh(repo, 'commit', '-q', '-m', 'ACME-10 my work');
+      ok('while the user\'s own commit still is', () => assert.deepEqual(group(run('other-author', repo, [B]), 'other-author', B).git.commits.map((c) => c.subject), ['ACME-10 my work']));
+    }
+    {
+      // A repository name longer than an entry keeps.
+      const repo = makeRepo('long-name');
+      const long = 'M'.repeat(90);
+      sh(repo, 'remote', 'add', 'origin', 'https://example.invalid/acme/' + long + '.git');
+      const g = group(run('long-name', repo, ['main']), long.slice(0, 80));
+      ok('a long repository name is the same in the digest as in a posted entry', () => { assert.ok(g, 'group named with the first 80 characters'); assert.equal(cleanEntry({ date: '2026-12-04', title: 't', repo: g.repo }).repo, g.repo); });
     }
     {
       // Yesterday's commit, amended today.
@@ -863,6 +927,9 @@ try {
     const numeric = []; for (let i = 0; i < 30; i++) numeric.push(JSON.stringify({ type: 'user', cwd: dir, gitBranch: '', timestamp: Date.now() - i * 1000, message: { role: 'user', content: 'numeric time ' + i } }));
     const d1 = digest(sessions('drift1', { '-d/a.jsonl': numeric }), '--no-git');
     ok('numeric timestamps are read and flagged as a format change', () => { assert.equal(d1.groups.length, 1); assert.ok(d1.warnings.some((w) => w.includes('format may have changed'))); });
+    ok('and every one of them is read, the first lines included', () => assert.equal(d1.groups[0].promptCount, 30));
+    const dShort = digest(sessions('drift-short', { '-d/a.jsonl': numeric.slice(0, 5) }), '--no-git');
+    ok('a short file with numeric timestamps is read too', () => assert.equal(dShort.groups[0]?.promptCount, 5));
     const renamed = []; for (let i = 0; i < 30; i++) renamed.push(JSON.stringify({ type: 'human_turn', cwd: dir, gitBranch: '', timestamp: at(9, i), message: { role: 'user', content: 'x' } }));
     const d2 = digest(sessions('drift2', { '-d/a.jsonl': renamed }), '--no-git');
     ok('renamed entry types are flagged as a format change', () => assert.ok(d2.warnings.some((w) => w.includes('format may have changed'))));
