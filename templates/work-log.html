@@ -396,20 +396,27 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 
   /* ---------- data ---------- */
   function str(v) { return (v === null || v === undefined) ? '' : String(v).trim(); }
+  /* The letters of a ticket id, in capitals: ACME for ACME-7244 or acme12. '' for an issue number or no id. */
+  function ticketLetters(ticket) {
+    var m = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    return m ? m[1].toUpperCase() : '';
+  }
   function normalize(r) {
     if (!r || typeof r !== 'object') return null;
     var d = parseDate(r.date);
     if (!d) return null;
     var ticket = str(r.ticket);
-    var pm = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    var letters = ticketLetters(ticket);
     var type = str(r.type).toLowerCase();
     var h = Number(r.hours);
+    /* The repository names the project. An entry logged without one falls back to its ticket's letters
+       (ACME-7244), and one with neither is "No project". The settings can show several of these under one
+       name: base keeps the name the entry was filed under, and project is the name it is shown under. */
+    var base = str(r.repo) || letters || 'No project';
     return {
       date: d, key: keyOf(d), ticket: ticket,
       repo: str(r.repo),
-      /* The repository names the project. An entry logged without one falls back to its ticket's letters
-         (ACME-7244), and one with neither is "No project". */
-      project: str(r.repo) || (pm ? pm[1].toUpperCase() : 'No project'),
+      base: base, project: base,
       title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
       problem: str(r.problem), fix: str(r.fix), why: str(r.why),
       hours: (isFinite(h) && h > 0) ? h : null,
@@ -457,8 +464,13 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   /* The first three projects in the log, in the order they first appear, get a marker of their own: three is as
      many as stay easy to tell apart side by side. That order never changes as the log grows, so a project keeps
      its marker whatever is filtered. Every later project shares a plain ring. The name is always beside it. */
-  var MARK = Object.create(null), marks = 0;
-  ALL.forEach(function (e) { if (!(e.project in MARK)) { MARK[e.project] = marks < 3 ? marks : -1; marks++; } });
+  var MARK;
+  function markProjects() {
+    var marks = 0;
+    MARK = Object.create(null);
+    ALL.forEach(function (e) { if (!(e.project in MARK)) { MARK[e.project] = marks < 3 ? marks : -1; marks++; } });
+  }
+  markProjects();
 
   var LATEST = ALL.reduce(function (m, e) { return e.date > m ? e.date : m; }, new Date(0));
   var EARLIEST = ALL.reduce(function (m, e) { return e.date < m ? e.date : m; }, TODAY);
@@ -520,6 +532,74 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
     if (state.project) text = state.project + '\n\n' + text;
     return text;
+  }
+
+  /* ---------- settings ---------- */
+  /* The settings live in the page's database, not in this page: links to the ticket tracker, projects shown
+     under one name, and the date format. Anyone who can write there could have written anything, so every
+     value is checked here, and a value that does not fit is left out, never shown and never thrown on. */
+  var LIMIT = { name: 80, link: 500, prefixes: 100, repos: 200, aliases: 200 };
+  var LOCALES = ['en-GB', 'en-US'];
+  var SETTINGS = { links: Object.create(null), issues: Object.create(null), aliases: Object.create(null), locale: '' };
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function shortText(v, max) { return typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : ''; }
+  /* A link must go to a web address over https, with {ticket} somewhere after the host, so that a ticket id can
+     never change which site the link opens. */
+  function linkTemplate(v) {
+    var t = shortText(v, LIMIT.link);
+    if (!t || t.indexOf('{ticket}') < 0) return '';
+    return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[^\s<>"'`\\]*$/.test(t) ? t : '';
+  }
+  /* Copy at most max entries of a map whose keys and values pass check, keyed by key(k). */
+  function cleanMap(raw, max, key, check) {
+    var out = Object.create(null), n = 0;
+    if (!isMap(raw)) return out;
+    Object.keys(raw).forEach(function (k) {
+      var name = shortText(k, LIMIT.name), v = check(raw[k]);
+      if (n < max && name && v && !own(out, key(name))) { out[key(name)] = v; n++; }
+    });
+    return out;
+  }
+  function upper(k) { return k.toUpperCase(); }
+  function lower(k) { return k.toLowerCase(); }
+  function cleanSettings(raw) {
+    var s = isMap(raw) ? raw : {};
+    var links = isMap(s.links) ? s.links : {};
+    var prefixes = {};
+    Object.keys(links).forEach(function (k) { if (k !== '#') prefixes[k] = links[k]; });
+    return {
+      /* By the letters of a ticket id: ACME for ACME-7244. */
+      links: cleanMap(prefixes, LIMIT.prefixes, upper, linkTemplate),
+      /* An issue number such as #12 means a different issue in each repository, so it is linked by repository. */
+      issues: cleanMap(links['#'], LIMIT.repos, lower, linkTemplate),
+      /* Project name, as the entry is filed, to the name it is shown under. */
+      aliases: cleanMap(s.aliases, LIMIT.aliases, function (k) { return k; }, function (v) { return shortText(v, LIMIT.name); }),
+      locale: LOCALES.indexOf(s.locale) >= 0 ? s.locale : ''
+    };
+  }
+  /* Take new settings: show each entry under its project's shown name, and give the projects their markers
+     again in that light. A filter on a project name that no longer exists is let go. */
+  function applySettings(raw) {
+    SETTINGS = cleanSettings(raw);
+    ALL.forEach(function (e) { e.project = own(SETTINGS.aliases, e.base) ? SETTINGS.aliases[e.base] : e.base; });
+    markProjects();
+    if (state.project && !ALL.some(function (e) { return e.project === state.project; })) state.project = '';
+    return SETTINGS;
+  }
+  /* The tracker address of an entry's ticket, or '' when no link is set for it. */
+  function ticketLink(e) {
+    if (!e.ticket) return '';
+    var t = '', id = e.ticket;
+    var issue = /^#(\d+)$/.exec(id);
+    if (issue) {
+      if (e.repo && own(SETTINGS.issues, e.repo.toLowerCase())) t = SETTINGS.issues[e.repo.toLowerCase()];
+      id = issue[1];
+    } else {
+      var letters = ticketLetters(id);
+      if (letters && own(SETTINGS.links, letters)) t = SETTINGS.links[letters];
+    }
+    return t ? t.split('{ticket}').join(encodeURIComponent(id)) : '';
   }
   /* page-logic:end */
 

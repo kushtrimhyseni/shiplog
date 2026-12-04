@@ -1111,7 +1111,7 @@ try {
       const shown = (entries) => {
         const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
         const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
-        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS };')(document);
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; } };')(document);
       };
       const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
@@ -1124,6 +1124,44 @@ try {
       const copied = two.copyBody();
       ok('copy as text holds only what the filters show', () => { assert.ok(copied.startsWith('Kestrel\n\n')); assert.ok(copied.includes('K-1: Kestrel work')); assert.ok(!copied.includes('Juniper')); });
       ok('the page skips a bad line and says so, and passes over a note line', () => { assert.equal(two.ALL.length, 2); assert.equal(two.PROBLEMS.length, 1); });
+
+      // Settings from the page's database: projects shown under one name, and links to the ticket tracker.
+      const juniper = () => shown([
+        { date: d0, ticket: '#12', repo: 'Juniper-web', title: 'Web twelve' },
+        { date: d0, ticket: '#12', repo: 'Juniper-api', title: 'Api twelve' },
+        { date: d0, ticket: 'ACME-7244', repo: 'Kestrel', title: 'Kestrel work' },
+        { date: d0, ticket: 'BETA-3', title: 'No repository' }
+      ]);
+      const web = 'https://github.com/me/juniper-web/issues/{ticket}', api = 'https://github.com/me/juniper-api/issues/{ticket}';
+      const merged = { aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', '#': { 'Juniper-web': web, 'juniper-API': api } } };
+      const j = juniper();
+      ok('with no settings, nothing is merged and nothing is linked', () => { assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']); assert.deepEqual(j.ALL.map(j.ticketLink), ['', '', '', '']); });
+      j.applySettings(merged);
+      ok('merged repositories are shown under one project name', () => assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper', 'Juniper', 'Kestrel', 'BETA']));
+      ok('the same issue number in two merged repositories stays two entries', () => assert.deepEqual(j.ALL.map((e) => e.title), ['Web twelve', 'Api twelve', 'Kestrel work', 'No repository']));
+      ok('each keeps its own repository, and opens its own issue', () => { assert.deepEqual(j.ALL.map((e) => e.repo), ['Juniper-web', 'Juniper-api', 'Kestrel', '']); assert.equal(j.ticketLink(j.ALL[0]), 'https://github.com/me/juniper-web/issues/12'); assert.equal(j.ticketLink(j.ALL[1]), 'https://github.com/me/juniper-api/issues/12'); });
+      ok('a ticket is linked by its letters, in any case', () => { assert.equal(j.ticketLink(j.ALL[2]), 'https://acme.atlassian.net/browse/ACME-7244'); assert.equal(j.ticketLink({ ticket: 'acme-9', repo: '' }), 'https://acme.atlassian.net/browse/acme-9'); });
+      ok('a ticket with no link set for it has none', () => { assert.equal(j.ticketLink(j.ALL[3]), ''); assert.equal(j.ticketLink({ ticket: '#12', repo: 'Kestrel' }), ''); assert.equal(j.ticketLink({ ticket: '#12', repo: '' }), ''); assert.equal(j.ticketLink({ ticket: '', repo: 'Juniper-web' }), ''); });
+      ok('the markers follow the merged names', () => { const m = j.marks(); assert.deepEqual(Object.keys(m), ['Juniper', 'Kestrel', 'BETA']); assert.equal(m.Juniper, 0); assert.equal(m.Kestrel, 1); });
+      j.state.project = 'Juniper';
+      ok('a filter on the merged name shows both repositories, and copies both', () => { const c = j.copyBody(); assert.ok(c.startsWith('Juniper\n\n')); assert.ok(c.includes('Web twelve') && c.includes('Api twelve') && !c.includes('Kestrel work')); });
+      j.applySettings({ links: merged.links });
+      ok('un-merging shows two projects again, still linked apart', () => { assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']); assert.notEqual(j.ticketLink(j.ALL[0]), j.ticketLink(j.ALL[1])); });
+      ok('a filter on a name that is gone is let go', () => assert.equal(j.state.project, ''));
+      ok('a project can be shown under the name of another one', () => { j.applySettings({ aliases: { BETA: 'Kestrel' } }); assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'Kestrel']); });
+      const refused = [
+        'http://acme.atlassian.net/browse/{ticket}', 'javascript:alert(1)//{ticket}', 'https://acme.atlassian.net/browse/', 'https://{ticket}.evil.example/x',
+        'https://evil.example@acme.net/{ticket}', 'https://acme.net/{ticket} x', 'https://acme.net/"{ticket}', 'https://acme.net/' + 'x'.repeat(600) + '{ticket}',
+        ' ', 7, null, ['https://acme.net/{ticket}'], { a: 1 }, '//acme.net/{ticket}', 'HTTPS://acme.net/{ticket}x\n'
+      ];
+      ok('a link that is not https with {ticket} after the host is refused', () => refused.forEach((t) => { j.applySettings({ links: { ACME: t } }); assert.equal(j.ticketLink(j.ALL[2]), '', String(t)); }));
+      ok('a ticket id cannot change where a link goes', () => { j.applySettings({ links: { ACME: 'https://acme.net/browse/{ticket}' } }); assert.equal(j.ticketLink({ ticket: 'ACME-1/../../x?y=1#z', repo: '' }), 'https://acme.net/browse/ACME-1%2F..%2F..%2Fx%3Fy%3D1%23z'); });
+      const junk = [null, undefined, 7, 'text', [], [1, 2], { aliases: [], links: 'x' }, { aliases: { '': 'X', ' ': 'Y', K: '', L: 5, M: { a: 1 }, ['x'.repeat(81)]: 'Z' } },
+        { aliases: { __proto__: { Kestrel: 'Hijacked' } } }, JSON.parse('{"aliases":{"__proto__":"P","constructor":"C"},"links":{"__proto__":"https://a.net/{ticket}","#":[1]}}'), { locale: 'xx-XX' }, { locale: { toString: () => 'en-GB' } }];
+      ok('settings of the wrong shape are left out, never thrown on', () => junk.forEach((raw) => { const s = j.applySettings(raw); assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']); assert.equal(s.locale, ''); assert.deepEqual(j.ALL.map(j.ticketLink), ['', '', '', '']); }));
+      ok('a name an entry could be filed under is merged even when it reads like an object key', () => { const k = shown([{ date: d0, ticket: '', repo: 'constructor', title: 'odd name' }]); k.applySettings(JSON.parse('{"aliases":{"constructor":"Plain"}}')); assert.equal(k.ALL[0].project, 'Plain'); });
+      ok('the date format is one of those offered, or the browser\'s own', () => { assert.equal(j.applySettings({ locale: 'en-US' }).locale, 'en-US'); assert.equal(j.applySettings({ locale: 'en-GB' }).locale, 'en-GB'); assert.equal(j.applySettings({}).locale, ''); });
+      ok('there is a cap on how many settings are read', () => { const many = {}; for (let i = 0; i < 500; i++) many['R' + i] = 'X'; const s = j.applySettings({ aliases: many }); assert.equal(Object.keys(s.aliases).length, 200); });
     }
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
 
