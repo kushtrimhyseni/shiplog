@@ -1065,7 +1065,6 @@ function turnState(ownTurn, content) {
   return ownTurn;
 }
 
-
 /* ---------------------------------------------------------------- git */
 
 const gitState = { missing: false, timeouts: 0, reflogCut: false, redirected: [] };
