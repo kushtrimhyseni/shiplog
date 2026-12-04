@@ -259,6 +259,26 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 .notice ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .foot { color: var(--ink-2); font-size: 12.5px; max-width: 80ch; }
+/* Settings: links to the tracker, projects shown under one name, the date format */
+.settings { background: var(--surface); border-radius: 14px; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px; }
+.settings h2 { font-size: 17px; font-weight: 600; }
+.settings form { display: flex; flex-direction: column; gap: 22px; }
+.settings fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.settings legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 2px; }
+.settings .note { max-width: 78ch; }
+.s-rows { display: flex; flex-direction: column; gap: 8px; }
+.s-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.s-row input.s-key { flex: 0 1 110px; min-width: 90px; font-family: var(--mono); }
+.s-row input.s-url { flex: 1 1 300px; font-family: var(--mono); font-size: 13px; }
+.s-row .s-name { flex: 0 1 200px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.s-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.s-add { align-self: flex-start; }
+.btn.primary { background: var(--accent-bg); color: var(--on-accent); border-color: var(--accent-bg); font-weight: 600; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+/* A linked ticket is marked by a dotted line, so it is told from one with no link before it is pointed at. */
+a.ticket { text-decoration: underline dotted; text-underline-offset: 3px; }
+a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
+.btn[aria-expanded="true"] { border-color: var(--accent-bg); }
 .copy-out { width: 100%; min-height: 160px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 10px; }
 
 @media (max-width: 720px) {
@@ -321,8 +341,48 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     <input class="field" id="f-q" type="search" placeholder="Search ticket, title or text" aria-label="Search entries">
     <button class="btn" type="button" id="details" aria-pressed="false">Details</button>
     <button class="btn" type="button" id="copy">Copy as text</button>
+    <button class="btn" type="button" id="open-settings" aria-expanded="false" aria-controls="settings" hidden>Settings</button>
   </div>
   <textarea class="copy-out" id="copy-out" aria-label="Entries as text" readonly hidden></textarea>
+
+  <section class="settings" id="settings" aria-labelledby="settings-title" hidden>
+    <div>
+      <h2 id="settings-title" tabindex="-1">Settings</h2>
+      <p class="note">Saved with this Work Log. Everyone you share it with sees them, and only you can change them.</p>
+    </div>
+    <form id="settings-form" novalidate>
+      <fieldset>
+        <legend>Ticket links</legend>
+        <p class="note">Turn ticket ids into links to your tracker: give the letters the ids start with, and the address with {ticket} where the id goes. No key or sign-in is needed here. A link opens in your browser, where you are already signed in to the tracker.</p>
+        <div class="s-rows" id="s-links"></div>
+        <button class="btn s-add" type="button" id="s-add-link">Add a ticket link</button>
+      </fieldset>
+      <fieldset id="s-issues-set">
+        <legend>Issue numbers such as #12</legend>
+        <p class="note">An issue number is a different issue in each repository, so each repository has a link of its own.</p>
+        <div class="s-rows" id="s-issues"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Projects</legend>
+        <p class="note">Show several repositories as one project, such as a front end and its API, by giving them the same name. Leave a name empty to show the repository's own. /shiplog:standup uses these names too.</p>
+        <div class="s-rows" id="s-aliases"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Dates</legend>
+        <select class="field" id="s-locale" aria-label="Date format">
+          <option value="">Thu 3 Dec 2026</option>
+          <option value="en-US">Thu, Dec 3, 2026</option>
+          <option value="browser">As your browser writes dates</option>
+        </select>
+      </fieldset>
+      <div class="notice" id="s-error" role="alert" hidden></div>
+      <div class="s-actions">
+        <button class="btn primary" type="submit" id="s-save">Save</button>
+        <button class="btn" type="button" id="s-cancel">Cancel</button>
+        <span class="note" id="s-status" role="status"></span>
+      </div>
+    </form>
+  </section>
 
   <section class="band" id="band" aria-label="Activity and figures">
     <div class="band-heat">
@@ -391,9 +451,25 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function wdIndex(d) { return (d.getDay() + 6) % 7; }           /* Monday = 0 */
   function monday(d) { return addDays(d, -wdIndex(d)); }
   function dayDiff(a, b) { return Math.round((b - a) / DAY); }
-  function fmtShort(d) { return d.getDate() + ' ' + MON[d.getMonth()]; }
-  function fmtMed(d) { return WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
-  function fmtLong(d) { return WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
+  /* Dates are written the page's own way (Thu 3 Dec 2026) in every browser, unless the settings name another
+     format: month first (Thu, Dec 3, 2026), or the way the viewer's browser writes them. */
+  var DATE_STYLE = {
+    short: { day: 'numeric', month: 'short' },
+    med: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
+    long: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
+  };
+  var dateFormats = Object.create(null);
+  function dateIn(style, d) {
+    var loc = SETTINGS.locale;
+    if (!loc) return '';
+    var key = loc + '|' + style;
+    if (!dateFormats[key]) dateFormats[key] = new Intl.DateTimeFormat(loc === 'browser' ? undefined : loc, DATE_STYLE[style]);
+    return dateFormats[key].format(d);
+  }
+  function numLocale() { return SETTINGS.locale === 'browser' ? undefined : (SETTINGS.locale || 'en-GB'); }
+  function fmtShort(d) { return dateIn('short', d) || d.getDate() + ' ' + MON[d.getMonth()]; }
+  function fmtMed(d) { return dateIn('med', d) || WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function fmtLong(d) { return dateIn('long', d) || WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
 
   /* ---------- data ---------- */
   function str(v) { return (v === null || v === undefined) ? '' : String(v).trim(); }
@@ -499,9 +575,9 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function sum(list) { return list.reduce(function (s, e) { return s + val(e); }, 0); }
 
   /* ---------- formatting ---------- */
-  function num(v) { return (Math.round(v * 10) / 10).toLocaleString('en-GB', { maximumFractionDigits: 1 }); }
+  function num(v) { return (Math.round(v * 10) / 10).toLocaleString(numLocale(), { maximumFractionDigits: 1 }); }
   /* Hours are stored to two decimals and session time is rounded to quarter hours, so they are shown that way. */
-  function hnum(v) { return (Math.round(v * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 }); }
+  function hnum(v) { return (Math.round(v * 100) / 100).toLocaleString(numLocale(), { maximumFractionDigits: 2 }); }
   function mnum(v) { return state.metric === 'hours' ? hnum(v) : num(v); }
   function unit(v) {
     if (state.metric === 'hours') return hnum(v) + ' h';
@@ -540,7 +616,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
      under one name, and the date format. Anyone who can write there could have written anything, so every
      value is checked here, and a value that does not fit is left out, never shown and never thrown on. */
   var LIMIT = { name: 80, link: 500, prefixes: 100, repos: 200, aliases: 200 };
-  var LOCALES = ['en-GB', 'en-US'];
+  /* '' is the page's own way of writing dates. */
+  var LOCALES = ['en-US', 'browser'];
   var SETTINGS = { links: Object.create(null), issues: Object.create(null), aliases: Object.create(null), locale: '' };
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -601,6 +678,48 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       if (letters && own(SETTINGS.links, letters)) t = SETTINGS.links[letters];
     }
     return t ? t.split('{ticket}').join(encodeURIComponent(id)) : '';
+  }
+
+  /* What the settings form holds, as plain rows, checked and turned into the three sections of the settings
+     document. Rows left empty are skipped; a row that is half filled in, or wrong, is an error to show. */
+  var LINK_RULE = 'it must be a web address that starts with https and holds {ticket} after the site\'s name, such as https://tracker.example/browse/{ticket}.';
+  function settingsFrom(f) {
+    var errors = [], links = Object.create(null), issues = Object.create(null), aliases = Object.create(null), nIssues = 0;
+    function cell(v) { return typeof v === 'string' ? v.trim() : ''; }
+    (f.links || []).forEach(function (r, i) {
+      var k = cell(r[0]), u = cell(r[1]);
+      if (!k && !u) return;
+      var key = k.toUpperCase();
+      if (!/^[A-Za-z][A-Za-z0-9]{0,19}$/.test(k)) errors.push('Ticket link ' + (i + 1) + ': the ticket letters are letters and digits that start with a letter, such as ACME.');
+      else if (!linkTemplate(u)) errors.push('Ticket link for ' + key + ': ' + LINK_RULE);
+      else if (own(links, key)) errors.push('There are two ticket links for ' + key + '.');
+      else links[key] = u;
+    });
+    (f.issues || []).forEach(function (r) {
+      var repo = cell(r[0]), u = cell(r[1]);
+      if (!repo || !u) return;
+      if (!linkTemplate(u)) errors.push('Issue link for ' + repo + ': ' + LINK_RULE);
+      else { issues[repo] = u; nIssues++; }
+    });
+    (f.aliases || []).forEach(function (r) {
+      var base = cell(r[0]), name = cell(r[1]);
+      if (!base || !name || name === base) return;
+      if (name.length > LIMIT.name) errors.push('The name for ' + base + ' is longer than ' + LIMIT.name + ' characters.');
+      else aliases[base] = name;
+    });
+    if (nIssues) links['#'] = issues;
+    return { errors: errors, sections: { links: links, aliases: aliases, locale: LOCALES.indexOf(f.locale) >= 0 ? f.locale : '' } };
+  }
+  /* The document to save: the latest one the database sent, with only the sections changed in this form put in.
+     So saving a new link in one tab keeps a project name saved meanwhile in another. */
+  function mergedSettings(latest, opened, now) {
+    var doc = {};
+    if (isMap(latest)) Object.keys(latest).forEach(function (k) { doc[k] = latest[k]; });
+    ['links', 'aliases', 'locale'].forEach(function (k) {
+      if (JSON.stringify(now[k]) !== JSON.stringify(opened[k])) doc[k] = now[k];
+    });
+    doc.v = 1;
+    return JSON.parse(JSON.stringify(doc));
   }
 
   /* ---------- the viewer's own view ---------- */
@@ -769,7 +888,21 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function entryRows(e, cols, wide) {
     var tr = el('tr', 'row');
     var c1 = el('td', 'c-ticket');
-    if (e.ticket) c1.appendChild(el('span', 'ticket', e.ticket));
+    if (e.ticket) {
+      var href = ticketLink(e);
+      if (href) {
+        /* ticketLink gives only https addresses whose site the ticket id cannot change. */
+        var a = el('a', 'ticket', e.ticket);
+        a.setAttribute('href', href);
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+        a.setAttribute('aria-label', e.ticket + ', opens the tracker');
+        a.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        c1.appendChild(a);
+      } else {
+        c1.appendChild(el('span', 'ticket', e.ticket));
+      }
+    }
     tr.appendChild(c1);
     var c2 = el('td', 'c-title');
     var dl = detailList(e);
@@ -1182,9 +1315,11 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     function done() { clearTimeout(waiting); }
     window.claude.use('db').then(function (db) {
       if (!db) { done(); return; }
+      DB = db;
       db.doc(SETTINGS_PATH).onSnapshot(function (snap) {
-        if (!snap.metadata.fromCache) { done(); settingsNote(''); }
-        takeSettings(snap.exists ? snap.data() : null);
+        latestRaw = snap.exists ? snap.data() : null;
+        if (!snap.metadata.fromCache) { done(); settingsNote(''); confirmed = true; offerSettings(); }
+        takeSettings(latestRaw);
       }, function (err) {
         done();
         /* Access withdrawn while open: the surrounding app says why. Anything else: say the settings are not in use. */
@@ -1245,6 +1380,124 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     note.appendChild(ul);
     note.hidden = false;
   }
+
+  /* ---------- settings panel ---------- */
+  /* Only the owner can change the settings (the database refuses anyone else), so only the owner is offered the
+     panel, and only once the database has sent what is saved: a save is built on top of that. */
+  var DB = null, latestRaw = null, confirmed = false, asked = false, opened = null, saving = false;
+  function offerSettings() {
+    if (!confirmed || asked) return;
+    asked = true;
+    window.claude.use('user').then(function (u) { return u ? u.isOwner() : false; }).then(function (owner) {
+      if (owner) $('open-settings').hidden = false;
+    }, function () { /* no answer about the viewer: the panel is not offered */ });
+  }
+  function textInput(value, label, placeholder, cls) {
+    var i = el('input', 'field ' + cls);
+    i.type = 'text'; i.value = value; i.spellcheck = false; i.autocomplete = 'off';
+    i.setAttribute('aria-label', label);
+    if (placeholder) i.placeholder = placeholder;
+    return i;
+  }
+  function addLinkRow(k, u) {
+    var host = $('s-links'), n = host.children.length + 1;
+    var row = el('div', 's-row');
+    row.appendChild(textInput(k, 'Ticket letters, link ' + n, 'ACME', 's-key'));
+    row.appendChild(textInput(u, 'Address, link ' + n, 'https://tracker.example/browse/{ticket}', 's-url'));
+    var rm = el('button', 'btn', 'Remove');
+    rm.type = 'button';
+    rm.setAttribute('aria-label', 'Remove link ' + n);
+    rm.addEventListener('click', function () { row.parentNode.removeChild(row); $('s-add-link').focus(); });
+    row.appendChild(rm);
+    host.appendChild(row);
+    return row;
+  }
+  function namedRow(host, name, value, label, placeholder, cls) {
+    var row = el('div', 's-row');
+    row.dataset.name = name;
+    row.appendChild(el('span', 's-name', name));
+    row.appendChild(textInput(value, label, placeholder, cls));
+    host.appendChild(row);
+  }
+  function fillPanel() {
+    clear($('s-links')); clear($('s-issues')); clear($('s-aliases'));
+    Object.keys(SETTINGS.links).forEach(function (k) { addLinkRow(k, SETTINGS.links[k]); });
+    if (!$('s-links').children.length) addLinkRow('', '');
+    /* Every repository with issue numbers in the log, and any other that has a link saved. */
+    var repos = [], seen = Object.create(null);
+    function addRepo(r) { if (r && !seen[r.toLowerCase()]) { seen[r.toLowerCase()] = true; repos.push(r); } }
+    ALL.forEach(function (e) { if (/^#\d+$/.test(e.ticket)) addRepo(e.repo); });
+    Object.keys(SETTINGS.issues).forEach(addRepo);
+    repos.sort().forEach(function (r) {
+      var v = own(SETTINGS.issues, r.toLowerCase()) ? SETTINGS.issues[r.toLowerCase()] : '';
+      namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
+    });
+    $('s-issues-set').hidden = !repos.length;
+    var bases = Object.create(null);
+    ALL.forEach(function (e) { bases[e.base] = true; });
+    Object.keys(bases).sort().forEach(function (b) {
+      namedRow($('s-aliases'), b, own(SETTINGS.aliases, b) ? SETTINGS.aliases[b] : '', 'Show ' + b + ' as', b, 's-url');
+    });
+    $('s-locale').value = SETTINGS.locale;
+  }
+  function readPanel() {
+    function rows(id) { return Array.prototype.slice.call($(id).children); }
+    return {
+      links: rows('s-links').map(function (r) { var i = r.querySelectorAll('input'); return [i[0].value, i[1].value]; }),
+      issues: rows('s-issues').map(function (r) { return [r.dataset.name, r.querySelector('input').value]; }),
+      aliases: rows('s-aliases').map(function (r) { return [r.dataset.name, r.querySelector('input').value]; }),
+      locale: $('s-locale').value
+    };
+  }
+  function showErrors(list) {
+    var box = $('s-error'); clear(box);
+    if (!list.length) { box.hidden = true; return; }
+    box.appendChild(el('b', null, list.length === 1 ? 'One setting needs a change before it can be saved' : list.length + ' settings need a change before they can be saved'));
+    var ul = el('ul');
+    list.forEach(function (t) { ul.appendChild(el('li', null, t)); });
+    box.appendChild(ul);
+    box.hidden = false;
+  }
+  function openPanel() {
+    fillPanel();
+    opened = settingsFrom(readPanel()).sections;
+    showErrors([]); $('s-status').textContent = '';
+    $('settings').hidden = false;
+    $('open-settings').setAttribute('aria-expanded', 'true');
+    $('settings-title').focus();
+  }
+  function closePanel() {
+    $('settings').hidden = true;
+    $('open-settings').setAttribute('aria-expanded', 'false');
+    $('open-settings').focus();
+  }
+  var SAVE_REFUSED = {
+    invalid_argument: 'Only the owner of this Work Log can change its settings.',
+    quota_exceeded: 'The Work Log has no room left to save settings.',
+    resource_exhausted: 'Too many saves at once. Wait a moment and save again.'
+  };
+  function savePanel(ev) {
+    ev.preventDefault();
+    if (saving || !DB) return;
+    var r = settingsFrom(readPanel());
+    showErrors(r.errors);
+    if (r.errors.length) { $('s-error').scrollIntoView({ block: 'nearest' }); return; }
+    var doc = mergedSettings(latestRaw, opened, r.sections);
+    saving = true; $('s-save').disabled = true; $('s-status').textContent = 'Saving…';
+    DB.doc(SETTINGS_PATH).set(doc).then(function () {
+      saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
+      closePanel();
+      $('live').textContent = 'Settings saved.';
+    }, function (err) {
+      saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
+      showErrors([SAVE_REFUSED[err && err.code] || 'The settings could not be saved just now. Nothing was changed. Try again in a moment.']);
+    });
+  }
+  $('open-settings').addEventListener('click', function () { if ($('settings').hidden) openPanel(); else closePanel(); });
+  $('s-add-link').addEventListener('click', function () { addLinkRow('', '').querySelector('input').focus(); });
+  $('s-cancel').addEventListener('click', closePanel);
+  $('settings-form').addEventListener('submit', savePanel);
+  $('settings').addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closePanel(); });
 
   initControls();
   render();

@@ -1102,7 +1102,7 @@ try {
     ok('one bad line costs that line only', () => { assert.equal(rows.length, 2); assert.equal(bad.length, 1); assert.equal(rows[0].title, hostile.title); });
     ok('the template does not run its data as script', () => { assert.ok(!page.includes('window.WORKLOG')); assert.ok(page.includes('type="application/x-ndjson"')); });
     ok('the page script is valid JavaScript', () => { const code = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>')); assert.ok(code.length > 10000); new Function(code); });
-    ok('the page loads nothing from another site', () => { const links = (page.match(/https?:\/\/[^\s'"<>)]+/g) || []).filter((u) => u !== 'http://www.w3.org/2000/svg'); assert.deepEqual(links, []); assert.ok(!/<link\b|<img\b|<iframe\b|@import|url\(/i.test(page)); assert.equal((page.match(/<script\b/g) || []).length, 2); });
+    ok('the page loads nothing from another site', () => { const links = (page.match(/https?:\/\/[^\s'"<>)]+/g) || []).filter((u) => u !== 'http://www.w3.org/2000/svg' && !/^https:\/\/tracker\.example\//.test(u)); assert.deepEqual(links, []); assert.ok(!/<link\b|<img\b|<iframe\b|@import|url\(/i.test(page)); assert.equal((page.match(/<script\b/g) || []).length, 2); });
     ok('the page never writes text as markup', () => assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(page)));
     {
       // The page's own reading of its data, run here without a browser: the part of its script between the markers.
@@ -1111,7 +1111,7 @@ try {
       const shown = (entries) => {
         const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
         const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
-        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText };')(document);
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText, settingsFrom: settingsFrom, mergedSettings: mergedSettings, fmtMed: fmtMed, hnum: hnum };')(document);
       };
       const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
@@ -1160,7 +1160,7 @@ try {
         { aliases: { __proto__: { Kestrel: 'Hijacked' } } }, JSON.parse('{"aliases":{"__proto__":"P","constructor":"C"},"links":{"__proto__":"https://a.net/{ticket}","#":[1]}}'), { locale: 'xx-XX' }, { locale: { toString: () => 'en-GB' } }];
       ok('settings of the wrong shape are left out, never thrown on', () => junk.forEach((raw) => { const s = j.applySettings(raw); assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']); assert.equal(s.locale, ''); assert.deepEqual(j.ALL.map(j.ticketLink), ['', '', '', '']); }));
       ok('a name an entry could be filed under is merged even when it reads like an object key', () => { const k = shown([{ date: d0, ticket: '', repo: 'constructor', title: 'odd name' }]); k.applySettings(JSON.parse('{"aliases":{"constructor":"Plain"}}')); assert.equal(k.ALL[0].project, 'Plain'); });
-      ok('the date format is one of those offered, or the browser\'s own', () => { assert.equal(j.applySettings({ locale: 'en-US' }).locale, 'en-US'); assert.equal(j.applySettings({ locale: 'en-GB' }).locale, 'en-GB'); assert.equal(j.applySettings({}).locale, ''); });
+      ok('the date format is one of those offered, or the page\'s own', () => { assert.equal(j.applySettings({ locale: 'en-US' }).locale, 'en-US'); assert.equal(j.applySettings({ locale: 'browser' }).locale, 'browser'); assert.equal(j.applySettings({ locale: 'en-GB' }).locale, ''); assert.equal(j.applySettings({}).locale, ''); });
       ok('there is a cap on how many settings are read', () => { const many = {}; for (let i = 0; i < 500; i++) many['R' + i] = 'X'; const s = j.applySettings({ aliases: many }); assert.equal(Object.keys(s.aliases).length, 200); });
 
       // The viewer's own range and measure, kept in their browser.
@@ -1181,6 +1181,37 @@ try {
       hours.state.range = '365';
       hours.applySettings({ aliases: { Kestrel: 'Merged' }, links: { H: 'https://h.example/{ticket}' } });
       ok('settings that arrive late never change the range or measure picked', () => { assert.equal(hours.state.range, '365'); assert.equal(hours.state.metric, 'hours'); });
+
+      // Dates in the chosen format, in the page and in the copy.
+      const dated = shown([{ date: '2026-12-03', ticket: 'D-1', repo: 'Kestrel', title: 'Dated', hours: 1.5 }]);
+      dated.state.range = 'all';
+      const day = new Date(2026, 11, 3);
+      ok('dates are the page\'s own way with no format set', () => { assert.equal(dated.fmtMed(day), 'Thu 3 Dec 2026'); assert.ok(dated.copyBody().startsWith('Thursday 3 December 2026\n')); });
+      dated.applySettings({ locale: 'en-US' });
+      ok('month first, when set, in the page and in the copy', () => { assert.equal(dated.fmtMed(day), 'Thu, Dec 3, 2026'); assert.ok(dated.copyBody().startsWith('Thursday, December 3, 2026\n'), dated.copyBody()); assert.equal(dated.hnum(1.5), '1.5'); });
+      dated.applySettings({ locale: 'browser' });
+      ok('as the browser writes them, when set', () => assert.equal(dated.fmtMed(day), new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(day)));
+      dated.applySettings({});
+      ok('and back to the page\'s own when the setting is cleared', () => assert.equal(dated.fmtMed(day), 'Thu 3 Dec 2026'));
+
+      // The settings form, as plain rows.
+      const form = j.settingsFrom({
+        links: [['acme', ' https://acme.atlassian.net/browse/{ticket} '], ['', ''], ['BETA', 'https://beta.example/t/{ticket}']],
+        issues: [['Juniper-web', 'https://github.com/me/juniper-web/issues/{ticket}'], ['Juniper-api', '']],
+        aliases: [['Juniper-web', 'Juniper'], ['Juniper-api', ' Juniper '], ['Kestrel', 'Kestrel'], ['BETA', '']],
+        locale: 'en-US'
+      });
+      ok('a filled-in form becomes the settings document, empty rows left out', () => { assert.deepEqual(form.errors, []); assert.deepEqual(JSON.parse(JSON.stringify(form.sections)), { links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', BETA: 'https://beta.example/t/{ticket}', '#': { 'Juniper-web': 'https://github.com/me/juniper-web/issues/{ticket}' } }, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, locale: 'en-US' }); });
+      ok('what the form saves is what the page then reads', () => { const k = juniper(); k.applySettings(JSON.parse(JSON.stringify(form.sections))); assert.deepEqual(k.ALL.map((e) => e.project), ['Juniper', 'Juniper', 'Kestrel', 'BETA']); assert.equal(k.ticketLink(k.ALL[0]), 'https://github.com/me/juniper-web/issues/12'); });
+      const wrong = j.settingsFrom({ links: [['AC-ME', 'https://a.example/{ticket}'], ['ACME', 'http://a.example/{ticket}'], ['X', 'https://x.example/{ticket}'], ['x', 'https://y.example/{ticket}'], ['', 'https://z.example/{ticket}']], issues: [['web', 'javascript:alert(1)//{ticket}']], aliases: [['web', 'n'.repeat(81)]], locale: 'fr-FR' });
+      ok('a form with mistakes says what each one is', () => { assert.equal(wrong.errors.length, 6); assert.ok(wrong.errors[1].includes('ACME') && wrong.errors[1].includes('https')); assert.ok(wrong.errors[2].includes('two ticket links for X')); assert.equal(wrong.sections.locale, ''); });
+      const latest = { v: 1, aliases: { 'Juniper-web': 'Juniper' }, links: { ACME: 'https://old.example/{ticket}' }, locale: '', later: 'kept' };
+      const openedWith = { links: { ACME: 'https://old.example/{ticket}' }, aliases: {}, locale: '' };
+      const saved = j.mergedSettings(latest, openedWith, { links: { ACME: 'https://new.example/{ticket}' }, aliases: {}, locale: '' });
+      ok('saving a link keeps a project name saved meanwhile in another tab', () => assert.deepEqual(saved, { v: 1, aliases: { 'Juniper-web': 'Juniper' }, links: { ACME: 'https://new.example/{ticket}' }, locale: '', later: 'kept' }));
+      ok('saving a name keeps a link saved meanwhile in another tab', () => assert.deepEqual(j.mergedSettings(latest, openedWith, { links: openedWith.links, aliases: { Kestrel: 'K' }, locale: '' }).links, { ACME: 'https://old.example/{ticket}' }));
+      ok('removing every name saves an empty list, not the old one', () => assert.deepEqual(j.mergedSettings(latest, { links: {}, aliases: { 'Juniper-web': 'Juniper' }, locale: '' }, { links: {}, aliases: {}, locale: '' }).aliases, {}));
+      ok('the first save, with nothing saved yet, is a whole document', () => assert.deepEqual(j.mergedSettings(null, { links: {}, aliases: {}, locale: '' }, { links: {}, aliases: {}, locale: 'browser' }), { locale: 'browser', v: 1 }));
     }
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
 
