@@ -921,8 +921,9 @@ function stillOnBranch(root, ref, commits) {
   return kept;
 }
 
-/** Whether any local or remote-tracking branch still holds a commit. */
-const heldSomewhere = (root, hash) => !!git(root, ['for-each-ref', '--count=1', '--contains', hash, '--format=%(refname)', 'refs/heads', 'refs/remotes']);
+/** Whether a commit is still kept: by a local or remote-tracking branch, or by what is checked out now. */
+const heldSomewhere = (root, hash) => !!git(root, ['for-each-ref', '--count=1', '--contains', hash, '--format=%(refname)', 'refs/heads', 'refs/remotes'])
+  || gitOk(root, ['merge-base', '--is-ancestor', hash, 'HEAD']);
 
 function commitsFromHead(root, branch, day) {
   const h = headHistory(root);
