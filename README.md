@@ -55,13 +55,19 @@ for the next run.
 ```text
 /shiplog:standup
 /shiplog:standup AutoZulu
+/shiplog:standup days mon wed fri
+/shiplog:standup since 2026-12-01
 ```
 
 Writes a standup update you can paste into chat:
 
-- **Yesterday**: the entries in your Work Log for the last day before today
-  that has any, so on a Monday it shows Friday.
-- **Today**: work from that day that is still open (worked on but not
+- **Done**: the entries in your Work Log since your last standup. Tell it
+  once which days you have standups, with `days mon wed fri`, and each update
+  covers the work from the previous standup day up to yesterday: Monday's
+  covers Friday and the weekend, Wednesday's covers Monday and Tuesday. With
+  no days set, it covers the last day before today that has entries. `since
+  <date>` sets the start for one update.
+- **Today**: work from the most recent day worked that is still open (worked on but not
   committed, or committed but not pushed), and today's notes. It is a
   suggestion, not a plan.
 - **Blockers**: "none", unless a note names one. Claude asks whether to add
@@ -258,6 +264,7 @@ two repositories with the same id on the same day make one entry.
 | `artifact` | Address of your Work Log artifact |
 | `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ALPHA-1234`. The first capture group is used if there is one |
 | `recordSessionTime` | `true` to fill `hours` from session activity |
+| `standupDays` | The days of the week you have standups, such as `mon,wed,fri`. `/shiplog:standup days mon wed fri` sets it |
 
 ## Development
 

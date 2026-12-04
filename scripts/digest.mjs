@@ -22,7 +22,7 @@
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--seen N]
- *   node digest.mjs --standup PAGE.html [--project NAME] [--date ...]
+ *   node digest.mjs --standup PAGE.html [--data-dir DIR] [--project NAME] [--since YYYY-MM-DD] [--date ...]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -68,6 +68,7 @@ function parseArgs(argv) {
     else if (a === '--seen') out.seen = next();
     else if (a === '--standup') out.standup = next();
     else if (a === '--project') out.project = next();
+    else if (a === '--since') out.since = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -93,7 +94,9 @@ function printHelp() {
     '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY [--seen N]        remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only its first N',
-    '  --standup PAGE [--project NAME]     print the entries of the last day before --date (default today) that a saved Work Log page holds',
+    '  --standup PAGE [--project NAME] [--since DAY]',
+    '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
+    '                                      last of the standupDays setting before --date (default today), or of the last logged day',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
@@ -140,7 +143,26 @@ function toDate(value) {
 
 /* ---------------------------------------------------------------- config and queue */
 
-const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean' };
+const CONFIG_KEYS = { artifact: 'string', ticketPattern: 'string', recordSessionTime: 'boolean', standupDays: 'string' };
+
+const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WEEK_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/**
+ * The days of the week a person has standups on, from text such as "mon, Wed friday": a list of numbers as
+ * Date.getDay() gives them, in week order from Monday, or null when a word is not a day.
+ */
+export function parseDays(text) {
+  const words = String(text ?? '').toLowerCase().split(/[\s,;+]+/).filter(Boolean);
+  if (!words.length) return null;
+  const days = new Set();
+  for (const w of words) {
+    const i = w.length >= 3 ? WEEK_NAMES.findIndex((name) => name.startsWith(w)) : -1;
+    if (i < 0) return null;
+    days.add(i);
+  }
+  return [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+}
 
 const configState = { damaged: null };
 function loadConfig(dataDir) {
@@ -180,6 +202,11 @@ function saveSetting(dataDir, pair) {
     value = raw === 'true';
   }
   if (key === 'ticketPattern' && raw) checkPattern(raw, 'ticketPattern');
+  if (key === 'standupDays' && raw) {
+    const days = parseDays(raw);
+    if (!days) fail(`standupDays must name days of the week, such as mon,wed,fri, got "${raw}"`);
+    value = days.map((d) => WEEK[d]).join(',');
+  }
   const cfg = loadConfig(dataDir);
   refuseDamagedConfig();
   if (raw === '') delete cfg[key]; else cfg[key] = value;
@@ -300,12 +327,16 @@ export function projectOf(e) {
 
 const STANDUP = { entries: 40, titleChars: 120, fixChars: 200 };
 
+const shiftDay = (label, n) => { const d = realDate(label); return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)); };
+
 /**
- * What a standup reports as done: the entries of the last day before `today` that the page holds, optionally
- * for one project. Entries are read as the page reads them, so a later line for the same work replaces the
- * earlier one. Each is cut to what a standup line needs.
+ * What a standup reports as done: the entries the page holds for the days since the last standup, optionally
+ * for one project. The range ends the day before `today`. It starts on `since` when one is given, else on the
+ * last of the person's standup `days` before today (work done after that standup was not reported in it),
+ * else it is the last day before today that has entries. Entries are read as the page reads them, so a later
+ * line for the same work replaces the earlier one. Each is cut to what a standup line needs.
  */
-export function standupFrom(html, today, project) {
+export function standupFrom(html, today, project, { since = null, days = null } = {}) {
   const lines = dataLines(html);
   if (lines === null) throw new Error('This page has no Work Log data block');
   const byKey = new Map();
@@ -319,12 +350,23 @@ export function standupFrom(html, today, project) {
   const want = project ? project.toLowerCase() : null;
   const before = [...byKey.values()].filter((e) => e.date < today && (!want || projectOf(e).toLowerCase() === want));
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
-  const day = before.filter((e) => e.date === lastDay).map((e) => {
-    const o = { ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
+  let from = lastDay, to = lastDay, basis = 'last-logged-day';
+  if (since || (days && days.length)) {
+    to = shiftDay(today, -1);
+    if (since) { from = since; basis = 'since'; }
+    else {
+      from = to;
+      for (let i = 0; i < 7 && !days.includes(realDate(from).getDay()); i++) from = shiftDay(from, -1);
+      basis = 'standup-days';
+    }
+  }
+  // The page keeps entries in the order they were posted. A standup reads them day by day.
+  const day = before.filter((e) => from !== null && e.date >= from).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((e) => {
+    const o = { date: e.date, ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
     if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
     return o;
   });
-  const out = { today, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
+  const out = { today, from, to, basis, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
   if (day.length > STANDUP.entries) out.entryCount = day.length;
   if (unreadable) out.unreadableLines = unreadable;
   return out;
@@ -1443,7 +1485,10 @@ async function main() {
   }
   if (args.standup) {
     let out;
-    try { out = standupFrom(fs.readFileSync(args.standup, 'utf8'), resolveDay(args.date).label, args.project ? tidy(args.project) : null); }
+    const today = resolveDay(args.date).label;
+    if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
+    const days = parseDays(loadConfig(args.dataDir).standupDays);
+    try { out = standupFrom(fs.readFileSync(args.standup, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days }); }
     catch (e) { fail(e.message); }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;

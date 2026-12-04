@@ -404,3 +404,5 @@ Saved with `--set key=value`. Offer these only when the user asks:
 - `ticketPattern`: a regular expression for ticket ids in branch names, for
   teams whose ids do not look like `ALPHA-1234`
 - `recordSessionTime`: `true` to fill `hours` from session activity
+- `standupDays`: the days of the week the user has standups, such as
+  `mon,wed,fri`, used by `/shiplog:standup`
