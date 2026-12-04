@@ -159,6 +159,36 @@ const posix = process.platform !== 'win32';
 function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } catch { /* not there */ } } }
 function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
 function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+/** Write a file aside and move it into place, so that a reader never sees half of it. */
+function replacePrivate(file, text) { const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
+
+/**
+ * The settings, the queue and the notes are each read, changed and written back. Two runs doing that at the
+ * same moment would lose one run's change, so every such change is made while holding one lock for the data
+ * folder: a file that only one run can create. A run that cannot get it waits a little, then stops having
+ * changed nothing. A lock older than any run lasts was left by a run that was killed, and is taken over.
+ */
+const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, stepMs: 25 };
+let lockHeld = null;
+process.on('exit', () => { if (lockHeld) { try { fs.rmSync(lockHeld); } catch { /* already gone */ } } });
+function withLock(dataDir, fn) {
+  ensureDir(dataDir);
+  const file = path.join(dataDir, LOCK.name);
+  const started = Date.now();
+  for (;;) {
+    try { fs.closeSync(fs.openSync(file, 'wx', PRIVATE.file)); break; } catch (e) {
+      if (e.code !== 'EEXIST') fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
+    }
+    let age = null;
+    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }   // freed meanwhile: try again at once
+    if (age > LOCK.staleMs) { try { fs.rmSync(file); } catch { /* another run took it over */ } continue; }
+    if (Date.now() - started > LOCK.waitMs) fail('Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK.stepMs);
+  }
+  // Given back on every way out, an error that ends the run included.
+  lockHeld = file;
+  try { return fn(); } finally { try { fs.rmSync(file); } catch { /* already gone */ } lockHeld = null; }
+}
 function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
 /** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
 function tightenDataFolder(dataDir) {
@@ -290,12 +320,13 @@ function saveSetting(dataDir, pair) {
     if (!days) fail(`standupDays must name days of the week, such as mon,wed,fri, got "${raw}"`);
     value = days.map((d) => WEEK[d]).join(',');
   }
-  const cfg = loadConfig(dataDir);
-  refuseDamagedConfig();
-  if (raw === '') delete cfg[key]; else cfg[key] = value;
-  ensureDir(dataDir);
-  writePrivate(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
-  return cfg;
+  return withLock(dataDir, () => {
+    const cfg = loadConfig(dataDir);
+    refuseDamagedConfig();
+    if (raw === '') delete cfg[key]; else cfg[key] = value;
+    replacePrivate(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+    return cfg;
+  });
 }
 
 /* ---------------------------------------------------------------- entries */
@@ -547,25 +578,38 @@ function setAsideDamaged(dataDir, damaged, name = 'pending-unreadable.txt') {
  */
 function dropQueued(dataDir, entries) {
   const done = new Set(entries.map((e) => JSON.stringify(e)));
-  const queued = readPending(dataDir);
-  const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
-  const aside = setAsideDamaged(dataDir, queued.damaged);
-  if (keep.length) writePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
-  return { dropped: queued.length - keep.length, count: keep.length, aside };
+  return withLock(dataDir, () => {
+    const queued = readPending(dataDir);
+    const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
+    const aside = setAsideDamaged(dataDir, queued.damaged);
+    if (keep.length) replacePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
+    return { dropped: queued.length - keep.length, count: keep.length, aside };
+  });
+}
+
+/** Empty the queue. Lines that could not be read are set aside first. */
+function clearQueue(dataDir) {
+  if (!dataDir) fail('--queue-clear needs --data-dir');
+  return withLock(dataDir, () => {
+    const aside = setAsideDamaged(dataDir, readPending(dataDir).damaged);
+    try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ }
+    return aside;
+  });
 }
 
 function queueEntries(dataDir, entries) {
   if (!dataDir) fail('--queue-entries needs --data-dir');
-  // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
-  const queued = readPending(dataDir);
-  const byKey = new Map();
-  for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
-  const all = [...byKey.values()];
-  ensureDir(dataDir);
-  const aside = setAsideDamaged(dataDir, queued.damaged);
-  writePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
-  return { count: all.length, aside };
+  return withLock(dataDir, () => {
+    // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
+    const queued = readPending(dataDir);
+    const byKey = new Map();
+    for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
+    const all = [...byKey.values()];
+    const aside = setAsideDamaged(dataDir, queued.damaged);
+    replacePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    return { count: all.length, aside };
+  });
 }
 
 /* ---------------------------------------------------------------- redaction */
@@ -743,8 +787,6 @@ function addNote(dataDir, file, useGit) {
   if (!full) refuse('The note is empty. Nothing was saved.');
   const now = new Date();
   const date = ymd(now);
-  const today = readNotes(dataDir).filter((n) => n.date === date).length;
-  if (today >= NOTE.perDay) refuse(`${date} already has ${NOTE.perDay} notes, the most a day holds. Nothing was saved, and the draft was removed.`);
   let repo = null;
   if (useGit) {
     let cwd = null;
@@ -753,9 +795,15 @@ function addNote(dataDir, file, useGit) {
     if (info.root) repo = remoteName(info.root) || projectName(path.basename(info.root));
   }
   const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
-  // A write cut short can leave the file ending in half a line. The new note starts on a line of its own, so
-  // only the broken line is unreadable.
-  appendPrivate(notesFile(dataDir), (endsMidLine(notesFile(dataDir)) ? '\n' : '') + JSON.stringify(note) + '\n');
+  // Counted and added in one step, so that a run clearing the day's notes at the same moment cannot lose it.
+  const today = withLock(dataDir, () => {
+    const count = readNotes(dataDir).filter((n) => n.date === date).length;
+    if (count >= NOTE.perDay) refuse(`${date} already has ${NOTE.perDay} notes, the most a day holds. Nothing was saved, and the draft was removed.`);
+    // A write cut short can leave the file ending in half a line. The new note starts on a line of its own, so
+    // only the broken line is unreadable.
+    appendPrivate(notesFile(dataDir), (endsMidLine(notesFile(dataDir)) ? '\n' : '') + JSON.stringify(note) + '\n');
+    return count;
+  });
   try { fs.rmSync(real); } catch { /* the note is saved either way */ }
   const out = { ok: true, id: noteId(note), ...note, notesThatDay: today + 1 };
   if (full.length > NOTE.chars) out.shortened = true;
@@ -785,23 +833,19 @@ function endsMidLine(file) {
  */
 function clearNotes(dataDir, label, ids) {
   if (!dataDir) fail('--clear-notes needs --data-dir');
-  const notes = readNotes(dataDir);
-  const keep = notes.filter((n) => n.date !== label || (ids && !ids.has(n.id)));
-  const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
-  const file = notesFile(dataDir);
-  if (keep.length) {
-    // Written aside and moved into place, so a run that stops halfway never leaves half a file.
-    const next = file + '.new';
-    writePrivate(next, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
-    fs.renameSync(next, file);
-  } else {
-    try { fs.rmSync(file); } catch { /* there were no notes */ }
-  }
-  const out = { ok: true, date: label, cleared: notes.length - keep.length, remaining: keep.length };
-  const leftThatDay = keep.filter((n) => n.date === label).length;
-  if (leftThatDay) out.leftThatDay = leftThatDay;
-  if (aside) out.unreadableNoteLines = aside;
-  return out;
+  return withLock(dataDir, () => {
+    const notes = readNotes(dataDir);
+    const keep = notes.filter((n) => n.date !== label || (ids && !ids.has(n.id)));
+    const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
+    const file = notesFile(dataDir);
+    if (keep.length) replacePrivate(file, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
+    else { try { fs.rmSync(file); } catch { /* there were no notes */ } }
+    const out = { ok: true, date: label, cleared: notes.length - keep.length, remaining: keep.length };
+    const leftThatDay = keep.filter((n) => n.date === label).length;
+    if (leftThatDay) out.leftThatDay = leftThatDay;
+    if (aside) out.unreadableNoteLines = aside;
+    return out;
+  });
 }
 
 /* ---------------------------------------------------------------- ticket ids */
@@ -1265,22 +1309,50 @@ function ownCommits(entries, day, onBranch) {
 
 /**
  * The commits of a list that are still part of a branch. A commit counts as itself, or as the commit the branch
- * now holds with the same author time and some sign that it is a rewrite: the same subject, the same change,
- * or git's own record that an amend or a rebase made it. That is what a rebase, a squash or a reworded message
- * leaves behind, and the branch's own commit is the one listed. A commit that was reset away matches nothing,
- * even when another commit was written in the same second.
+ * now holds with the same author time and a sign that it is a rewrite of this very commit: the same subject,
+ * the same change, or git's own record that an amend or a squash turned the one into the other. That is what
+ * a rebase, a squash or a reworded message leaves behind, and the branch's own commit is the one listed. A
+ * commit that was reset away matches nothing, even when another commit was written in the same second.
  */
-/** Commits that git records as made by an amend, a rebase step or a cherry-pick, from the local history of HEAD. */
-const rewrittenCache = new Map();
-function rewritten(root) {
-  if (rewrittenCache.has(root)) return rewrittenCache.get(root);
-  const set = new Set();
-  for (const line of (git(root, ['log', '-g', '--format=%H%x09%gs', '-n', String(REFLOG_LINES), 'HEAD', '--']) || '').split('\n')) {
-    const [hash, ...rest] = line.split('\t');
-    if (/^[0-9a-f]{40,64}$/.test(hash) && /^(?:commit \(amend\)|rebase.*\((?:pick|reword|edit|squash|fixup)\)|cherry-pick)/.test(rest.join('\t'))) set.add(hash);
+/**
+ * Which commit each amended or squashed commit took the place of, from the local history of HEAD. Each line of
+ * that history holds where HEAD was after a step, so the line before an amend, a squash, a fixup or a reword
+ * is the commit that step replaced. Returns hash -> [{ hash, authored, subject }].
+ */
+const replacedCache = new Map();
+function replacedBy(root) {
+  if (replacedCache.has(root)) return replacedCache.get(root);
+  const steps = [];
+  for (const line of (git(root, ['log', '-g', '--format=%H%x00%at%x00%gs%x00%s', '-n', String(REFLOG_LINES), 'HEAD', '--']) || '').split('\n')) {
+    const [hash, authored, step, subject] = line.split('\u0000');
+    if (/^[0-9a-f]{40,64}$/.test(hash || '')) steps.push({ hash, authored: /^\d+$/.test(authored) ? Number(authored) : null, step: step || '', subject: subject || '' });
   }
-  rewrittenCache.set(root, set);
-  return set;
+  const map = new Map();
+  for (let i = 0; i + 1 < steps.length; i++) {
+    if (!/^(?:commit \(amend\)|rebase[^:]*\((?:squash|fixup|reword)\))/.test(steps[i].step) || steps[i + 1].hash === steps[i].hash) continue;
+    if (!map.has(steps[i].hash)) map.set(steps[i].hash, []);
+    map.get(steps[i].hash).push(steps[i + 1]);
+  }
+  replacedCache.set(root, map);
+  return map;
+}
+
+/**
+ * Whether the commit `now`, which a branch holds, came from the commit `c` by amending or squashing, however
+ * many times. That some amend made `now` is not enough: it must lead back to `c` itself, or to the commit a
+ * rebase made of `c`, which has its author time and subject.
+ */
+function rewriteOf(root, now, c) {
+  const map = replacedBy(root);
+  const seen = new Set([now]);
+  const todo = [now];
+  for (let n = 0; todo.length && n < 200; n++) {
+    for (const was of map.get(todo.pop()) || []) {
+      if (was.hash === c.hash || (was.authored === c.authored && was.subject === c.subject)) return true;
+      if (!seen.has(was.hash)) { seen.add(was.hash); todo.push(was.hash); }
+    }
+  }
+  return false;
 }
 
 /** The change a commit makes, without the details a rebase alters: blob ids and line numbers. Null when unknown or empty. */
@@ -1309,7 +1381,7 @@ function stillOnBranch(root, ref, commits) {
     else if (c.authored !== null) {
       // A commit this one was built on is not a rewrite of it, even when both were written in the same second.
       const same = (byAuthored.get(c.authored) || []).filter((b) => !gitOk(root, ['merge-base', '--is-ancestor', b.hash, c.hash]));
-      const match = same.find((b) => b.subject === c.subject) || same.find((b) => rewritten(root).has(b.hash) || sameChange(root, b.hash, c.hash));
+      const match = same.find((b) => b.subject === c.subject) || same.find((b) => rewriteOf(root, b.hash, c) || sameChange(root, b.hash, c.hash));
       if (match) now = { ...c, hash: match.hash, subject: match.subject };
     }
     if (!now || seen.has(now.hash)) continue;
@@ -1774,12 +1846,7 @@ async function main() {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
     let aside = 0;
-    if (args.queueClear) {
-      if (!args.dataDir) fail('--queue-clear needs --data-dir');
-      aside += setAsideDamaged(args.dataDir, readPending(args.dataDir).damaged);
-      try { fs.rmSync(pendingFile(args.dataDir)); } catch { /* nothing queued */ }
-      queued = 0;
-    }
+    if (args.queueClear) { aside += clearQueue(args.dataDir); queued = 0; }
     if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'))); queued = r.count; aside += r.aside; }
     const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
