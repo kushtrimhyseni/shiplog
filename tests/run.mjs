@@ -606,6 +606,72 @@ try {
     ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=false'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
   }
 
+  /* ============================================================ notes */
+  section('notes');
+  {
+    // Work that never reaches git is noted during the day and offered at its end.
+    const data = path.join(tmp, 'notes-data');
+    fs.mkdirSync(data);
+    const draft = path.join(data, 'note-draft.txt');
+    const notesFile = path.join(data, 'notes.jsonl');
+    const web = makeRepo('notes/web');
+    sh(web, 'remote', 'add', 'origin', 'https://github.com/acme/AutoZulu.git');
+    const plain = path.join(tmp, 'notes-plain'); fs.mkdirSync(plain);
+    const add = (cwd, text) => { fs.writeFileSync(draft, text); return JSON.parse(node(['--data-dir', data, '--add-note', draft], { cwd })); };
+    const label = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const today = label(now);
+    const yday = label(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+
+    const first = add(web, 'Call with the AutoZulu team\nabout the launch date');
+    ok('a note is saved with the day, the time and the project of the folder it was written in', () => {
+      assert.equal(first.ok, true); assert.equal(first.date, today); assert.equal(first.repo, 'AutoZulu'); assert.match(first.time, /^\d\d:\d\d$/);
+    });
+    ok('the note is kept on one line, as written', () => assert.equal(JSON.parse(fs.readFileSync(notesFile, 'utf8').trim()).text, 'Call with the AutoZulu team about the launch date'));
+    ok('the draft file is removed once the note is saved', () => assert.ok(!fs.existsSync(draft)));
+    const outside = add(plain, 'Reviewed the pull request for the export');
+    ok('a note written outside a repository has no project', () => assert.equal(outside.repo, null));
+    add(web, `Rotated the deploy key, the old one was ${S.gh}`);
+    ok('a secret in a note is redacted before it is stored', () => { const stored = fs.readFileSync(notesFile, 'utf8'); assert.ok(!stored.includes(S.gh)); assert.ok(stored.includes('[redacted]')); });
+    const long = add(plain, 'word '.repeat(200));
+    ok('a long note is shortened, and the answer says so', () => { assert.equal(long.shortened, true); assert.ok(JSON.parse(fs.readFileSync(notesFile, 'utf8').trim().split('\n').at(-1)).text.length <= 500); });
+    ok('an empty note is refused', () => assert.throws(() => add(web, '  \n\t ')));
+    const elsewhere = path.join(tmp, 'notes-elsewhere.txt');
+    fs.writeFileSync(elsewhere, 'not a note');
+    ok('a note file outside the data folder is refused and left where it is', () => { assert.throws(() => node(['--data-dir', data, '--add-note', elsewhere], { cwd: web })); assert.ok(fs.existsSync(elsewhere)); });
+    ok('adding a note needs the data folder', () => assert.throws(() => node(['--add-note', draft], { cwd: web })));
+
+    // A note left from yesterday, and a line that cannot be read.
+    fs.appendFileSync(notesFile, JSON.stringify({ date: yday, time: '17:30', text: 'Deployed the hotfix by hand', repo: 'AutoZulu' }) + '\n');
+    fs.appendFileSync(notesFile, '{"date":"' + today + '","text":"cut off while be\n');
+    const d = digest(path.join(tmp, 'none'), '--data-dir', data);
+    ok('the day\'s digest offers that day\'s notes, in the order they were written', () => {
+      assert.deepEqual(d.userNotes.map((n) => n.text.slice(0, 12)), ['Call with th', 'Reviewed the', 'Rotated the ', 'word word wo']);
+      assert.deepEqual(Object.keys(d.userNotes[0]), ['time', 'text', 'repo']);
+    });
+    ok('notes left on other days are counted, so they are not forgotten', () => assert.deepEqual(d.notesOtherDays, [{ date: yday, count: 1 }]));
+    ok('a damaged line in the notes is reported', () => assert.ok(d.warnings.some((w) => w.includes('notes.jsonl'))));
+    ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes, [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'AutoZulu' }]));
+    const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
+    ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
+    const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today']));
+    ok('clearing a day removes that day\'s notes and nothing else', () => {
+      assert.equal(cleared.cleared, 4); assert.equal(cleared.remaining, 1);
+      assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.length, 0);
+      assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes', '--date', 'yesterday'])).notes.length, 1);
+    });
+    ok('a damaged line is set aside where it can still be read, not lost', () => { assert.equal(cleared.unreadableNoteLines, 1); assert.ok(fs.readFileSync(path.join(data, 'notes-unreadable.txt'), 'utf8').includes('cut off while be')); });
+
+    const full = path.join(tmp, 'notes-full'); fs.mkdirSync(full);
+    fs.writeFileSync(path.join(full, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: today, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
+    fs.writeFileSync(path.join(full, 'note-draft.txt'), 'one too many');
+    ok('a day holds at most 30 notes', () => assert.throws(() => node(['--data-dir', full, '--add-note', path.join(full, 'note-draft.txt')], { cwd: plain })));
+
+    const busy = { date: today, warnings: [], pending: [], userNotes: Array.from({ length: 30 }, () => ({ time: '09:00', text: 'n'.repeat(500), repo: 'AutoZulu' })), groups: [], otherCommits: [] };
+    for (let i = 0; i < 40; i++) busy.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: [], gitCommands: [], git: { commits: [] } });
+    const fitted = fitToBudget(busy);
+    ok('a day full of long notes still fits the output limit, and says the notes were shortened', () => { assert.ok(JSON.stringify(fitted).length <= 24000); assert.equal(fitted.userNotes.length, 30); assert.ok(fitted.userNotes.every((n) => n.text.length <= 120)); assert.ok(fitted.userNotesNote); });
+  }
+
   /* ============================================================ order, size, format */
   section('order, size and format');
   {

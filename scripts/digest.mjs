@@ -19,6 +19,9 @@
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
  *   node digest.mjs --rebuild-page PAGE.html --out NEW.html
+ *   node digest.mjs --data-dir DIR --add-note DIR/FILE    save a note for today, from a file in DIR
+ *   node digest.mjs --data-dir DIR --list-notes [--date ...]
+ *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,6 +61,9 @@ function parseArgs(argv) {
     else if (a === '--rebuild-page') out.rebuildPage = next();
     else if (a === '--out') out.out = next();
     else if (a === '--template-version') out.templateVersion = true;
+    else if (a === '--add-note') out.addNote = next();
+    else if (a === '--list-notes') out.listNotes = true;
+    else if (a === '--clear-notes') out.clearNotes = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -80,6 +86,9 @@ function printHelp() {
     '  --format-pending                    print one page-safe line per queued entry and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
+    '  --add-note FILE                     save the text in FILE, a file in the data folder, as a note for today',
+    '  --list-notes                        print the notes of the day given with --date (default today)',
+    '  --clear-notes DAY                   remove the notes of DAY (today, yesterday or YYYY-MM-DD)',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
@@ -327,11 +336,11 @@ function readPending(dataDir) {
   return out;
 }
 
-/** Move unreadable queue lines to a file of their own, where a person can still recover them. */
-function setAsideDamaged(dataDir, damaged) {
+/** Move unreadable lines to a file of their own, where a person can still recover them. */
+function setAsideDamaged(dataDir, damaged, name = 'pending-unreadable.txt') {
   if (!damaged.length) return 0;
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.appendFileSync(path.join(dataDir, 'pending-unreadable.txt'), damaged.join('\n') + '\n');
+  fs.appendFileSync(path.join(dataDir, name), damaged.join('\n') + '\n');
   return damaged.length;
 }
 
@@ -439,6 +448,99 @@ const cut = (text, max) => (text.length > max ? text.slice(0, max) : text);
 function clip(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
   return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
+}
+
+/* ---------------------------------------------------------------- notes */
+
+// Work that leaves no commit, such as a call, a review or a deploy, is noted during the day with /shiplog:note and
+// offered at the end of it. A note is short and a day holds a bounded number of them, so the digest stays small.
+const NOTE = { chars: 500, perDay: 30, otherDays: 14 };
+
+function notesFile(dataDir) { return path.join(dataDir, 'notes.jsonl'); }
+
+function cleanNote(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !realDate(obj.date)) throw new Error('not a note');
+  const text = wholeChars(tidy(obj.text ?? ''), NOTE.chars);
+  if (!text) throw new Error('not a note');
+  const repo = typeof obj.repo === 'string' && tidy(obj.repo) ? wholeChars(tidy(obj.repo), TEXT_FIELDS.repo) : null;
+  return { date: String(obj.date), time: /^\d\d:\d\d$/.test(obj.time) ? obj.time : '', text, repo };
+}
+
+/** Notes in the order they were written. Lines that cannot be read are returned apart, as `damaged`. */
+function readNotes(dataDir) {
+  const out = [];
+  out.damaged = [];
+  if (!dataDir) return out;
+  let text;
+  try { text = fs.readFileSync(notesFile(dataDir), 'utf8'); } catch { return out; }
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(cleanNote(JSON.parse(line))); } catch { out.damaged.push(line); }
+  }
+  return out;
+}
+
+const dayNotes = (notes, label) => notes.filter((n) => n.date === label).map(({ time, text, repo }) => ({ time, text, repo }));
+
+/** How many notes each other day still holds, oldest first, so that notes from a day never logged are not forgotten. */
+function notesOtherDays(notes, label) {
+  const count = new Map();
+  for (const n of notes) if (n.date !== label) count.set(n.date, (count.get(n.date) || 0) + 1);
+  const days = [...count.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, n]) => ({ date, count: n }));
+  return capList(days, NOTE.otherDays, 'days');
+}
+
+/**
+ * Save a note for today. The text is read from a file that Claude's file tool wrote in the data folder, so it
+ * never passes through a shell. Only a file directly in that folder is read, and it is removed once saved.
+ * The project is the repository of the folder the command runs in, named as for sessions.
+ */
+function addNote(dataDir, file, useGit) {
+  if (!dataDir) fail('--add-note needs --data-dir');
+  let real, dir;
+  try { real = fs.realpathSync(file); dir = fs.realpathSync(dataDir); } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  if (path.dirname(real) !== dir) fail(`The note must be a file in the data folder ${dataDir}. Nothing was saved.`);
+  let raw;
+  try { raw = fs.readFileSync(real, 'utf8'); } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  const full = tidy(redact(raw));
+  if (!full) fail('The note is empty. Nothing was saved.');
+  const now = new Date();
+  const date = ymd(now);
+  const today = readNotes(dataDir).filter((n) => n.date === date).length;
+  if (today >= NOTE.perDay) fail(`${date} already has ${NOTE.perDay} notes, the most a day holds. Nothing was saved.`);
+  let repo = null;
+  if (useGit) {
+    let cwd = null;
+    try { cwd = process.cwd(); } catch { /* the folder was removed */ }
+    const info = cwd ? repoRoot(cwd) : {};
+    if (info.root) repo = remoteName(info.root) || cut(path.basename(info.root), TEXT_FIELDS.repo);
+  }
+  const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
+  fs.appendFileSync(notesFile(dataDir), JSON.stringify(note) + '\n');
+  try { fs.rmSync(real); } catch { /* the note is saved either way */ }
+  const out = { ok: true, ...note, notesThatDay: today + 1 };
+  if (full.length > NOTE.chars) out.shortened = true;
+  return out;
+}
+
+/** Remove one day's notes, after they were posted, queued or dropped. Unreadable lines are set aside, not lost. */
+function clearNotes(dataDir, label) {
+  if (!dataDir) fail('--clear-notes needs --data-dir');
+  const notes = readNotes(dataDir);
+  const keep = notes.filter((n) => n.date !== label);
+  const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
+  const file = notesFile(dataDir);
+  if (keep.length) {
+    // Written aside and moved into place, so a run that stops halfway never leaves half a file.
+    const next = file + '.new';
+    fs.writeFileSync(next, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
+    fs.renameSync(next, file);
+  } else {
+    try { fs.rmSync(file); } catch { /* there were no notes */ }
+  }
+  const out = { ok: true, date: label, cleared: notes.length - keep.length, remaining: keep.length };
+  if (aside) out.unreadableNoteLines = aside;
+  return out;
 }
 
 /* ---------------------------------------------------------------- ticket ids */
@@ -1182,6 +1284,11 @@ export function fitToBudget(result, budget = OUTPUT_BUDGET) {
     result.pending = capList(result.pending.map((e) => `${e.date} ${e.ticket || '(no ticket)'} ${clip(e.title, 60)}`), 20, 'queued entries');
     result.pendingNote = 'Queued entries are listed in short form. Use --format-pending to get their page lines.';
   }
+  // A day's notes are bounded in number and length, but together they can still be large.
+  if (result.userNotes && JSON.stringify(result.userNotes).length > 4000) {
+    result.userNotes = result.userNotes.map((n) => ({ ...n, text: clip(n.text, 120) }));
+    result.userNotesNote = 'Notes were shortened to fit. Use --list-notes to read them in full.';
+  }
   result.warnings = capList(result.warnings.map((w) => clip(w, 300)), 8, 'warnings');
   if (size() <= budget) return result;
 
@@ -1255,6 +1362,23 @@ async function main() {
     process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
     return;
   }
+  if (args.addNote) {
+    process.stdout.write(JSON.stringify(addNote(args.dataDir, args.addNote, args.git), null, 2) + '\n');
+    return;
+  }
+  if (args.clearNotes) {
+    process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label), null, 2) + '\n');
+    return;
+  }
+  if (args.listNotes) {
+    if (!args.dataDir) fail('--list-notes needs --data-dir');
+    const label = resolveDay(args.date).label;
+    const notes = readNotes(args.dataDir);
+    const out = { date: label, notes: dayNotes(notes, label), notesOtherDays: notesOtherDays(notes, label) };
+    if (notes.damaged.length) out.unreadableNoteLines = notes.damaged.length;
+    process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    return;
+  }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
@@ -1322,6 +1446,8 @@ async function main() {
   // push the warnings about the whole run out of the capped list.
   const pending = readPending(args.dataDir);
   if (pending.damaged.length) warnings.push(`${pending.damaged.length} line(s) of the queue of approved entries could not be read and are not offered here. They are still in pending.jsonl in the plugin's data folder.`);
+  const notes = readNotes(args.dataDir);
+  if (notes.damaged.length) warnings.push(`${notes.damaged.length} line(s) of the notes in notes.jsonl in the plugin's data folder could not be read and are not offered here.`);
   const built = buildGroups(groups, day, { git: args.git, pattern }, perItem);
 
   // Work committed without a Claude Code session that day: other branches of today's repositories, and
@@ -1352,6 +1478,9 @@ async function main() {
     pending: [...pending],
     pendingCount: undefined,
     pendingNote: undefined,
+    userNotes: dayNotes(notes, day.label),
+    userNotesNote: undefined,
+    notesOtherDays: notesOtherDays(notes, day.label),
     config: {
       artifact: config.artifact || null, ticketPattern: pattern || null, recordSessionTime: config.recordSessionTime === true
     },
@@ -1365,6 +1494,7 @@ async function main() {
       'Only Claude Code sessions run on this machine are included.',
       'git.commits lists commits made on that branch on this machine today, read from git\'s local history.',
       'otherCommits lists branches with commits made that day on this machine but no session that day, in repositories that had a session in the last ' + OUTSIDE.days + ' days.',
+      'userNotes are notes the user wrote that day with /shiplog:note, about work that may have left no commit. notesOtherDays counts notes still kept for other days.',
       'activeMinutes is time with session activity (gaps over 5 minutes are not counted). It is not time worked.',
       'Text is truncated and passed through best-effort secret redaction. Review before posting.'
     ]
