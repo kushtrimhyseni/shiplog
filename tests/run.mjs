@@ -389,13 +389,16 @@ try {
     }
     {
       // Merged into main and deleted, with a session on both branches.
-      const repo = makeRepo('merged-once');
+      // main must have no commit of its own today, or the case is not reached: so its first commit is dated yesterday.
+      const repo = path.join(tmp, 'repos', 'merged-once');
+      fs.mkdirSync(repo, { recursive: true });
+      sh(repo, 'init', '-q', '-b', 'main'); sh(repo, 'config', 'user.email', 'dev@mail.example'); sh(repo, 'config', 'user.name', 'Dev'); sh(repo, 'config', 'commit.gpgsign', 'false');
       const B = 'feature/ALPHA-12-cron';
       gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'older work on main');
       sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ALPHA-12 fix the cron schedule');
       sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', B); sh(repo, 'branch', '-q', '-d', B);
       const d = run('merged-once', repo, [B, 'main']);
-      ok('a branch merged and deleted is counted once, under its own name', () => { assert.equal(group(d, 'merged-once', B).evidence, 'committed'); assert.equal(group(d, 'merged-once', 'main').git.commits.filter((c) => c.subject.includes('ALPHA-12')).length, 0); });
+      ok('a branch merged and deleted is counted once, under its own name', () => { assert.equal(group(d, 'merged-once', B).evidence, 'committed'); assert.equal(group(d, 'merged-once', 'main').evidence, 'no-commits'); });
     }
     {
       // Deleted without being merged: the work is gone.
@@ -433,9 +436,11 @@ try {
       sh(repo, 'checkout', '-q', '-b', B);
       gitAt(repo, yesterday(17, 0), 'commit', '-q', '--allow-empty', '-m', 'ALPHA-50 add the report');
       sh(repo, 'commit', '-q', '--allow-empty', '--amend', '-m', 'ALPHA-50 add the monthly report');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-51-today', 'main'); commit(repo, 'ALPHA-51 made today');
       const root = sessions('amended-later', { '-al/a.jsonl': [user(at(9, 0), repo, 'main', 'hello')] });
       const dy = digest(root, '--date', 'yesterday');
       ok('amending a commit today leaves it in the day it was made', () => assert.ok(dy.otherCommits.some((o) => o.branch === B && o.commits.length === 1)));
+      ok('and what was committed today is not part of yesterday', () => assert.ok(!JSON.stringify(dy.otherCommits).includes('made today')));
     }
     {
       // Work done under a branch's old name, and work done with a tag checked out.
