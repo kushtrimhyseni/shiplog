@@ -707,6 +707,14 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       if (name.length > LIMIT.name) errors.push('The name for ' + base + ' is longer than ' + LIMIT.name + ' characters.');
       else aliases[base] = name;
     });
+    /* The page reads only so many of each: one more would be saved and never used. */
+    function most(map, max, what) {
+      var n = Object.keys(map).length;
+      if (n > max) errors.push('There are ' + n + ' ' + what + ', and the page uses at most ' + max + '. Take out ' + (n - max) + '.');
+    }
+    most(links, LIMIT.prefixes, 'ticket links');
+    most(issues, LIMIT.repos, 'issue links');
+    most(aliases, LIMIT.aliases, 'project names');
     if (nIssues) links['#'] = issues;
     return { errors: errors, sections: { links: links, aliases: aliases, locale: LOCALES.indexOf(f.locale) >= 0 ? f.locale : '' } };
   }
@@ -1441,8 +1449,10 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
     });
     $('s-issues-set').hidden = !repos.length;
+    /* Every project in the log, and any other that has a name saved, so each saved name can be seen and counted. */
     var bases = Object.create(null);
     ALL.forEach(function (e) { bases[e.base] = true; });
+    Object.keys(SETTINGS.aliases).forEach(function (b) { bases[b] = true; });
     Object.keys(bases).sort().forEach(function (b) {
       namedRow($('s-aliases'), b, own(SETTINGS.aliases, b) ? SETTINGS.aliases[b] : '', 'Show ' + b + ' as', b, 's-url');
     });

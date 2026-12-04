@@ -1262,6 +1262,15 @@ try {
       ok('what the form saves is what the page then reads', () => { const k = juniper(); k.applySettings(JSON.parse(JSON.stringify(form.sections))); assert.deepEqual(k.ALL.map((e) => e.project), ['Juniper', 'Juniper', 'Kestrel', 'BETA']); assert.equal(k.ticketLink(k.ALL[0]), 'https://github.com/me/juniper-web/issues/12'); });
       const wrong = j.settingsFrom({ links: [['AC-ME', 'https://a.example/{ticket}'], ['ACME', 'http://a.example/{ticket}'], ['X', 'https://x.example/{ticket}'], ['x', 'https://y.example/{ticket}'], ['', 'https://z.example/{ticket}']], issues: [['web', 'javascript:alert(1)//{ticket}']], aliases: [['web', 'n'.repeat(81)]], locale: 'fr-FR' });
       ok('a form with mistakes says what each one is', () => { assert.equal(wrong.errors.length, 6); assert.ok(wrong.errors[1].includes('ACME') && wrong.errors[1].includes('https')); assert.ok(wrong.errors[2].includes('two ticket links for X')); assert.equal(wrong.sections.locale, ''); });
+      // Each list at the page's limit survives a save and a reload; one more is an error that names the list.
+      const rows = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+      const atLimit = { links: rows(100, (i) => ['P' + i, 'https://t.example/{ticket}']), issues: rows(200, (i) => ['repo' + i, 'https://i.example/{ticket}']), aliases: rows(200, (i) => ['base' + i, 'Name ' + i]), locale: '' };
+      const full = j.settingsFrom(atLimit);
+      ok('each list at its limit saves, and the page reads every row back', () => { assert.deepEqual(full.errors, []); const read = juniper().applySettings(JSON.parse(JSON.stringify(full.sections))); assert.equal(Object.keys(read.links).length, 100); assert.equal(Object.keys(read.issues).length, 200); assert.equal(Object.keys(read.aliases).length, 200); });
+      for (const [list, label, extra] of [['links', 'ticket links', ['Q1', 'https://t.example/{ticket}']], ['issues', 'issue links', ['repoX', 'https://i.example/{ticket}']], ['aliases', 'project names', ['baseX', 'Name X']]]) {
+        const over = j.settingsFrom({ ...atLimit, [list]: [...atLimit[list], extra] });
+        ok(`one ${label.slice(0, -1)} over the limit is an error that names the list`, () => { assert.equal(over.errors.length, 1); assert.ok(over.errors[0].includes(label) && over.errors[0].includes('Take out 1'), over.errors[0]); });
+      }
       // A save writes only what its form changed; the database merges it in as update() does: maps key by key, anything else whole.
       const merge = (doc, patch) => { const out = { ...doc }; for (const [k, v] of Object.entries(patch)) out[k] = v && typeof v === 'object' && out[k] && typeof out[k] === 'object' ? merge(out[k], v) : v; return out; };
       const start = { v: 1, links: { ACME: 'https://old.example/{ticket}' }, aliases: { 'Juniper-web': 'Juniper' }, locale: '' };
