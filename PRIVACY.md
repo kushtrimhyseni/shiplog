@@ -14,8 +14,10 @@ When you run `/shiplog:today`, a script bundled with the plugin
 - the Claude Code session files for the chosen day, under
   `~/.claude/projects/`. These files can contain anything that appeared in your
   sessions, including personal data and secrets
-- the git history of the repositories those sessions touched, using read-only
-  git commands
+- the first lines of one session file per project used in the last 30 days, to
+  learn which folders you have worked in
+- the git history of the repositories in those folders, using read-only git
+  commands
 - its own settings file and its queue of approved entries
 
 The script has no network code. It does not read any other file.
