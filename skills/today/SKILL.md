@@ -313,7 +313,13 @@ update needs its own yes.
 
 To update:
 
-1. Save the artifact's current page source to a file, unchanged.
+1. Find the page's data block: the `<script>` element with the id
+   `worklog-data`, from its opening tag to its closing `</script>`. Save that
+   element alone, with your file-writing tool, to a file. The rest of the old
+   page is not needed, since the new page comes from the bundled template.
+   Copy every line of the block exactly: never retype, reword or leave out
+   one. A page of the very first format has no such element: save the whole
+   page then.
 2. Rebuild it on the bundled template:
 
    ```bash

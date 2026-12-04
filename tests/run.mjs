@@ -911,6 +911,7 @@ try {
     const old = filled.replace(/<meta name="worklog-template" content="\d+">/, '').replace('Work Log</h1>', 'Old heading</h1>');
     const rebuilt = rebuildPage(old, page);
     ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
+    ok('the data block alone rebuilds to the same page, so the whole old page need not be saved', () => { const only = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(old)[0]; assert.ok(only.length < old.length / 5); assert.equal(rebuildPage(only, page).html, rebuildPage(old, page).html); });
     ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.ok(rebuilt.html.includes('UNREADABLE LINE KEPT')); });
     const again = rebuildPage(rebuilt.html, page);
     ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
