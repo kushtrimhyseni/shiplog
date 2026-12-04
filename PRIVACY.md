@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 4 December 2026 (version 1.0.0)
+Last updated: 4 December 2026 (version 1.0.1)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -11,9 +11,13 @@ has no access to your Work Log.
 When you run `/shiplog:today`, a script bundled with the plugin
 (`scripts/digest.mjs`) reads, on the computer where you run it:
 
-- the Claude Code session files for the chosen day, under
-  `~/.claude/projects/`. These files can contain anything that appeared in your
-  sessions, including personal data and secrets
+- the Claude Code session files under `~/.claude/projects/` that were changed
+  on or after the start of the chosen day. Each such file is read in full, and
+  only its records from the chosen day, plus the day before to see whether one
+  of this plugin's commands was still running at midnight, are used. When you
+  log a day in the past, the files of every later day are read too. These files
+  can contain anything that appeared in your sessions, including personal data
+  and secrets
 - the first lines of one session file per project used in the last 30 days, to
   learn which folders you have worked in
 - the git history of the repositories in those folders, using read-only git
@@ -24,13 +28,15 @@ When you run `/shiplog:today`, a script bundled with the plugin
 When you run `/shiplog:note`, Claude writes your note to a file in the
 plugin's data folder, and the script reads that file, removes secrets it
 recognises, saves the note with the date, the time and the name of the
-repository you are working in, and deletes the file. It reads no other file
-for a note.
+repository you are working in, and deletes the file. To do that it also reads
+your other notes, to count that day's, and the git settings of the folder you
+are in, for the repository's name. A note that is refused is deleted too.
 
 When you run `/shiplog:standup`, Claude saves a copy of the entries in your
-Work Log page to the plugin's data folder, the script reads the entries of the last logged day
-from it, and Claude deletes the copy. It also reads that day's sessions and
-today's notes as described here. The update is shown to you only.
+Work Log page to the plugin's data folder, the script reads the entries of the days since your last
+standup from it, and from the queue of entries that are approved but not posted yet, and Claude deletes
+the copy. It also reads the sessions of the last day worked and today's notes as described here. The
+update is shown to you only.
 
 The script has no network code. It does not read any other file.
 
@@ -98,7 +104,10 @@ and it includes no analytics or telemetry.
 
 - Review and edit every entry before it is posted.
 - Delete entries by editing your Work Log artifact, or delete the artifact.
-- Uninstall the plugin to remove its settings, queue and notes.
+- Uninstall the plugin to remove its settings, queue and notes. Claude Code
+  deletes the plugin's data folder, under `~/.claude/plugins/data/`,
+  only when you uninstall it from the last place it is installed, and keeps it
+  if you uninstall with `--keep-data`. Check that folder if you want to be sure.
 
 ## Your responsibility
 

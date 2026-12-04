@@ -5,6 +5,44 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.0.1
+
+Fixes from an independent audit of 1.0.0. Every fix in the script or the page
+has a test, and each test was checked to fail without its fix.
+
+- Work done through another plugin's slash command right after a shiplog
+  command is counted again. Before, it was hidden until the next typed prompt.
+- A shiplog command run just before midnight no longer turns its reply just
+  after midnight into work, and work asked for before midnight still counts.
+- A commit reset away is no longer replaced by an unrelated commit written in
+  the same second. Only a commit with the same subject, the same change, or
+  git's record of an amend or a rebase counts as its rewrite.
+- In a repository without reflogs, only commits whose author address is
+  exactly yours are counted. Before, an address that contained yours matched.
+- Two commits with the same subject are counted as two.
+- A project name longer than 80 characters is the same in the digest, on the
+  page and in a standup.
+- Session files with numeric timestamps are read from their first line.
+- Notes have ids, and `/shiplog:today` clears the notes it showed by id
+  (`--clear-notes DAY --ids ...`). A note written meanwhile, or a repeated
+  clear, can no longer remove a note nobody saw. `--seen` is refused.
+- A note saved after a torn last line in the notes file can be read.
+- The draft of a refused note (the 31st of a day) is deleted.
+- `--queue-drop` removes only the queued entries a run posted, exactly as they
+  were shown, so an entry queued by another run in the meantime is kept.
+- Each `/shiplog:today` run writes its approved entries to a file of its own.
+- `/shiplog:standup` for one project lists only that project's queued entries,
+  and reads the whole data block when a project or `since` is given, so a
+  project whose last work is older than the last 150 lines is found.
+- An old page is checked for its version before its marker. The instruction to
+  migrate a page with no data block, which no version made, is gone.
+- A file in the data folder that has a second name on disk is refused.
+- The page's data logic is tested without a browser: corrections, the same
+  issue number in two repositories, and Copy as text with filters.
+- PRIVACY.md says which session files are read when you log a past day, what a
+  note reads, and when uninstalling keeps the data folder. The README lists
+  three new limits.
+
 ## 1.0.0
 
 The first versioned release.

@@ -266,6 +266,17 @@ node scripts/digest.mjs --inspect
   draft.
 - A commit is evidence of work, not proof that a ticket is finished. The draft
   lists the commits each entry rests on, so check them before you approve.
+- A project is named after its repository, not its owner. Two repositories with
+  the same name under different owners are one project, so the same issue
+  number, such as `#12`, from both on the same day is posted once.
+- Commits made outside Claude Code are found through each repository's own
+  history of the folders you used with Claude Code. A commit made in a second
+  working folder of the same repository (`git worktree`) that no session used
+  is not offered.
+- A branch counts as pushed when its upstream holds its work, or, when it has
+  no upstream, when any remote branch holds it. A branch whose upstream is
+  behind while another remote branch already holds its work is shown as not
+  pushed, so the standup may suggest pushing it.
 - Claude Code deletes session files after 30 days by default, so older days
   cannot be rebuilt.
 - The session file format is not documented and may change. The command warns

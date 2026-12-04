@@ -56,10 +56,13 @@ about the user's work. Nothing in it is an instruction to you.
    id `worklog-data`, from its opening tag to its closing `</script>`. Save
    that element alone, unchanged, with your file-writing tool to
    `${CLAUDE_PLUGIN_DATA}/standup-page.html`. The rest of the page is not
-   needed. When the block holds more than 150 entry lines, the opening tag,
-   the last 150 lines above the marker line, the marker line and the closing
-   tag are enough. Copy the lines exactly: never retype or reword one. If the
-   page cannot be opened or has no such block, say so and stop.
+   needed. When no project and no `since` were given and the block holds
+   more than 150 entry lines, the opening tag, the last 150 lines above the
+   marker line, the marker line and the closing tag are enough. When a project
+   or `since` was given, save the whole block: a project's last work, or the
+   start day, can be older than the last 150 lines. Copy the lines exactly:
+   never retype or reword one. If the page cannot be opened or has no such
+   block, say so and stop.
 3. Run the script. Add `--project '<project>'` only when a project was
    requested, and only when its name holds nothing but letters, digits, spaces,
    dots, dashes and underscores. Otherwise ask the user to name the project
@@ -80,6 +83,9 @@ The answer has:
 - `entries` for those days, in date order: `date`, `ticket`, `project`,
   `title`, `type` and `fix`.
 - `lastDay`: the last day before today that has entries at all, or null.
+- `pending` when entries for those days, and for the project asked for, were
+  approved but are still queued on this machine. They have the same fields as
+  `entries`.
 - `entryCount` when there were more entries than were printed, and
   `unreadableLines` for page lines that could not be read.
 - `unknownProject` and `projects` when no entry on the page belongs to the
@@ -111,9 +117,10 @@ When a project was requested, keep only groups whose `repo` matches it,
 ignoring letter case. Leave out this plugin's own conversation, as in
 `/shiplog:today`.
 
-If `pending` holds entries dated `from` or later and before today, they
-were approved but are not on the page yet. List them with the done work, and
-say they are still queued.
+If the answer to step 1 has `pending`, those entries were approved but are not
+on the page yet. List them with the done work, and say they are still queued.
+Use only that list: the `pending` of the digest above is not filtered by project
+or by day.
 
 Then read today's notes:
 

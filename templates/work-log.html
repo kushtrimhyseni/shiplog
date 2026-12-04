@@ -367,6 +367,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 (function () {
   'use strict';
 
+  /* page-logic:begin. From here to page-logic:end the script reads the data and does not draw. The tests run
+     this part on its own, with the page's data block, so keep it free of anything else from the page. */
   var SVG = 'http://www.w3.org/2000/svg';
   var TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
   var DAY = 86400000;
@@ -494,6 +496,33 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   }
   function noun() { return state.metric === 'hours' ? 'Hours' : 'Tickets'; }
 
+  /* ---------- text ---------- */
+  function byDay(list) {
+    var map = {};
+    list.forEach(function (e) { (map[e.key] = map[e.key] || { date: e.date, list: [] }).list.push(e); });
+    return map;
+  }
+  function asText(list) {
+    var days = byDay(list);
+    return Object.keys(days).sort().reverse().map(function (k) {
+      var d = days[k];
+      return fmtLong(d.date) + '\n' + d.list.map(function (e) {
+        var line = '- ' + (e.ticket ? e.ticket + ': ' : '') + e.title + ' [' + e.type + ']' + (e.hours !== null ? ' (' + hnum(e.hours) + (e.session ? ' h in session)' : ' h)') : '');
+        if (e.problem) line += '\n  Problem: ' + e.problem;
+        if (e.fix) line += '\n  Fix: ' + e.fix;
+        if (e.why) line += '\n  Why: ' + e.why;
+        return line;
+      }).join('\n');
+    }).join('\n\n');
+  }
+  /* The copy holds what the filters show, so a copy made for one project carries only that project's entries. */
+  function copyBody() {
+    var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
+    if (state.project) text = state.project + '\n\n' + text;
+    return text;
+  }
+  /* page-logic:end */
+
   /* ---------- dom helpers ---------- */
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -567,11 +596,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     t.appendChild(el('div', 'k', k));
     if (d) t.appendChild(el('div', 'd', d));
     return t;
-  }
-  function byDay(list) {
-    var map = {};
-    list.forEach(function (e) { (map[e.key] = map[e.key] || { date: e.date, list: [] }).list.push(e); });
-    return map;
   }
   var RANGE_NAME = { '30': 'Last 30 days', '90': 'Last 90 days', '365': 'Last 12 months', all: 'All time' };
   function renderTiles(b, list) {
@@ -1027,24 +1051,9 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     syncControls();
   }
 
-  function asText(list) {
-    var days = byDay(list);
-    return Object.keys(days).sort().reverse().map(function (k) {
-      var d = days[k];
-      return fmtLong(d.date) + '\n' + d.list.map(function (e) {
-        var line = '- ' + (e.ticket ? e.ticket + ': ' : '') + e.title + ' [' + e.type + ']' + (e.hours !== null ? ' (' + hnum(e.hours) + (e.session ? ' h in session)' : ' h)') : '');
-        if (e.problem) line += '\n  Problem: ' + e.problem;
-        if (e.fix) line += '\n  Fix: ' + e.fix;
-        if (e.why) line += '\n  Why: ' + e.why;
-        return line;
-      }).join('\n');
-    }).join('\n\n');
-  }
   function copyText() {
     var btn = $('copy'), out = $('copy-out');
-    var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
-    /* The copy holds what the filters show, so a copy made for one project carries only that project's entries. */
-    if (state.project) text = state.project + '\n\n' + text;
+    var text = copyBody();
     function fallback() { out.value = text; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Select and copy below'; }
     try {
       navigator.clipboard.writeText(text).then(function () {
