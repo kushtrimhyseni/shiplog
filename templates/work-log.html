@@ -455,6 +455,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
      format: month first (Thu, Dec 3, 2026), or the way the viewer's browser writes them. */
   var DATE_STYLE = {
     short: { day: 'numeric', month: 'short' },
+    day: { day: 'numeric', month: 'short', year: 'numeric' },
     med: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
     long: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
   };
@@ -468,6 +469,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
   }
   function numLocale() { return SETTINGS.locale === 'browser' ? undefined : (SETTINGS.locale || 'en-GB'); }
   function fmtShort(d) { return dateIn('short', d) || d.getDate() + ' ' + MON[d.getMonth()]; }
+  function fmtDay(d) { return dateIn('day', d) || d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
   function fmtMed(d) { return dateIn('med', d) || WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
   function fmtLong(d) { return dateIn('long', d) || WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
 
@@ -737,6 +739,20 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     var p = diff(opened, now);
     return p ? JSON.parse(JSON.stringify(p)) : null;
   }
+  /* A save merges into the saved document. update needs one to exist and is refused otherwise, so after a refusal
+     the document is read, and only a missing one is written whole: a save never replaces what another tab saved
+     first. Any other refusal is passed on.
+     shortcut: two tabs saving the first settings within the same moment can still race between the read and the
+     write; take a lease with acquire around them if that ever matters. */
+  function writeSettings(ref, patch) {
+    return ref.update(patch).catch(function (err) {
+      if (!err || err.code !== 'invalid_argument') throw err;
+      return ref.get().then(function (snap) {
+        if (snap.exists) throw err;
+        return ref.set(patch);
+      });
+    });
+  }
 
   /* ---------- the viewer's own view ---------- */
   /* The range and measure a viewer last picked are kept in their own browser, never in the shared settings, so
@@ -850,7 +866,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       var diff = count - prev;
       delta = (diff > 0 ? '+' + diff : diff < 0 ? '−' + Math.abs(diff) : 'Same') + (diff === 0 ? ' as' : ' vs') + ' the previous ' + b.days + ' days';
     } else if (count) {
-      delta = 'since ' + fmtShort(EARLIEST) + ' ' + EARLIEST.getFullYear();
+      delta = 'since ' + fmtDay(EARLIEST);
     }
     host.appendChild(tile('Tickets logged', num(count), delta));
     host.appendChild(tile('Active days', num(keys.length), 'of ' + num(b.days) + (b.days === 1 ? ' day' : ' days') + ' in range'));
@@ -1071,7 +1087,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       for (i = 0; i < b.days; i++) { d = addDays(b.start, i); bins.push({ id: keyOf(d), from: d, label: fmtMed(d), tick: fmtShort(d), v: 0 }); }
     } else if (unitName === 'week') {
       var w = monday(b.start);
-      for (i = 0; i < weeks; i++) { d = addDays(w, i * 7); bins.push({ id: keyOf(d), from: d, label: 'Week of ' + fmtShort(d) + ' ' + d.getFullYear(), tick: fmtShort(d), v: 0 }); }
+      for (i = 0; i < weeks; i++) { d = addDays(w, i * 7); bins.push({ id: keyOf(d), from: d, label: 'Week of ' + fmtDay(d), tick: fmtShort(d), v: 0 }); }
     } else {
       d = new Date(b.start.getFullYear(), b.start.getMonth(), 1);
       while (d <= b.end) {
@@ -1333,15 +1349,22 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       if (!db) { done(); return; }
       DB = db;
       db.doc(SETTINGS_PATH).onSnapshot(function (snap) {
-        latestRaw = snap.exists ? snap.data() : null;
+        var raw = snap.exists ? snap.data() : null;
         if (!snap.metadata.fromCache) { done(); settingsNote(''); confirmed = true; offerSettings(); }
-        takeSettings(latestRaw);
+        takeSettings(raw);
       }, function (err) {
         done();
+        /* The listener is dead, so what the page holds is no longer kept up to date: the panel is no longer offered. */
+        DB = null;
+        $('open-settings').hidden = true;
+        if (!$('settings').hidden) { $('settings').hidden = true; $('open-settings').setAttribute('aria-expanded', 'false'); }
         /* Access withdrawn while open: the surrounding app says why. Anything else: say the settings are not in use. */
         if (!err || err.code !== 'revoked') settingsNote('Saved settings could not be read, so the page shows its defaults.');
       });
-    }, done);
+    }, function () {
+      done();
+      settingsNote('Saved settings could not be read, so the page shows its defaults.');
+    });
   }
 
   function copyText() {
@@ -1400,13 +1423,16 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
   /* ---------- settings panel ---------- */
   /* Only the owner can change the settings (the database refuses anyone else), so only the owner is offered the
      panel, and only once the database has sent what is saved: a save is built on top of that. */
-  var DB = null, latestRaw = null, confirmed = false, asked = false, opened = null, saving = false;
+  var DB = null, confirmed = false, asked = false, opened = null, saving = false;
   function offerSettings() {
     if (!confirmed || asked) return;
     asked = true;
     window.claude.use('user').then(function (u) { return u ? u.isOwner() : false; }).then(function (owner) {
-      if (owner) $('open-settings').hidden = false;
-    }, function () { /* no answer about the viewer: the panel is not offered */ });
+      if (owner && DB) $('open-settings').hidden = false;
+    }, function (err) {
+      /* No answer about the viewer: the panel is not offered. Not shown on the page, which every viewer sees. */
+      console.warn('Work Log: could not tell whether this viewer owns the page, so settings are not offered.', err);
+    });
   }
   function textInput(value, label, placeholder, cls) {
     var i = el('input', 'field ' + cls);
@@ -1415,17 +1441,26 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     if (placeholder) i.placeholder = placeholder;
     return i;
   }
+  /* Rows are labelled by their place in the list, so the labels are written again whenever a row comes or goes. */
+  function numberLinkRows() {
+    Array.prototype.forEach.call($('s-links').children, function (row, i) {
+      var n = i + 1, parts = row.querySelectorAll('input, button');
+      parts[0].setAttribute('aria-label', 'Ticket letters, link ' + n);
+      parts[1].setAttribute('aria-label', 'Address, link ' + n);
+      parts[2].setAttribute('aria-label', 'Remove link ' + n);
+    });
+  }
   function addLinkRow(k, u) {
-    var host = $('s-links'), n = host.children.length + 1;
+    var host = $('s-links');
     var row = el('div', 's-row');
-    row.appendChild(textInput(k, 'Ticket letters, link ' + n, 'ACME', 's-key'));
-    row.appendChild(textInput(u, 'Address, link ' + n, 'https://tracker.example/browse/{ticket}', 's-url'));
+    row.appendChild(textInput(k, '', 'ACME', 's-key'));
+    row.appendChild(textInput(u, '', 'https://tracker.example/browse/{ticket}', 's-url'));
     var rm = el('button', 'btn', 'Remove');
     rm.type = 'button';
-    rm.setAttribute('aria-label', 'Remove link ' + n);
-    rm.addEventListener('click', function () { row.parentNode.removeChild(row); $('s-add-link').focus(); });
+    rm.addEventListener('click', function () { row.parentNode.removeChild(row); numberLinkRows(); $('s-add-link').focus(); });
     row.appendChild(rm);
     host.appendChild(row);
+    numberLinkRows();
     return row;
   }
   function namedRow(host, name, value, label, placeholder, cls) {
@@ -1490,7 +1525,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     $('open-settings').focus();
   }
   var SAVE_REFUSED = {
-    invalid_argument: 'Only the owner of this Work Log can change its settings.',
+    invalid_argument: 'The Work Log refused these settings. Only its owner can change them: if that is you, reload the page and save again.',
     quota_exceeded: 'The Work Log has no room left to save settings.',
     resource_exhausted: 'Too many saves at once. Wait a moment and save again.'
   };
@@ -1505,8 +1540,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     var ref = DB.doc(SETTINGS_PATH);
     patch.v = 1;
     saving = true; $('s-save').disabled = true; $('s-status').textContent = 'Saving…';
-    /* update merges into the saved document but needs one to exist: the first save writes it whole. */
-    (isMap(latestRaw) ? ref.update(patch) : ref.set(patch)).then(function () {
+    writeSettings(ref, patch).then(function () {
       saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
       closePanel();
       $('live').textContent = 'Settings saved.';

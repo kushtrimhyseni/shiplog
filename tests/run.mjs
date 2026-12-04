@@ -1168,7 +1168,7 @@ try {
       const shown = (entries) => {
         const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
         const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
-        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText, settingsFrom: settingsFrom, settingsPatch: settingsPatch, fmtMed: fmtMed, hnum: hnum };')(document);
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText, settingsFrom: settingsFrom, settingsPatch: settingsPatch, writeSettings: writeSettings, fmtMed: fmtMed, fmtDay: fmtDay, hnum: hnum };')(document);
       };
       const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
@@ -1244,7 +1244,9 @@ try {
       dated.state.range = 'all';
       const day = new Date(2026, 11, 3);
       ok('dates are the page\'s own way with no format set', () => { assert.equal(dated.fmtMed(day), 'Thu 3 Dec 2026'); assert.ok(dated.copyBody().startsWith('Thursday 3 December 2026\n')); });
+      ok('a date with its year is the page\'s own way with no format set', () => assert.equal(dated.fmtDay(day), '3 Dec 2026'));
       dated.applySettings({ locale: 'en-US' });
+      ok('a date with its year is written whole in the chosen format, comma included', () => assert.equal(dated.fmtDay(day), 'Dec 3, 2026'));
       ok('month first, when set, in the page and in the copy', () => { assert.equal(dated.fmtMed(day), 'Thu, Dec 3, 2026'); assert.ok(dated.copyBody().startsWith('Thursday, December 3, 2026\n'), dated.copyBody()); assert.equal(dated.hnum(1.5), '1.5'); });
       dated.applySettings({ locale: 'browser' });
       ok('as the browser writes them, when set', () => assert.equal(dated.fmtMed(day), new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(day)));
@@ -1286,6 +1288,23 @@ try {
       ok('a link or name taken out is saved as null, and the page reads it as no setting', () => { assert.deepEqual(removed, { links: { ACME: null }, aliases: { 'Juniper-web': null } }); const k = juniper(); k.applySettings(merge(start, removed)); assert.equal(k.ALL[0].project, 'Juniper-web'); assert.equal(k.ticketLink({ ticket: 'ACME-1' }), ''); });
       ok('taking out every issue link takes out each one, not the issue links saved meanwhile', () => assert.deepEqual(j.settingsPatch({ links: { '#': { web: 'https://a.example/{ticket}' } } }, { links: {} }), { links: { '#': { web: null } } }));
       ok('a form saved unchanged writes nothing', () => assert.equal(j.settingsPatch(openedWith, JSON.parse(JSON.stringify(openedWith))), null));
+      // A save against a fake document: what it asks the database to do.
+      const fakeRef = (exists, updateErr) => {
+        const calls = [];
+        return {
+          calls,
+          update: (p) => { calls.push('update'); return exists && !updateErr ? Promise.resolve() : Promise.reject(updateErr || { code: 'invalid_argument' }); },
+          get: () => { calls.push('get'); return Promise.resolve({ exists }); },
+          set: (p) => { calls.push('set'); return Promise.resolve(); }
+        };
+      };
+      const outcome = (p) => p.then(() => 'saved', (e) => e);
+      const missing = fakeRef(false), present = fakeRef(true), turnedDown = fakeRef(true, { code: 'invalid_argument' }), busy = fakeRef(false, { code: 'resource_exhausted' });
+      const results = await Promise.all([missing, present, turnedDown, busy].map((r) => outcome(j.writeSettings(r, { locale: 'en-US' }))));
+      ok('the first save writes the document whole, once it is known to be missing', () => { assert.equal(results[0], 'saved'); assert.deepEqual(missing.calls, ['update', 'get', 'set']); });
+      ok('a save to saved settings only merges into them', () => { assert.equal(results[1], 'saved'); assert.deepEqual(present.calls, ['update']); });
+      ok('a refused save to saved settings never replaces them', () => { assert.equal(results[2].code, 'invalid_argument'); assert.deepEqual(turnedDown.calls, ['update', 'get']); });
+      ok('any other refusal is passed on without a read or a write', () => { assert.equal(results[3].code, 'resource_exhausted'); assert.deepEqual(busy.calls, ['update']); });
       ok('a repository called __proto__ is just a key', () => assert.deepEqual(Object.keys(j.settingsPatch({ aliases: {} }, { aliases: JSON.parse('{"__proto__":"X"}') }).aliases), ['__proto__']));
     }
     ok('an entry keeps its repository name', () => assert.equal(JSON.parse(pageLine({ date: '2026-12-03', ticket: '#486', repo: 'shop-web', title: 'x' })).repo, 'shop-web'));
