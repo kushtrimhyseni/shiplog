@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 4 December 2026
+Last updated: 4 December 2026 (version 1.0.0)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -74,8 +74,9 @@ agreement with Anthropic, not by this policy.
   your Work Log page, which the command deletes when it is done. While a run is in
   progress there is also a working file holding the day's approved entries;
   the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
-  these are in the plugin's data folder under `~/.claude/plugins/data/` and
-  are removed when you uninstall the plugin.
+  these are in the plugin's data folder under `~/.claude/plugins/data/`. On
+  macOS and Linux the files the plugin writes there are readable by your user
+  account only. They are removed when you uninstall the plugin.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
   share it. Each entry holds a date, a ticket id, a repository name, a

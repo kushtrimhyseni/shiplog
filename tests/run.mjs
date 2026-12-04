@@ -763,29 +763,31 @@ try {
       { date: ago(0), ticket: 'ACME-9', repo: 'Kestrel', title: 'Done this morning', type: 'chore' }
     ].map(pageLine);
     const pageWith = (extra) => fs.readFileSync(template, 'utf8').replace('#APPEND-NEW-ENTRIES-ABOVE', () => [...extra, '#APPEND-NEW-ENTRIES-ABOVE'].join('\n'));
-    const page = path.join(tmp, 'standup-page.html');
+    const sdata = path.join(tmp, 'standup-data'); fs.mkdirSync(sdata);
+    const up = (file, ...args) => node(['--standup', file, '--data-dir', sdata, ...args]);
+    const page = path.join(sdata, 'standup-page.html');
     fs.writeFileSync(page, pageWith([...lines, '{"date":"' + ago(3) + '","title":"cut off']));
-    const s = JSON.parse(node(['--standup', page]));
+    const s = JSON.parse(up(page));
     ok('it reports the last day before today that has entries, so Monday shows Friday', () => { assert.equal(s.today, ago(0)); assert.equal(s.lastDay, ago(3)); });
     ok('only that day\'s entries, with the later wording of the same ticket', () => assert.deepEqual(s.entries.map((e) => e.title), ['Corrected wording', 'Billing export']));
     ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { date: ago(3), ticket: 'ACME-7', project: 'Kestrel', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
     ok('with no standup days set, the range is that one day', () => { assert.equal(s.from, ago(3)); assert.equal(s.to, ago(3)); assert.equal(s.basis, 'last-logged-day'); });
     ok('an entry with no repository is filed under its ticket\'s letters, as on the page', () => assert.equal(s.entries[1].project, 'BETA'));
     ok('a line that cannot be read is counted', () => assert.equal(s.unreadableLines, 1));
-    const picked = JSON.parse(node(['--standup', page, '--project', 'kestrel']));
+    const picked = JSON.parse(up(page, '--project', 'kestrel'));
     ok('one project can be picked, whatever its letter case', () => { assert.equal(picked.lastDay, ago(3)); assert.deepEqual(picked.entries.map((e) => e.ticket), ['ACME-7']); });
-    const none = JSON.parse(node(['--standup', page, '--project', 'Nothing']));
+    const none = JSON.parse(up(page, '--project', 'Nothing'));
     ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
     ok('a name that is no project on the page is said to be unknown, with the projects there are', () => { assert.equal(none.unknownProject, true); assert.deepEqual(none.projects, ['Kestrel', 'BETA']); assert.equal(picked.unknownProject, undefined); assert.equal(picked.projects, undefined); });
-    ok('a page with no Work Log data is refused', () => { const bad = path.join(tmp, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => node(['--standup', bad])); });
+    ok('a page with no Work Log data is refused', () => { const bad = path.join(sdata, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => up(bad)); });
     const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(fs.readFileSync(page, 'utf8'))[0];
-    const blockFile = path.join(tmp, 'standup-block.html');
+    const blockFile = path.join(sdata, 'standup-block.html');
     fs.writeFileSync(blockFile, block);
-    ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(node(['--standup', blockFile])), s); });
+    ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(up(blockFile)), s); });
     {
       // Standups on Monday, Wednesday and Friday: each covers the days since the one before. 2026-12-07 is a Monday.
       const sd = path.join(tmp, 'standup-days'); fs.mkdirSync(sd);
-      const week = path.join(tmp, 'standup-week.html');
+      const week = path.join(sd, 'standup-week.html');
       const on = (date, ticket) => pageLine({ date, ticket, repo: 'Kestrel', title: 'Work on ' + ticket, type: 'feature' });
       fs.writeFileSync(week, pageWith([on('2026-12-03', 'A-3'), on('2026-12-04', 'A-4'), on('2026-12-05', 'A-5'), on('2026-12-08', 'A-8'), on('2026-12-07', 'A-7'), on('2026-12-09', 'A-9'), on('2026-12-10', 'A-10')]));
       const run = (...args) => JSON.parse(node(['--standup', week, '--data-dir', sd, ...args]));
@@ -809,9 +811,9 @@ try {
       const off = JSON.parse(node(['--data-dir', sd, '--set', 'standupDays=']));
       ok('clearing the days goes back to the last logged day', () => { assert.equal(off.config.standupDays, undefined); const r = run('--date', '2026-12-09'); assert.equal(r.basis, 'last-logged-day'); assert.deepEqual(tickets(r), ['A-8']); });
     }
-    const busy = path.join(tmp, 'standup-busy.html');
+    const busy = path.join(sdata, 'standup-busy.html');
     fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ACME-' + (100 + i), repo: 'Kestrel', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
-    const many = node(['--standup', busy]);
+    const many = up(busy);
     ok('a very busy day still fits the output limit, and says what was left out', () => { const b = JSON.parse(many); assert.ok(many.length <= 24000, String(many.length)); assert.equal(b.entries.length, 40); assert.equal(b.entryCount, 100); assert.ok(b.entries.every((e) => e.fix.length <= 200)); });
   }
 
@@ -917,12 +919,13 @@ try {
     ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
     ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.ok(again.html.includes('UNREADABLE LINE KEPT')); });
     {
-      const oldFile = path.join(tmp, 'old-page.html'), newFile = path.join(tmp, 'new-page.html');
+      const rdata = path.join(tmp, 'rebuild-data'); fs.mkdirSync(rdata);
+      const oldFile = path.join(rdata, 'old-page.html'), newFile = path.join(rdata, 'new-page.html');
       fs.writeFileSync(oldFile, old);
-      const r = JSON.parse(node(['--rebuild-page', oldFile, '--out', newFile]));
+      const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
       ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
-      ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--rebuild-page', oldFile, '--out', oldFile])));
+      ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
@@ -960,20 +963,21 @@ try {
     ok('an entry that quotes the marker does not add a second marker', () => { assert.ok(!quoting.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(quoting).title, 'Document the #APPEND-NEW-ENTRIES-ABOVE marker'); assert.equal(page.replace(marker, quoting + '\n' + marker).split(marker).length - 1, 1); });
   }
   {
-    const data = path.join(tmp, 'data');
-    const file = path.join(tmp, 'approved.json');
+    const data = path.join(tmp, 'data'); fs.mkdirSync(data);
+    const file = path.join(data, 'approved.json');
     fs.writeFileSync(file, JSON.stringify([
       { date: '2026-12-03', ticket: 'ACME-7244', title: "It's a fix with 'quotes'", type: 'bug', fix: 'Left join.' },
       { date: '2026-12-03', ticket: '', title: 'Review PRs', type: 'review' },
       { date: '2026-12-03', ticket: '', title: 'Fix CI', type: 'chore' }
     ]));
-    const lines = node(['--format-entries', file]).trim().split('\n');
+    const lines = node(['--data-dir', data, '--format-entries', file]).trim().split('\n');
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ACME-7244'); });
     {
       // What the commands print is what gets pasted into the page, so it must be the escaped form.
-      const hostileFile = path.join(tmp, 'hostile.json'), hostileData = path.join(tmp, 'hostile-data');
+      const hostileData = path.join(tmp, 'hostile-data'); fs.mkdirSync(hostileData);
+      const hostileFile = path.join(hostileData, 'hostile.json');
       fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
-      const printed = node(['--format-entries', hostileFile]);
+      const printed = node(['--data-dir', hostileData, '--format-entries', hostileFile]);
       node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
       const queued = node(['--data-dir', hostileData, '--format-pending']);
       ok('format-entries and format-pending print escaped lines', () => { for (const out of [printed, queued]) { assert.ok(!/[<>&]/.test(out)); assert.ok(!out.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(out).title, 'Removed </script> & <!-- <script>'); } });
@@ -985,7 +989,8 @@ try {
         fs.mkdirSync(cutData);
         fs.writeFileSync(path.join(cutData, 'pending.jsonl'), '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off while being wri');
         const warned = digest(path.join(tmp, 'none'), '--data-dir', cutData).warnings.some((w) => w.includes('could not be read'));
-        const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', hostileFile]));
+        fs.copyFileSync(hostileFile, path.join(cutData, 'hostile.json'));
+        const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', path.join(cutData, 'hostile.json')]));
         ok('a cut line in the queue is reported, set aside, and does not swallow the next entry', () => { assert.ok(warned); assert.equal(r.pendingCount, 1); assert.equal(r.unreadableQueueLines, 1); assert.equal(node(['--data-dir', cutData, '--format-pending']).trim().split('\n').length, 1); assert.ok(fs.readFileSync(path.join(cutData, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
       }
       ok('queueing the same ticket again keeps the later wording', () => { assert.equal(after.pendingCount, 1); assert.equal(JSON.parse(node(['--data-dir', hostileData, '--format-pending'])).title, 'Corrected wording'); });
@@ -1006,7 +1011,63 @@ try {
     ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });
     ok('rejects a bad date and a bad pattern', () => { bad('--date', '2026-02-31'); bad('--root', tmp, '--pattern', '([a-z'); });
     fs.writeFileSync(file, JSON.stringify([{ date: 'not-a-date', title: 'x' }]));
-    ok('rejects an entry file with a bad entry', () => bad('--format-entries', file));
+    ok('rejects an entry file with a bad entry', () => bad('--data-dir', data, '--format-entries', file));
+  }
+
+  /* ============================================================ files the script reads and writes */
+  section('files the script reads and writes');
+  {
+    // Every file the script reads or writes for Claude sits directly in the plugin's data folder.
+    const data = path.join(tmp, 'sec-data'); fs.mkdirSync(data);
+    // Files outside the folder that each command would read happily: entries for the entry commands, a page for the page commands.
+    const yesterdayLabel = (() => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const secretEntry = { date: yesterdayLabel, ticket: 'ACME-9', title: 'my-secret-value-123', type: 'bug' };
+    const outsideEntries = path.join(tmp, 'sec-entries.json');
+    fs.writeFileSync(outsideEntries, JSON.stringify([secretEntry]));
+    const outsidePage = path.join(tmp, 'sec-page.html');
+    fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
+    const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
+    for (const flag of ['--format-entries', '--queue-entries', '--standup', '--rebuild-page']) {
+      const isPage = flag === '--standup' || flag === '--rebuild-page';
+      const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
+      const elsewhere = isPage ? outsidePage : outsideEntries;
+      ok(`${flag} reads no file outside the data folder, and prints nothing of it`, () => { const err = refused(['--data-dir', data, flag, elsewhere, ...extra]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
+      const inside = path.join(data, isPage ? 'inside-page.html' : 'inside.json');
+      fs.copyFileSync(elsewhere, inside);
+      ok(`${flag} needs the data folder`, () => assert.ok(refused([flag, inside, ...extra]) !== null));
+    }
+    const notJson = path.join(data, 'approved-bad.json');
+    fs.writeFileSync(notJson, 'my-secret-value-123 is not JSON');
+    ok('a file in the data folder that is not JSON is reported without quoting it', () => { const err = refused(['--data-dir', data, '--format-entries', notJson]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
+    const block = path.join(data, 'page-old.html');
+    fs.writeFileSync(block, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine({ date: '2026-12-03', ticket: 'ACME-1', title: 'kept' }) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
+    const keep = path.join(tmp, 'sec-keep.txt');
+    fs.writeFileSync(keep, 'precious');
+    ok('the rebuilt page is never written outside the data folder', () => { assert.ok(refused(['--data-dir', data, '--rebuild-page', block, '--out', keep]) !== null); assert.equal(fs.readFileSync(keep, 'utf8'), 'precious'); });
+    ok('nor over a file in it that is not a page', () => { fs.writeFileSync(path.join(data, 'config.json'), '{}\n'); assert.ok(refused(['--data-dir', data, '--rebuild-page', block, '--out', path.join(data, 'config.json')]) !== null); assert.equal(fs.readFileSync(path.join(data, 'config.json'), 'utf8'), '{}\n'); });
+    const built = JSON.parse(node(['--data-dir', data, '--rebuild-page', block, '--out', path.join(data, 'page-new.html')]));
+    ok('a page in the data folder is rebuilt into the data folder', () => { assert.equal(built.entries, 1); assert.ok(fs.readFileSync(path.join(data, 'page-new.html'), 'utf8').includes('"kept"')); });
+    if (!windows) {
+      fs.symlinkSync(outsideEntries, path.join(data, 'linked.json'));
+      ok('a link in the data folder to a file elsewhere is not followed', () => assert.ok(refused(['--data-dir', data, '--format-entries', path.join(data, 'linked.json')]) !== null));
+      fs.rmSync(path.join(data, 'config.json'));
+      node(['--data-dir', data, '--set', 'artifact=https://log.example/a']);
+      const mode = (f) => fs.statSync(path.join(data, f)).mode & 0o777;
+      fs.writeFileSync(path.join(data, 'note-draft.txt'), 'a note');
+      node(['--data-dir', data, '--add-note', path.join(data, 'note-draft.txt'), '--no-git']);
+      // Checked before any other run, as every run tightens the files it finds.
+      ok('the notes file is created readable by its owner only', () => assert.equal(mode('notes.jsonl').toString(8), '600'));
+      fs.writeFileSync(path.join(data, 'approved-q.json'), JSON.stringify([{ date: '2026-12-03', title: 'queued' }]));
+      node(['--data-dir', data, '--queue-entries', path.join(data, 'approved-q.json')]);
+      ok('settings, queue, notes and the rebuilt page are readable by their owner only', () => { for (const f of ['config.json', 'pending.jsonl', 'notes.jsonl', 'page-new.html']) assert.equal(mode(f).toString(8), '600', f); });
+      fs.chmodSync(path.join(data, 'notes.jsonl'), 0o644);
+      fs.chmodSync(path.join(data, 'pending.jsonl'), 0o644);
+      digest(path.join(tmp, 'none'), '--data-dir', data);
+      ok('files left readable by an older version are tightened on the next run', () => { assert.equal(mode('notes.jsonl').toString(8), '600'); assert.equal(mode('pending.jsonl').toString(8), '600'); });
+    }
+    const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+    const changelog = fs.readFileSync(path.join(here, '..', 'CHANGELOG.md'), 'utf8');
+    ok('the plugin has a version, and it is the newest entry in the changelog', () => { assert.match(manifest.version, /^\d+\.\d+\.\d+$/); assert.equal((/^## (\S+)/m.exec(changelog) || [])[1], manifest.version); });
   }
 
   /* ============================================================ ticket ids and branch names */
@@ -1077,6 +1138,12 @@ try {
   keeps('The Authorization: header is missing on the retry');
   keeps('docker run -u 1000:1000 node:22 npm test');
   keeps('the token: it expires after 15 minutes');
+  hides('the staging password is hunter22, keep it safe', 'hunter22');
+  hides('Rotated it, the new token was Xk92mLq0vB', 'Xk92mLq0vB');
+  hides('the api key is "sk9-Q4Lm2Pr7"', 'sk9-Q4Lm2Pr7');
+  keeps('the password is wrong on the staging server');
+  keeps('the token was expired after 15 minutes');
+  keeps('the secret is to cache the lookup');
   keeps('bypass=enabled for the compass: north setting');
   keeps('tokens: 12000 used by the tokenizer');
   keeps('Fix the VAT export for ACME-7244 in export.js');

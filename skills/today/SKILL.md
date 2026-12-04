@@ -232,7 +232,7 @@ entries as a JSON array in the file named for the day,
 that day left one. Then get the lines to insert:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>.json"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>.json"
 ```
 
 It prints one line per entry, escaped so that the text cannot break the page.
@@ -315,7 +315,8 @@ To update:
 
 1. Find the page's data block: the `<script>` element with the id
    `worklog-data`, from its opening tag to its closing `</script>`. Save that
-   element alone, with your file-writing tool, to a file. The rest of the old
+   element alone, with your file-writing tool, to
+   `${CLAUDE_PLUGIN_DATA}/page-old.html`. The rest of the old
    page is not needed, since the new page comes from the bundled template.
    Copy every line of the block exactly: never retype, reword or leave out
    one. A page of the very first format has no such element: save the whole
@@ -323,7 +324,7 @@ To update:
 2. Rebuild it on the bundled template:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --rebuild-page <saved file> --out <new file>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old.html" --out "${CLAUDE_PLUGIN_DATA}/page-new.html"
    ```
 
    It reports `linesIn`, `entries`, `unreadableLines`, `changedLines` and
@@ -336,8 +337,10 @@ To update:
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
-3. Publish the new file to the same artifact, then read it back and confirm
-   the entry count.
+3. Publish `page-new.html` to the same artifact, then read it back and
+   confirm the entry count. Then delete `page-old.html` and `page-new.html`:
+   they are working files. The script reads and writes only files directly
+   in the plugin's data folder, and refuses any other path.
 
 Never rebuild a page by hand.
 
