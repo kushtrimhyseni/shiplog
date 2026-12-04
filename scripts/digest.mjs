@@ -704,9 +704,16 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
 
 /* ---------------------------------------------------------------- git */
 
-const gitState = { missing: false, timeouts: 0 };
+const gitState = { missing: false, timeouts: 0, reflogCut: false };
 // Settings a repository's own config could use to run a program during a read-only command are switched off.
-const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'core.pager=cat', '-c', 'protocol.ext.allow=never'];
+// log.mailmap is off because a repository can point it at a file that never ends. safe.bareRepository stops git
+// from adopting a folder that merely looks like a repository inside a checkout, config and all.
+const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'core.pager=cat', '-c', 'protocol.ext.allow=never',
+  '-c', 'log.mailmap=false', '-c', 'safe.bareRepository=explicit'];
+// git is started from this script's own folder, never from the project: on Windows a program is looked for in
+// the current folder before the PATH, and the project is not a place to run programs from. Every call names
+// its repository with -C.
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 // A repository set up as a partial clone makes git fetch missing objects on demand, which would run the
 // transport commands named in that repository's config. Fetching is switched off twice over: newer git obeys
 // GIT_NO_LAZY_FETCH, and GIT_ALLOW_PROTOCOL with no real protocol in it stops every transport on older git.
@@ -721,8 +728,8 @@ function git(cwd, args) {
   if (gitState.missing) return null;
   try {
     return execFileSync('git', [...GIT_SAFE, '-C', cwd, ...args], {
-      encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024
-    }).replace(/\s+$/, '');
+      encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024, cwd: SCRIPT_DIR
+    }).trimEnd();   // not a pattern: output can hold a very long run of spaces
   } catch (e) {
     if (e && e.code === 'ENOENT') gitState.missing = true;
     else if (e && (e.killed || e.code === 'ETIMEDOUT')) gitState.timeouts++;
@@ -750,33 +757,75 @@ function repoRoot(cwd) {
 const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
 
 /** Reflog of a ref, oldest first: [{hash, time, message}]. The reflog records what was done on this machine. */
+const REFLOG_LINES = 3000;
 function reflog(root, ref) {
-  const raw = git(root, ['log', '-g', '--date=iso-strict', '--format=%H%x09%gd%x09%gs', '-n', '3000', ref, '--']);
+  const raw = git(root, ['log', '-g', '--date=iso-strict', '--format=%H%x09%gd%x09%at%x09%gs', '-n', String(REFLOG_LINES), ref, '--']);
   if (raw === null) return null;
   const out = [];
   for (const line of raw.split('\n')) {
     if (!line) continue;
-    const [hash, selector, ...rest] = line.split('\t');
+    const [hash, selector, authored, ...rest] = line.split('\t');
+    if (!/^[0-9a-f]{40,64}$/.test(hash)) continue;
     const m = /@\{([^}]+)\}$/.exec(selector || '');
     const time = m ? new Date(m[1]) : null;
     if (!time || Number.isNaN(time.getTime())) continue;
-    out.push({ hash, time, message: rest.join('\t') });
+    // authored: when the commit was first written. It survives a rebase, a squash and a reworded message.
+    out.push({ hash, time, authored: /^\d+$/.test(authored) ? Number(authored) : null, message: rest.join('\t') });
   }
-  return out.reverse();
+  out.reverse();
+  // Only the newest lines were read. If they do not reach back past the day, earlier work may be missing.
+  out.cut = out.length >= REFLOG_LINES;
+  return out;
 }
 
 /** Commits made today, taken from an oldest-first reflog. `onBranch(i)` says whether entry i counts. */
 function ownCommits(entries, day, onBranch) {
   const picked = [];
   entries.forEach((e, i) => {
+    // What was done after the day asked for has no say in it: an amend made today leaves yesterday's commit in yesterday.
+    if (e.time >= day.end) return;
     const m = OWN_WORK.exec(e.message);
     if (!m || !onBranch(i)) return;
     // An amend replaces the commit made just before it.
     if (m[1] === 'commit (amend)' && picked.length && picked[picked.length - 1].index === i - 1) picked.pop();
-    picked.push({ index: i, hash: e.hash, time: e.time, subject: e.message.slice(m[0].length) });
+    picked.push({ index: i, hash: e.hash, time: e.time, authored: e.authored, subject: e.message.slice(m[0].length) });
   });
-  return picked.filter((c) => c.time >= day.start && c.time < day.end);
+  if (entries.cut && entries.length && entries[0].time >= day.start) gitState.reflogCut = true;
+  return picked.filter((c) => c.time >= day.start);
 }
+
+/**
+ * The commits of a list that are still part of a branch. A commit counts as itself, or as the commit the branch
+ * now holds with the same author time: that is what a rebase, a squash or a reworded message leaves behind,
+ * and the branch's own commit is the one listed. A commit that was reset away matches nothing.
+ */
+function stillOnBranch(root, ref, commits) {
+  const byAuthored = new Map();
+  for (const line of (git(root, ['log', ref, '--format=%H%x09%at%x09%s', '-n', '300', '--']) || '').split('\n')) {
+    const [hash, authored, ...rest] = line.split('\t');
+    if (!/^[0-9a-f]{40,64}$/.test(hash) || !/^\d+$/.test(authored)) continue;
+    if (!byAuthored.has(Number(authored))) byAuthored.set(Number(authored), []);
+    byAuthored.get(Number(authored)).push({ hash, subject: rest.join('\t') });
+  }
+  const kept = [], seen = new Set();
+  for (const c of commits) {
+    let now = null;
+    if (gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref])) now = c;
+    else if (c.authored !== null) {
+      // A commit this one was built on is not a rewrite of it, even when both were written in the same second.
+      const same = (byAuthored.get(c.authored) || []).filter((b) => !gitOk(root, ['merge-base', '--is-ancestor', b.hash, c.hash]));
+      const match = same.find((b) => b.subject === c.subject) || same[0];
+      if (match) now = { ...c, hash: match.hash, subject: match.subject };
+    }
+    if (!now || seen.has(now.hash)) continue;
+    seen.add(now.hash);
+    kept.push(now);
+  }
+  return kept;
+}
+
+/** Whether any local or remote-tracking branch still holds a commit. */
+const heldSomewhere = (root, hash) => !!git(root, ['for-each-ref', '--count=1', '--contains', hash, '--format=%(refname)', 'refs/heads', 'refs/remotes']);
 
 function commitsFromHead(root, branch, day) {
   const h = headHistory(root);
@@ -792,8 +841,17 @@ function headHistory(root) {
   const first = entries.find((e) => /^checkout: moving from \S+ to /.test(e.message));
   let cur = first ? /^checkout: moving from (\S+) to /.exec(first.message)[1] : null;
   entries.forEach((e, i) => {
-    const m = /^checkout: moving from \S+ to (\S+)$/.exec(e.message);
-    if (m) cur = m[1];
+    const moved = /^checkout: moving from \S+ to (\S+)$/.exec(e.message);
+    // "git rebase main topic" ends on topic without a checkout line of its own.
+    const rebased = /^rebase[^:]*: returning to refs\/heads\/(\S+)$/.exec(e.message) || /^rebase: checkout (\S+)$/.exec(e.message);
+    const renamed = /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\/(\S+)$/.exec(e.message);
+    if (moved) cur = moved[1];
+    else if (rebased) cur = rebased[1];
+    else if (renamed) {
+      // The branch is the same branch under a new name: what was done under the old name belongs to it.
+      for (let k = 0; k < i; k++) if (current[k] === renamed[1]) current[k] = renamed[2];
+      if (cur === renamed[1]) cur = renamed[2];
+    }
     current[i] = cur;
   });
   return { entries, current };
@@ -805,7 +863,11 @@ function movedHere(root, branch, ref, day) {
   return ownCommits(h.entries, day, (i) => h.current[i] !== null && h.current[i] !== branch).slice(-30).filter((c) => {
     const from = h.current[c.index];
     if (!gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref])) return false;
-    return !safeBranch(from) || !gitOk(root, ['merge-base', '--is-ancestor', c.hash, 'refs/heads/' + from]);
+    if (!safeBranch(from)) return true;
+    // "Moved" means the other branch is still there and no longer has the commit. When that branch is gone it was
+    // merged here and deleted: the work is listed under its own name, not a second time under this one.
+    if (git(root, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + from]) === null) return false;
+    return !gitOk(root, ['merge-base', '--is-ancestor', c.hash, 'refs/heads/' + from]);
   });
 }
 
@@ -813,7 +875,10 @@ function movedHere(root, branch, ref, day) {
 function pushedState(root, ref) {
   const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
   if (!upstream) return false;
-  const ahead = git(root, ['rev-list', '--count', upstream + '..' + ref, '--']);
+  // The upstream is whatever the repository's config says. Only a remote-tracking ref is "pushed", and anything
+  // else, text shaped like an option included, never reaches git.
+  if (!/^refs\/remotes\/[^\s]+$/.test(upstream) || upstream.includes('..')) return null;
+  const ahead = git(root, ['rev-list', '--count', '--end-of-options', upstream + '..' + ref, '--']);
   return ahead === null ? null : ahead === '0';
 }
 
@@ -851,15 +916,9 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, clients, w
       const usable = safeBranch(name);
       const ref = usable ? 'refs/heads/' + name : null;
       const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
-      let kept;
-      if (exists) {
-        // Still part of the branch, as itself or, after a rebase, under the same subject.
-        const subjects = new Set((git(root, ['log', ref, '--format=%s', '-n', '300', '--']) || '').split('\n'));
-        kept = commits.slice(-30).filter((c) => gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref]) || subjects.has(c.subject));
-      } else {
-        // The branch is gone, or nothing was checked out by name. The work counts only if some branch still holds it.
-        kept = commits.slice(-30).filter((c) => !!git(root, ['for-each-ref', '--count=1', '--contains', c.hash, '--format=%(refname)', 'refs/heads', 'refs/remotes']));
-      }
+      // Still part of the branch. When the branch is gone, or nothing was checked out by name, the work counts
+      // only if some branch still holds it.
+      const kept = exists ? stillOnBranch(root, ref, commits.slice(-30)) : commits.slice(-30).filter((c) => heldSomewhere(root, c.hash));
       const seenSubjects = new Set();
       const list = [];
       for (const c of kept.slice().reverse()) {
@@ -868,8 +927,9 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, clients, w
         list.push({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
       }
       if (!list.length) continue;
-      // A name that is a commit id means the work was done with no branch checked out.
-      const branch = usable && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
+      // A commit id, a remote branch or a tag as the name means the work was done with no branch checked out.
+      const detachedAt = !exists && usable && (git(root, ['rev-parse', '--verify', '--quiet', 'refs/remotes/' + name]) !== null || git(root, ['rev-parse', '--verify', '--quiet', 'refs/tags/' + name]) !== null);
+      const branch = usable && !detachedAt && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       out.push({
@@ -906,10 +966,8 @@ function gitEvidence(root, branch, day) {
   if (exists) {
     const entries = reflog(root, ref);
     if (entries && entries.length) {
-      // A commit counts only while it is still part of the branch, as itself or, after a rebase, under the same subject.
-      const subjects = new Set((git(root, ['log', ref, '--format=%s', '-n', '300', '--']) || '').split('\n'));
-      const still = (c) => gitOk(root, ['merge-base', '--is-ancestor', c.hash, ref]) || subjects.has(c.subject);
-      commits = ownCommits(entries, day, () => true).slice(-60).filter(still);
+      // A commit counts only while it is still part of the branch.
+      commits = stillOnBranch(root, ref, ownCommits(entries, day, () => true).slice(-60));
       scope = 'branch-history';
       if (!commits.length) {
         // Work committed on another branch by mistake and then moved here: it is on this branch now and no longer on that one.
@@ -920,7 +978,11 @@ function gitEvidence(root, branch, day) {
   }
   if (commits === null && usable) {
     const fromHead = commitsFromHead(root, branch, day);
-    if (fromHead !== null) { commits = fromHead; scope = exists ? 'checkout-history' : 'checkout-history-branch-deleted'; }
+    if (fromHead !== null) {
+      // The branch is gone. Work that some branch still holds was merged; work nothing holds was thrown away with it.
+      commits = exists ? stillOnBranch(root, ref, fromHead.slice(-60)) : fromHead.slice(-30).filter((c) => heldSomewhere(root, c.hash));
+      scope = exists ? 'checkout-history' : 'checkout-history-branch-deleted';
+    }
   }
   if (commits === null && exists) {
     // No local history to go on (reflogs switched off): fall back to commits by this author that no other
@@ -1225,7 +1287,8 @@ async function main() {
       repoRoot(cwd);
     }
     const roots = [...new Set([...rootCache.values()].map((i) => i.root).filter(Boolean))];
-    const covered = new Set(built.filter((g) => g.git).map((g) => g.path + '\u0000' + (g.branch || '')));
+    // A session with no branch recorded accounts for nothing: commits made in that checkout are still looked for.
+    const covered = new Set(built.filter((g) => g.git && g.branch).map((g) => g.path + '\u0000' + g.branch));
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
     other = commitsOutsideSessions(roots, day, covered, listed, pattern, config.clients, warnings);
   }
