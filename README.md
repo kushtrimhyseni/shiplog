@@ -14,13 +14,14 @@ private Work Log artifact on claude.ai with a day-by-day log and charts.
 /shiplog:standup days mon wed fri   say once which days you have standups
 ```
 
-Each finished ticket becomes one entry:
+Each finished ticket becomes one row in the log. A row opens to show the
+problem, the fix and the reason, and the totals stay beside it:
 
-![One day in the log with two tickets, each showing the problem, the fix and the reason](docs/work-log-entries.png)
+![The Work Log page in its dark theme: a grid of daily activity, figures for the last 90 days, the log as a table with one ticket opened, and tickets by project and by type](docs/work-log-entries.png)
 
-The same page has a Stats tab:
+The page follows your system's light or dark setting:
 
-![The Stats tab of a Work Log page: totals, tickets per day, a daily activity grid, and tickets by project and by type](docs/work-log-stats.png)
+![The same Work Log page in its light theme](docs/work-log-stats.png)
 
 Both pictures show invented sample data. Your own page starts empty.
 
@@ -117,7 +118,8 @@ into a folder with another name, or on another machine, is still one project.
 A repository with no remote is named after its folder. Only the name is used:
 the address itself, which can hold a user name or a token, is never passed on.
 
-The Work Log has a project filter and a chart by project. "Copy as text"
+The Work Log has a project filter and a chart by project. The first three
+projects in your log each get a marker of their own beside their name. "Copy as text"
 copies what the filters show, so a copy made with one project selected holds
 only that project's entries.
 
