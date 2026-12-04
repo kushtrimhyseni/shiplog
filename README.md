@@ -41,6 +41,18 @@ evidence:
   last 30 days. They are offered separately and logged only if you say so.
 - Work on `main`, or on a branch with no id, is offered with a question about
   its ticket.
+
+## Clients
+
+If you work for an employer and for clients of your own, the plugin asks once
+per repository who the work is for and remembers the answer. You can also give
+a rule for a whole folder, such as everything under `~/work`. Each entry then
+carries its client, and the Work Log gets a client filter and a chart by
+client. "Copy as text" copies what the filters show, so a copy made with one
+client selected holds only that client's entries.
+
+The page itself holds every client's entries. Share a filtered copy, not the
+page.
 - If git is missing, or a folder no longer exists, the plugin says so. It does
   not report that as "nothing was committed".
 
@@ -163,6 +175,10 @@ node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/
 | `artifact` | Address of your Work Log artifact |
 | `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ALPHA-1234`. The first capture group is used if there is one |
 | `recordSessionTime` | `true` to fill `hours` from session activity |
+
+Client rules are kept in the same settings file. Set one with
+`--client "<folder>=<name>"`; use `-` as the name for "no client" and an empty
+name to remove the rule.
 
 ## Development
 

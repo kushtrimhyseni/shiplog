@@ -29,7 +29,7 @@ The output is one JSON object:
   and tell the user to run the script with `--inspect`.
 - `pending`: entries approved on an earlier run that could not be posted.
 - `groups`: one item per repository and branch touched that day, with the
-  ticket id found in the branch name, the user's prompts (truncated and
+  `client` recorded for its folder, the ticket id found in the branch name, the user's prompts (truncated and
   redacted), Claude's closing notes, files edited, git commands run, and
   `git.commits`.
 - `otherCommits`: branches with commits made that day on this machine but no
@@ -85,6 +85,35 @@ where:
 
 Show the guess and let the user confirm, correct or answer "none".
 
+### Clients
+
+The user may work for several clients, or for an employer and for clients of
+their own, and filters the Work Log by client. Each group and each item in
+`otherCommits` has a `client`:
+
+- a name: the work is for that client. Use it.
+- `""`: the user has said this work is for no client. Leave `client` out.
+- `null`: nobody has been asked yet.
+
+For every finished group, and every `otherCommits` item the user picks, where
+`client` is null, ask who the work is for. Put this in the same single question
+as the tickets, one line per repository, not per branch. Offer the names in
+`config.clients`, a new name, or "no client". Use the name exactly as the user
+gives it, so that one client is not logged under two spellings.
+
+Save each answer so that it is not asked again, using the group's `path`:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --client "<path>=<name>"
+```
+
+Use `-` as the name for "no client". If the user says that everything under a
+folder is for one client, save that folder instead of each repository: a rule
+covers every repository below it, and the closest rule wins. An empty name
+removes a rule.
+
+Never guess a client from a repository name, a ticket id or the conversation.
+
 ### Commits made outside sessions
 
 `otherCommits` lists work the user committed that day with no Claude Code
@@ -116,6 +145,7 @@ One entry per finished ticket, or per finished group when there is no ticket:
 | `date` | the digest's `date` |
 | `ticket` | the id, or `""`. Issue numbers are written as `#486` |
 | `repo` | the group's `repo`. When an entry combines several, the one with most of the work |
+| `client` | the client's name, as described under "Clients". Leave it out when there is none |
 | `title` | one short line naming the work |
 | `type` | `bug`, `feature`, `refactor`, `chore`, `review` or `other` |
 | `problem` | what was wrong, or what was asked for |
@@ -288,3 +318,7 @@ Saved with `--set key=value`. Offer these only when the user asks:
 - `ticketPattern`: a regular expression for ticket ids in branch names, for
   teams whose ids do not look like `ALPHA-1234`
 - `recordSessionTime`: `true` to fill `hours` from session activity
+
+Client rules are saved with `--client "<folder>=<name>"`, as described under
+"Clients". To change the client of entries that are already posted, post
+corrected entries: the page shows the later line for the same date and ticket.
