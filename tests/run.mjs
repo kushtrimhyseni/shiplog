@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, clientFor } from '../scripts/digest.mjs';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -487,11 +487,6 @@ try {
       // Names from a session file that are far too long.
       const big = digest(sessions('big-names', { '-bn/a.jsonl': [user(at(9, 0), path.join(tmp, 'p'.repeat(3000)), 'b'.repeat(40000), 'hello')] }), '--no-git');
       ok('an over-long branch or folder name cannot blow the output limit', () => { assert.ok(JSON.stringify(big).length <= 24000); assert.ok(big.groups[0].branch.length <= 200); });
-      const dataDir = path.join(tmp, 'slash-data');
-      node(['--data-dir', dataDir, '--client', path.join(tmp, 'some-folder') + '=Acme']);
-      const started = Date.now();
-      digest(sessions('slashes', { '-sl/a.jsonl': [user(at(9, 0), '/' + '/'.repeat(100000), '', 'hello')] }), '--no-git', '--data-dir', dataDir);
-      ok('a folder name made of slashes does not stall the client lookup', () => assert.ok(Date.now() - started < 5000, 'took ' + (Date.now() - started) + ' ms'));
     }
   }
 
@@ -568,72 +563,47 @@ try {
     ok('when they are cut to short lines, each line still names the repository, the branch and the count', () => { assert.ok(fittedMany.otherCommitsNote); assert.equal(fittedMany.otherCommits.length, 8); assert.ok(fittedMany.otherCommits.every((o) => typeof o === 'string' && /^r\d @ feature\/x+.*: 5 commit\(s\), committed$/.test(o))); });
   }
 
-  /* ============================================================ clients */
-  section('clients');
+  /* ============================================================ projects */
+  section('projects');
   {
-    const dataDir = path.join(tmp, 'client-data');
-    const shop = makeRepo('clients/work/shop'), side = makeRepo('clients/work/side'), byHand = makeRepo('clients/work/byhand');
-    const app = makeRepo('clients/free/app'), toy = makeRepo('clients/own/toy'), thing = makeRepo('clients/new/thing');
-    const base = path.join(tmp, 'repos', 'clients');
-    const save = (...pairs) => JSON.parse(node(['--data-dir', dataDir, ...pairs.flatMap((p) => ['--client', p])]));
-    save(path.join(base, 'work') + '=StarLabs', side + '=Side Client', app + '=  Client X\n', path.join(base, 'own') + '=-');
-    const root = sessions('clients', {
-      '-1/a.jsonl': [user(at(9, 0), shop, 'main', 'one')],
-      '-2/a.jsonl': [user(at(9, 5), side, 'main', 'two')],
-      '-3/a.jsonl': [user(at(9, 10), app, 'main', 'three')],
-      '-4/a.jsonl': [user(at(9, 15), toy, 'main', 'four')],
-      '-5/a.jsonl': [user(at(9, 20), thing, 'main', 'five')],
-      '-6/a.jsonl': [user(yesterday(15, 0), byHand, 'main', 'an older session')]
+    // The project is the repository's name on GitHub or GitLab, whatever the folder it was cloned into is called.
+    const project = (folder, url) => { const r = makeRepo(folder); if (url) sh(r, 'remote', 'add', 'origin', url); commit(r, 'work in ' + folder); return r; };
+    const web = project('projects/web', 'https://deploy:ghp_notarealtoken123@github.com/acme/AutoZulu.git');
+    const api = project('projects/api', 'git@gitlab.com:group/sub/DryTripping.git');
+    const ssh = project('projects/billing', 'ssh://git@gitlab.example:2222/team/billing-api/');
+    const local = project('projects/plain', null);
+    const odd = project('projects/odd', 'https://code.example/team/name with spaces');
+    const two = project('projects/two', null);
+    sh(two, 'remote', 'add', 'upstream', 'https://github.com/other/Upstream.git');
+    sh(two, 'remote', 'add', 'mine', 'https://github.com/me/Fork.git');
+    const root = sessions('projects', {
+      '-1/a.jsonl': [user(at(9, 0), web, 'main', 'one')],
+      '-2/a.jsonl': [user(at(9, 1), api, 'main', 'two')],
+      '-3/a.jsonl': [user(at(9, 2), ssh, 'main', 'three')],
+      '-4/a.jsonl': [user(at(9, 3), local, 'main', 'four')],
+      '-5/a.jsonl': [user(at(9, 4), odd, 'main', 'five')],
+      '-6/a.jsonl': [user(at(9, 5), two, 'main', 'six')]
     });
-    const d = digest(root, '--data-dir', dataDir);
-    ok('a folder rule covers every repository under it', () => assert.equal(group(d, 'shop').client, 'StarLabs'));
-    ok('the closest rule wins', () => assert.equal(group(d, 'side').client, 'Side Client'));
-    ok('a name is tidied before it is saved', () => assert.equal(group(d, 'app').client, 'Client X'));
-    ok('work marked as for no client is told apart from work nobody was asked about', () => { assert.equal(group(d, 'toy').client, ''); assert.equal(group(d, 'thing').client, null); });
-    ok('commits made outside a session carry the client too', () => assert.equal(d.otherCommits.find((o) => o.repo === 'byhand').client, 'StarLabs'));
-    ok('the known names are listed once each', () => assert.deepEqual(d.config.clients, ['Client X', 'Side Client', 'StarLabs']));
-    save(app + '=');
-    ok('a rule can be forgotten', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'app').client, null));
-    node(['--data-dir', dataDir, '--set', 'recordSessionTime=true']);
-    ok('other settings leave the client rules alone', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'shop').client, 'StarLabs'));
-    ok('a folder must be given in full', () => assert.throws(() => node(['--data-dir', dataDir, '--client', 'work=StarLabs'])));
-    {
-      // A folder that is not a repository, reached through a link: the rule saved from the printed path must apply to it.
-      const realNotes = path.join(tmp, 'real-notes'), linkNotes = path.join(tmp, 'notes-link');
-      fs.mkdirSync(realNotes); fs.symlinkSync(realNotes, linkNotes, 'junction');
-      const nroot = sessions('linked-notes', { '-ln/a.jsonl': [user(at(9, 0), linkNotes, '', 'hello')] });
-      const ndata = path.join(tmp, 'client-data-4');
-      const printed = digest(nroot, '--data-dir', ndata).groups[0].path;
-      node(['--data-dir', ndata, '--client', printed + '=Acme']);
-      ok('a rule saved from the printed path applies to a folder reached through a link', () => assert.equal(digest(nroot, '--data-dir', ndata).groups[0].client, 'Acme'));
-    }
-    {
-      // A settings file that is not valid JSON.
-      const broken = path.join(tmp, 'broken-data');
-      fs.mkdirSync(broken);
-      const text = '{\n  "artifact": "https://log.example/my-log",\n  "clients": { "/srv/work": "StarLabs" },\n}\n';
-      fs.writeFileSync(path.join(broken, 'config.json'), text);
-      const d = digest(path.join(tmp, 'none'), '--data-dir', broken);
-      ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
-      ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--client', path.join(tmp, 'x') + '=Acme'])); assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=true'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
-    }
-    {
-      const odd = path.join(tmp, 'odd=folder', 'repo');
-      ok('a pair with more than one = is refused unless the folder is really there', () => assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain'])));
-      fs.mkdirSync(odd, { recursive: true });
-      const saved = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-2'), '--client', odd + '=Plain', '--client', '~/shiplog-test-no-such-folder=Home Rule'])).config.clients;
-      ok('a folder with = in its name keeps its whole name', () => assert.equal(clientFor(odd, saved), 'Plain'));
-      ok('~ stands for the home folder', () => assert.equal(clientFor(path.join(os.homedir(), 'shiplog-test-no-such-folder', 'x'), saved), 'Home Rule'));
-      const rules = path.join(tmp, 'rules.json');
-      const tricky = 'A=B "Ca$h" & Sons `x` $(y)';
-      fs.writeFileSync(rules, JSON.stringify([{ folder: path.join(tmp, 'rule$(touch nope)=folder'), client: tricky }, { folder: thing, client: '-' }]));
-      const fromFile = JSON.parse(node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])).config.clients;
-      ok('rules from a file keep any name and any folder exactly', () => { assert.equal(clientFor(path.join(tmp, 'rule$(touch nope)=folder', 'sub'), fromFile), tricky); assert.equal(clientFor(thing, fromFile), ''); });
-      fs.writeFileSync(rules, JSON.stringify([{ folder: 'relative', client: 'x' }]));
-      ok('a rule file with a bad rule is refused', () => { assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); fs.writeFileSync(rules, '[{"folder": 5}]'); assert.throws(() => node(['--data-dir', path.join(tmp, 'client-data-3'), '--client-rules', rules])); });
-    }
-    ok('a folder name that only starts the same is not a match', () => { assert.equal(clientFor('/srv/workshop/api', { '/srv/work': 'A' }), null); assert.equal(clientFor('/srv/work/api', { '/srv/work': 'A' }), 'A'); assert.equal(clientFor('/srv/work', { '/srv/work/': 'A' }), 'A'); });
-    ok('an entry keeps its client, in a fixed place', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: '  StarLabs \n', repo: 'r' }); assert.equal(e.client, 'StarLabs'); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'client', 'title', 'type']); assert.ok(pageLine(e).includes('"client":"StarLabs"')); });
+    const d = digest(root);
+    const repos = d.groups.map((g) => g.repo).sort();
+    ok('a repository is named as its host names it, not after its folder', () => assert.deepEqual(repos, ['AutoZulu', 'DryTripping', 'billing-api', 'odd', 'plain', 'two']));
+    ok('the remote address, and anything in it, is never printed', () => { const out = JSON.stringify(d); assert.ok(!out.includes('ghp_notarealtoken123')); assert.ok(!out.includes('github.com/acme')); assert.ok(!out.includes('gitlab.com:group')); });
+    ok('with git checks off, the folder name is used', () => assert.ok(digest(root, '--no-git').groups.some((g) => g.repo === 'web')));
+    const byHand = project('projects/byhand', 'https://github.com/acme/Shiplog-Site.git');
+    const later = digest(sessions('projects-later', { '-7/a.jsonl': [user(yesterday(15, 0), byHand, 'main', 'old')] }));
+    ok('commits made outside a session carry the same name', () => assert.ok(later.otherCommits.some((o) => o.repo === 'Shiplog-Site')));
+    ok('an entry has no client field any more', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: 'StarLabs', repo: 'r' }); assert.equal(e.client, undefined); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'title', 'type']); });
+    ok('the --client setting is gone', () => assert.throws(() => node(['--data-dir', path.join(tmp, 'no-clients'), '--client', web + '=Acme'])));
+  }
+  {
+    // A settings file that is not valid JSON.
+    const broken = path.join(tmp, 'broken-data');
+    fs.mkdirSync(broken);
+    const text = '{\n  "artifact": "https://log.example/my-log",\n  "recordSessionTime": true,\n}\n';
+    fs.writeFileSync(path.join(broken, 'config.json'), text);
+    const d = digest(path.join(tmp, 'none'), '--data-dir', broken);
+    ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
+    ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=false'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
   }
 
   /* ============================================================ order, size, format */
@@ -752,7 +722,7 @@ try {
       ok('a rebuild says which entries it had to shorten', () => assert.deepEqual(rebuildPage(long, page).changed, [3]));
     }
     ok('text is never cut through a character', () => { const t = cleanEntry({ date: '2026-12-03', title: 't'.repeat(199) + '\ud83d\ude00' }).title; assert.equal(t.length, 199); });
-    ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', client: 'Acme\u200b', ticket: 'ALPHA-1\u200b', repo: 'x\u202e' }); assert.equal(e.client, 'Acme'); assert.equal(e.ticket, 'ALPHA-1'); assert.equal(e.repo, 'x'); });
+    ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', ticket: 'ALPHA-1\u200b', repo: 'x\u202e' }); assert.equal(e.ticket, 'ALPHA-1'); assert.equal(e.repo, 'x'); });
 
     // Entry text with comment-like characters must survive a rebuild untouched.
     const globs = [

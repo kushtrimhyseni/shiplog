@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="7">
+<meta name="worklog-template" content="8">
 <title>Work Log</title>
 <style>
 /* Layout idea: a ledger. One filter row, a strip of figures, then two views (Log, Stats) of the same slice. */
@@ -157,7 +157,6 @@ input.field::placeholder { color: var(--ink-2); }
 .e-title { font-weight: 600; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .pill { font-size: 12px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
 .e-repo { font-family: var(--mono); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; min-width: 0; }
-.e-client { font-size: 12px; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; min-width: 0; }
 .e-hours { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .e-body { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; margin: 0; }
 .e-body dt { font-size: 12.5px; color: var(--ink-2); padding-top: 2px; }
@@ -245,8 +244,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 # lines with: node scripts/digest.mjs --format-entries FILE
 #
 # Fields: date (YYYY-MM-DD, the day the work was finished), ticket ("" when
-# there is none), repo (the repository folder name), client (who the work
-# was for, optional), title, type (bug |
+# there is none), repo (the repository's name on GitHub or GitLab, or its
+# folder name; it names the project), title, type (bug |
 # feature | refactor | chore | review | other), problem, fix, why, hours
 # (optional: time the user stated, or session time when hoursSource is
 # "session"; never an estimate).
@@ -273,7 +272,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       <button type="button" data-v="365">12 months</button>
       <button type="button" data-v="all">All time</button>
     </div>
-    <select class="field" id="f-client" aria-label="Client" hidden></select>
     <select class="field" id="f-project" aria-label="Project"></select>
     <select class="field" id="f-type" aria-label="Type"></select>
     <div class="seg" role="group" aria-label="Measure" id="f-metric" hidden>
@@ -311,10 +309,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
         <div class="scroll-x" id="heat-scroll"><div class="chart heat" id="heat" tabindex="0" role="group"></div></div>
         <div class="legend" id="heat-legend"></div>
         <details class="tbl" id="heat-tbl"><summary>Show as table</summary><div class="tscroll"></div></details>
-      </section>
-      <section class="card wide" id="client-card" hidden>
-        <h2 id="client-title">By client</h2>
-        <div class="rank" id="client"></div>
       </section>
       <section class="card">
         <h2 id="proj-title">By project</h2>
@@ -374,11 +368,10 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var h = Number(r.hours);
     return {
       date: d, key: keyOf(d), ticket: ticket,
-      /* A ticket's letters name the project (ALPHA-7244). Issue numbers such as #486 have none, so the repository does. */
       repo: str(r.repo),
-      /* The client is set by the person, per repository. Entries without one are grouped as "No client". */
-      client: str(r.client), clientKey: str(r.client) || 'No client',
-      project: pm ? pm[1].toUpperCase() : (str(r.repo) || (ticket ? 'Other' : 'No ticket')),
+      /* The repository names the project. An entry logged without one falls back to its ticket's letters
+         (ALPHA-7244), and one with neither is "No project". */
+      project: str(r.repo) || (pm ? pm[1].toUpperCase() : 'No project'),
       title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
       problem: str(r.problem), fix: str(r.fix), why: str(r.why),
       hours: (isFinite(h) && h > 0) ? h : null,
@@ -422,13 +415,12 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   if (future.length) PROBLEMS.push(future.length + (future.length === 1 ? ' entry is' : ' entries are') + ' dated in the future and left out, probably a typo: ' + future.slice(0, 3).join(', ') + (future.length > 3 ? ' and more' : '') + '.');
   var ALL = order.map(function (k) { return byKey[k]; });
   var HAS_HOURS = ALL.some(function (e) { return e.hours !== null; });
-  var HAS_CLIENTS = ALL.some(function (e) { return e.client; });
 
   var LATEST = ALL.reduce(function (m, e) { return e.date > m ? e.date : m; }, new Date(0));
   var EARLIEST = ALL.reduce(function (m, e) { return e.date < m ? e.date : m; }, TODAY);
   var END = LATEST > TODAY ? LATEST : TODAY;
 
-  var state = { range: '90', client: '', project: '', type: '', q: '', metric: 'tickets', shown: 40 };
+  var state = { range: '90', project: '', type: '', q: '', metric: 'tickets', shown: 40 };
 
   function bounds(range) {
     if (range === 'all') return { start: EARLIEST, end: END, days: dayDiff(EARLIEST, END) + 1 };
@@ -436,11 +428,10 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     return { start: addDays(END, -(n - 1)), end: END, days: n };
   }
   function matches(e) {
-    if (state.client && e.clientKey !== state.client) return false;
     if (state.project && e.project !== state.project) return false;
     if (state.type && e.type !== state.type) return false;
     if (state.q) {
-      var hay = (e.ticket + ' ' + e.client + ' ' + e.repo + ' ' + e.title + ' ' + e.problem + ' ' + e.fix + ' ' + e.why).toLowerCase();
+      var hay = (e.ticket + ' ' + e.repo + ' ' + e.title + ' ' + e.problem + ' ' + e.fix + ' ' + e.why).toLowerCase();
       var words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
       for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
     }
@@ -578,7 +569,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var h = el('div', 'e-head');
     if (e.ticket) h.appendChild(el('span', 'ticket', e.ticket));
     h.appendChild(el('span', 'e-title', e.title || '(no title)'));
-    if (e.client) h.appendChild(el('span', 'e-client', e.client));
     if (e.repo) h.appendChild(el('span', 'e-repo', e.repo));
     h.appendChild(el('span', 'pill', e.type));
     if (e.hours !== null) h.appendChild(el('span', 'e-hours', hnum(e.hours) + (e.session ? ' h in session' : ' h')));
@@ -623,7 +613,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       var reset = el('button', 'btn more', 'Show all entries');
       reset.type = 'button';
       reset.addEventListener('click', function () {
-        state.range = 'all'; state.client = ''; state.project = ''; state.type = ''; state.q = '';
+        state.range = 'all'; state.project = ''; state.type = ''; state.q = '';
         $('f-q').value = ''; syncControls(); render();
       });
       box.appendChild(reset);
@@ -845,7 +835,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     var max = rows[0].v, total = rows.reduce(function (t, r) { return t + r.v; }, 0);
     rows.forEach(function (r) { if (r.v > max) max = r.v; });
     rows.forEach(function (r) {
-      var name = el('div', 'name' + (mono && !r.other && r.name !== 'No ticket' ? ' mono' : ''), r.name);
+      var name = el('div', 'name' + (mono && !r.other && r.name !== 'No project' ? ' mono' : ''), r.name);
       var track = el('div', 'track');
       var fill = el('div', 'fill');
       fill.style.width = (r.v / max * 100) + '%';
@@ -876,7 +866,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   /* ---------- controls ---------- */
   function fillSelect(id, allLabel, values, labelOf) {
     var sel = $(id); clear(sel);
-    var o = el('option', null, allLabel); o.value = ''; sel.appendChild(o);     /* no value: a client or project may itself be called "all" */
+    var o = el('option', null, allLabel); o.value = ''; sel.appendChild(o);     /* no value: a project may itself be called "all" */
     values.forEach(function (v) { var x = el('option', null, labelOf ? labelOf(v) : v); x.value = v; sel.appendChild(x); });
   }
   function counts(field) {
@@ -887,19 +877,15 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function syncControls() {
     Array.prototype.forEach.call($('f-range').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.range)); });
     Array.prototype.forEach.call($('f-metric').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.metric)); });
-    $('f-client').value = state.client;
     $('f-project').value = state.project;
     $('f-type').value = state.type;
   }
   function initControls() {
-    fillSelect('f-client', 'All clients', counts('clientKey'));
-    $('f-client').hidden = !HAS_CLIENTS;
     fillSelect('f-project', 'All projects', counts('project'));
     fillSelect('f-type', 'All types', counts('type'), function (v) { return v.charAt(0).toUpperCase() + v.slice(1); });
     $('f-metric').hidden = !HAS_HOURS;
     $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; syncControls(); render(); });
     $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
-    $('f-client').addEventListener('change', function () { state.client = this.value; state.shown = 40; render(); });
     $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
     $('f-q').addEventListener('input', function () { state.q = this.value.trim(); state.shown = 40; render(); });
@@ -925,8 +911,8 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function copyText() {
     var btn = $('copy'), out = $('copy-out');
     var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
-    /* The copy holds what the filters show, so a copy made for one client carries only that client's entries. */
-    if (state.client) text = state.client + '\n\n' + text;
+    /* The copy holds what the filters show, so a copy made for one project carries only that project's entries. */
+    if (state.project) text = state.project + '\n\n' + text;
     function fallback() { out.value = text; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Select and copy below'; }
     try {
       navigator.clipboard.writeText(text).then(function () {
@@ -966,8 +952,6 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     else if (ALL.length) {
       renderTrend(b, list);
       renderHeat(b, list);
-      $('client-card').hidden = !HAS_CLIENTS;
-      if (HAS_CLIENTS) { $('client-title').textContent = noun() + ' by client'; renderRank('client', list, 'clientKey', false); }
       $('proj-title').textContent = noun() + ' by project';
       $('type-title').textContent = noun() + ' by type';
       renderRank('proj', list, 'project', true);

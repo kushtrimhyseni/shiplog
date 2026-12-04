@@ -6,15 +6,13 @@
  * compact, redacted JSON summary grouped by repository and branch. It has no
  * network code and never changes a repository: the only git commands it runs
  * are read-only (rev-parse, log, rev-list, for-each-ref, merge-base,
- * symbolic-ref, config --get).
+ * symbolic-ref, config --get, config --get-regexp).
  *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
  *                   [--root DIR] [--pattern REGEX] [--no-git]
  *   node digest.mjs --inspect [--date ...]          field names only, no content
  *   node digest.mjs --data-dir DIR --set key=value
- *   node digest.mjs --data-dir DIR --client FOLDER=NAME
- *   node digest.mjs --data-dir DIR --client-rules FILE
  *   node digest.mjs --format-entries FILE           print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries FILE
  *   node digest.mjs --data-dir DIR --format-pending
@@ -39,7 +37,7 @@ const OUTSIDE = { days: 30, folders: 40, branches: 8, commits: 5, subjectChars: 
 /* ---------------------------------------------------------------- args */
 
 function parseArgs(argv) {
-  const out = { date: 'today', git: true, inspect: false, set: [], client: [], queueClear: false };
+  const out = { date: 'today', git: true, inspect: false, set: [], queueClear: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -53,8 +51,6 @@ function parseArgs(argv) {
     else if (a === '--no-git') out.git = false;
     else if (a === '--inspect') out.inspect = true;
     else if (a === '--set') out.set.push(next());
-    else if (a === '--client') out.client.push(next());
-    else if (a === '--client-rules') out.clientRules = next();
     else if (a === '--format-entries') out.formatEntries = next();
     else if (a === '--queue-entries') out.queueEntries = next();
     else if (a === '--queue-clear') out.queueClear = true;
@@ -79,8 +75,6 @@ function printHelp() {
     '  --no-git                            skip the git checks',
     '  --inspect                           print field names found, no content',
     '  --set key=value                     save a config value and exit',
-    '  --client FOLDER=NAME                remember who the work in a folder is for and exit (NAME "-": no one, empty: forget)',
-    '  --client-rules FILE                 the same, read from a JSON array of {"folder": ..., "client": ...}, for names or folders with = or quotes',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
     '  --format-pending                    print one page-safe line per queued entry and exit',
@@ -88,7 +82,7 @@ function printHelp() {
     '  --template-version                  print the version of the bundled page template and exit',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
     '',
-    'FILE holds a JSON array of entries: date, ticket, repo, client, title, type, problem, fix, why, hours.',
+    'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
 }
@@ -147,89 +141,8 @@ function loadConfig(dataDir) {
   const out = {};
   if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
     for (const k of Object.keys(CONFIG_KEYS)) if (Object.hasOwn(cfg, k)) out[k] = cfg[k];
-    // clients: { folder: name }. An empty name records that the folder's work is for no client.
-    if (cfg.clients && typeof cfg.clients === 'object' && !Array.isArray(cfg.clients)) {
-      const clients = {};
-      for (const [folder, name] of Object.entries(cfg.clients)) if (folder && typeof name === 'string') clients[folder] = cleanName(name);
-      if (Object.keys(clients).length) out.clients = clients;
-    }
   }
   return out;
-}
-
-const cleanName = (text) => wholeChars(tidy(text), 80);
-
-/** A folder in one comparable spelling: forward slashes, no trailing slash, and lower case where the file system ignores case. */
-function folderKey(folder) {
-  let flat = String(folder).replace(/\\/g, '/').normalize('NFC');
-  let end = flat.length;
-  while (end > 1 && flat.charCodeAt(end - 1) === 47) end--;      // trailing slashes, without a pattern that slows on a long run
-  flat = flat.slice(0, end);
-  return process.platform === 'win32' || process.platform === 'darwin' ? flat.toLowerCase() : flat;
-}
-
-/**
- * Who the work in a folder is for: a name, '' when the user said it is for no client, or null when nothing
- * is recorded. The longest recorded folder that contains this one decides.
- */
-export function clientFor(folder, clients) {
-  if (!folder || !clients) return null;
-  // Rules are saved with links resolved, so a folder reached through a link is looked up under both names.
-  const targets = [folderKey(folder)];
-  try { const real = folderKey(fs.realpathSync.native(folder)); if (real !== targets[0]) targets.push(real); } catch { /* the folder is gone */ }
-  let best = null, bestLength = -1;
-  for (const [recorded, name] of Object.entries(clients)) {
-    const key = folderKey(recorded);
-    if (targets.some((t) => t === key || t.startsWith(key + '/')) && key.length > bestLength) { best = name; bestLength = key.length; }
-  }
-  return best;
-}
-
-/** FOLDER=NAME from the command line. The name is what follows the last "=", so a name cannot hold one: use --client-rules for that. */
-function saveClient(dataDir, pair) {
-  if (!dataDir) fail('--client needs --data-dir');
-  const eq = pair.lastIndexOf('=');
-  if (eq < 1) fail(`--client expects FOLDER=NAME, got "${pair}"`);
-  const folder = pair.slice(0, eq);
-  // With more than one "=" the split is a guess. It is trusted only when the folder it gives is really there.
-  if (folder.includes('=') && !fs.existsSync(folder.startsWith('~') ? path.join(os.homedir(), folder.slice(1)) : folder)) {
-    fail(`--client cannot tell the folder from the name in "${pair}": a name cannot hold "=". Use --client-rules with a file instead.`);
-  }
-  return saveClientRule(dataDir, folder, pair.slice(eq + 1));
-}
-
-/** Rules from a file: a JSON array of { folder, client }. Nothing in it passes through a shell. */
-function saveClientRules(dataDir, file) {
-  if (!dataDir) fail('--client-rules needs --data-dir');
-  let data;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Could not read client rules from ${file}: ${e.message}`); }
-  const list = Array.isArray(data) ? data : [data];
-  if (!list.length) fail(`${file} holds no client rules`);
-  let cfg;
-  list.forEach((rule, i) => {
-    if (!rule || typeof rule !== 'object' || typeof rule.folder !== 'string' || typeof rule.client !== 'string') fail(`Rule ${i + 1} in ${file} needs a "folder" and a "client", both text`);
-    cfg = saveClientRule(dataDir, rule.folder, rule.client);
-  });
-  return cfg;
-}
-
-function saveClientRule(dataDir, folderText, raw) {
-  let folder = String(folderText).trim();
-  if (folder === '~' || folder.startsWith('~/') || folder.startsWith('~\\')) folder = path.join(os.homedir(), folder.slice(1));
-  if (!path.isAbsolute(folder)) fail(`--client needs a full folder path, got "${folder}"`);
-  folder = path.resolve(folder);
-  // git names a repository with links resolved, so record the resolved folder when it exists.
-  try { folder = fs.realpathSync.native(folder); } catch { /* not on this machine: keep it as written */ }
-  const cfg = loadConfig(dataDir);
-  refuseDamagedConfig();
-  const clients = { ...(cfg.clients || {}) };
-  for (const existing of Object.keys(clients)) if (folderKey(existing) === folderKey(folder)) delete clients[existing];
-  if (raw.trim() === '-') clients[folder] = '';
-  else if (cleanName(raw)) clients[folder] = cleanName(raw);
-  if (Object.keys(clients).length) cfg.clients = clients; else delete cfg.clients;
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
-  return cfg;
 }
 
 function refuseDamagedConfig() {
@@ -264,8 +177,8 @@ function saveSetting(dataDir, pair) {
 /* ---------------------------------------------------------------- entries */
 
 const ENTRY_TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
-const ENTRY_TEXT = ['ticket', 'repo', 'client', 'title', 'problem', 'fix', 'why'];
-const TEXT_FIELDS = { ticket: 60, repo: 80, client: 80, title: 200, problem: 1200, fix: 1200, why: 1200 };
+const ENTRY_TEXT = ['ticket', 'repo', 'title', 'problem', 'fix', 'why'];
+const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fix: 1200, why: 1200 };
 
 /**
  * Text as it is stored: one line, with no control characters. Characters that cannot be seen, or that change
@@ -297,7 +210,7 @@ export function cleanEntry(obj) {
   if (obj.hours !== undefined && obj.hours !== null && obj.hours !== '' && Number.isFinite(h) && h > 0) out.hours = Math.round(h * 100) / 100;
   if (out.hours !== undefined && obj.hoursSource === 'session') out.hoursSource = 'session';
   const ordered = {};
-  for (const k of ['date', 'ticket', 'repo', 'client', 'title', 'type', 'problem', 'fix', 'why', 'hours', 'hoursSource']) if (out[k] !== undefined) ordered[k] = out[k];
+  for (const k of ['date', 'ticket', 'repo', 'title', 'type', 'problem', 'fix', 'why', 'hours', 'hoursSource']) if (out[k] !== undefined) ordered[k] = out[k];
   return ordered;
 }
 
@@ -851,6 +764,30 @@ function repoRoot(cwd) {
   return info;
 }
 
+/**
+ * The repository's name as its host knows it: the last part of the address of its "origin" remote, or of its
+ * only remote, such as DryTripping for git@github.com:acme/DryTripping.git. Only that name is kept: the
+ * address itself can hold a user name or a token, and is never printed. Without a usable remote, null.
+ */
+const remoteNames = new Map();
+function remoteName(root) {
+  if (remoteNames.has(root)) return remoteNames.get(root);
+  const urls = new Map();
+  for (const line of (git(root, ['config', '--get-regexp', '^remote\\..*\\.url$']) || '').split('\n')) {
+    const m = /^remote\.(.+)\.url\s+(.+)$/.exec(line);
+    if (m) urls.set(m[1], m[2].trim());
+  }
+  const url = urls.get('origin') ?? (urls.size === 1 ? [...urls.values()][0] : null);
+  let name = null;
+  if (url) {
+    const tail = url.replace(/[?#].*$/, '').split(/[/:\\]/).filter(Boolean).pop() || '';
+    const bare = tail.endsWith('.git') ? tail.slice(0, -4) : tail;
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(bare)) name = bare;
+  }
+  remoteNames.set(root, name);
+  return name;
+}
+
 const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
 
 /** Reflog of a ref, oldest first: [{hash, time, message}]. The reflog records what was done on this machine. */
@@ -986,7 +923,7 @@ function pushedState(root, ref) {
  * `covered` holds "root\0branch" for the branches the sessions already account for, `listed` the commits
  * already shown for them.
  */
-function commitsOutsideSessions(roots, day, covered, listed, pattern, clients, warnings) {
+function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) {
   const out = [];
   const started = Date.now();
   let looked = 0;
@@ -1031,13 +968,12 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, clients, w
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       out.push({
-        repo: cut(path.basename(root) || root, 120),
+        repo: remoteName(root) || cut(path.basename(root) || root, 120),
         path: cut(root, 400),
         branch,
         branchExists: exists,
         ticket: info.ticket,
         ticketGuess: info.guess || undefined,
-        client: clientFor(root, clients),
         evidence: pushed === true ? 'committed-and-pushed' : 'committed',
         commitCount: list.length,
         commits: list.slice(0, OUTSIDE.commits),
@@ -1184,12 +1120,13 @@ function buildGroups(rawGroups, day, opts, warnings) {
     const cmds = [...new Set(m.gitCommands)];
     const info = ticketInfo(m.branch, opts.pattern);
     const item = {
-      repo: cut(path.basename(m.cwd) || m.cwd, 120),
+      // The name the repository has on GitHub or GitLab, so that a project cloned into a folder of another
+      // name, on any machine, is still one project. Without a remote, the folder's name.
+      repo: (m.isRepo && opts.git && remoteName(m.cwd)) || cut(path.basename(m.cwd) || m.cwd, 120),
       path: cut(m.cwd, 400),
       branch: m.branch ? cut(m.branch, 200) : null,
       ticket: info.ticket,
       ticketGuess: info.guess || undefined,
-      client: clientFor(m.cwd, opts.clients),
       evidence: 'no-commits',
       sessions: m.sessions.size,
       firstSeen: hm(new Date(m.times[0])),
@@ -1318,11 +1255,9 @@ async function main() {
     process.stdout.write(readEntriesFile(args.formatEntries).map(pageLine).join('\n') + '\n');
     return;
   }
-  if (args.set.length || args.client.length || args.clientRules || args.queueEntries || args.queueClear) {
+  if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
-    for (const pair of args.client) cfg = saveClient(args.dataDir, pair);
-    if (args.clientRules) cfg = saveClientRules(args.dataDir, args.clientRules);
     let aside = 0;
     if (args.queueClear) {
       if (!args.dataDir) fail('--queue-clear needs --data-dir');
@@ -1344,7 +1279,7 @@ async function main() {
   const pattern = args.pattern || config.ticketPattern || '';
   if (pattern) checkPattern(pattern, 'The ticket pattern');
   const warnings = [], perItem = [];
-  if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON and was ignored, so no Work Log address or client rule is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
+  if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON and was ignored, so no Work Log address is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
 
   if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
 
@@ -1387,7 +1322,7 @@ async function main() {
   // push the warnings about the whole run out of the capped list.
   const pending = readPending(args.dataDir);
   if (pending.damaged.length) warnings.push(`${pending.damaged.length} line(s) of the queue of approved entries could not be read and are not offered here. They are still in pending.jsonl in the plugin's data folder.`);
-  const built = buildGroups(groups, day, { git: args.git, pattern, clients: config.clients }, perItem);
+  const built = buildGroups(groups, day, { git: args.git, pattern }, perItem);
 
   // Work committed without a Claude Code session that day: other branches of today's repositories, and
   // repositories that had a session in the last weeks.
@@ -1402,7 +1337,7 @@ async function main() {
     const roots = [...new Set([...rootCache.values()].map((i) => i.root).filter(Boolean))];
     const covered = built.covered;
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
-    other = commitsOutsideSessions(roots, day, covered, listed, pattern, config.clients, warnings);
+    other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings);
   }
   if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
   if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
@@ -1418,8 +1353,7 @@ async function main() {
     pendingCount: undefined,
     pendingNote: undefined,
     config: {
-      artifact: config.artifact || null, ticketPattern: pattern || null, recordSessionTime: config.recordSessionTime === true,
-      clients: [...new Set(Object.values(config.clients || {}).filter(Boolean))].sort()
+      artifact: config.artifact || null, ticketPattern: pattern || null, recordSessionTime: config.recordSessionTime === true
     },
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
     filesScanned: files.length,
@@ -1432,7 +1366,6 @@ async function main() {
       'git.commits lists commits made on that branch on this machine today, read from git\'s local history.',
       'otherCommits lists branches with commits made that day on this machine but no session that day, in repositories that had a session in the last ' + OUTSIDE.days + ' days.',
       'activeMinutes is time with session activity (gaps over 5 minutes are not counted). It is not time worked.',
-      'client is the name recorded for the folder with --client: a name, "" when the user said the work is for no client, or null when nothing is recorded.',
       'Text is truncated and passed through best-effort secret redaction. Review before posting.'
     ]
   };

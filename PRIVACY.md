@@ -17,7 +17,8 @@ When you run `/shiplog:today`, a script bundled with the plugin
 - the first lines of one session file per project used in the last 30 days, to
   learn which folders you have worked in
 - the git history of the repositories in those folders, using read-only git
-  commands
+  commands, and the address of each repository's remote, from which only the
+  repository's name is kept
 - its own settings file and its queue of approved entries
 
 The script has no network code. It does not read any other file.
@@ -38,7 +39,7 @@ conversation in the same way as any other command output:
   zone
 - for commits made without a session, in any repository used with Claude Code
   in the last 30 days: its folder path, the branch and the commit subjects
-- the client name you recorded for each folder
+- each repository's name as its remote names it, never the remote's address
 - entries you approved earlier that are still queued, and the address of your
   Work Log
 
@@ -51,19 +52,18 @@ agreement with Anthropic, not by this policy.
 
 ## What is stored, and where
 
-- **On your computer:** a settings file holding the address of your Work Log,
-  your preferences and the client names you gave for your folders, and a queue
+- **On your computer:** a settings file holding the address of your Work Log
+  and your preferences, and a queue
   of entries you approved that could not be posted yet, and, if a line of
   that queue was ever damaged, a file holding the damaged lines. While a run is in
-  progress there are also two working files, the day's approved entries and
-  the client rules being saved; the command deletes them when it has posted or
-  queued the entries, and a run that stops early can leave them behind. All of
+  progress there is also a working file holding the day's approved entries;
+  the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/` and
   are removed when you uninstall the plugin.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
-  share it. Each entry holds a date, a ticket id, a repository name, the
-  client's name if you gave one, a title, a type, short descriptions of the
+  share it. Each entry holds a date, a ticket id, a repository name, a
+  title, a type, short descriptions of the
   problem, the fix and the reason, and hours if you stated them or turned on
   `recordSessionTime`.
 
