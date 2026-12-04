@@ -16,12 +16,13 @@
  *   node digest.mjs --data-dir DIR --format-entries DIR/FILE   print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries FILE
  *   node digest.mjs --data-dir DIR --format-pending
+ *   node digest.mjs --data-dir DIR --queue-drop DIR/FILE   remove the queued entries in FILE, as they were shown
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
  *   node digest.mjs --data-dir DIR --rebuild-page DIR/PAGE.html --out DIR/NEW.html
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
- *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--seen N]
+ *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
  *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME] [--since YYYY-MM-DD] [--date ...]
  */
 import fs from 'node:fs';
@@ -29,6 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const IDLE_GAP_MS = 5 * 60 * 1000;      // a gap longer than this is not counted as active time
@@ -58,6 +60,7 @@ function parseArgs(argv) {
     else if (a === '--format-entries') out.formatEntries = next();
     else if (a === '--queue-entries') out.queueEntries = next();
     else if (a === '--queue-clear') out.queueClear = true;
+    else if (a === '--queue-drop') out.queueDrop = next();
     else if (a === '--format-pending') out.formatPending = true;
     else if (a === '--rebuild-page') out.rebuildPage = next();
     else if (a === '--out') out.out = next();
@@ -65,7 +68,8 @@ function parseArgs(argv) {
     else if (a === '--add-note') out.addNote = next();
     else if (a === '--list-notes') out.listNotes = true;
     else if (a === '--clear-notes') out.clearNotes = next();
-    else if (a === '--seen') out.seen = next();
+    else if (a === '--ids') out.ids = next();
+    else if (a === '--seen') fail('--seen is no longer used: pass the ids of the notes that were shown, with --ids.');
     else if (a === '--standup') out.standup = next();
     else if (a === '--project') out.project = next();
     else if (a === '--since') out.since = next();
@@ -90,11 +94,12 @@ function printHelp() {
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
     '                                      FILE, PAGE and NEW (below) must be files directly in --data-dir',
     '  --format-pending                    print one page-safe line per queued entry and exit',
+    '  --queue-drop FILE                   remove from the queue the entries in FILE, exactly as they were queued, and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
     '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
-    '  --clear-notes DAY [--seen N]        remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only its first N',
+    '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
     '  --standup PAGE [--project NAME] [--since DAY]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
     '                                      last of the standupDays setting before --date (default today), or of the last logged day',
@@ -172,6 +177,8 @@ function dataFile(dataDir, file, flag, write = false) {
   let st = null;
   try { st = fs.lstatSync(full, { bigint: true }); } catch { if (!write) fail(`${flag}: ${file} does not exist.`); }
   if (st && !st.isFile()) fail(`${flag}: ${file} is not a plain file. Only plain files in the data folder are read or written.`);
+  // A second name for the same file could sit outside the folder.
+  if (st && st.nlink > 1n) fail(`${flag}: ${file} has another name on disk. Only plain files in the data folder are read or written.`);
   let parent;
   try { parent = fs.statSync(path.dirname(full), { bigint: true }); } catch { parent = null; }
   if (!parent || parent.dev !== folder.dev || parent.ino !== folder.ino) fail(`${flag}: ${file} must be a file directly in the data folder ${dataDir}.`);
@@ -375,6 +382,24 @@ const shiftDay = (label, n) => { const d = realDate(label); return ymd(new Date(
  * else it is the last day before today that has entries. Entries are read as the page reads them, so a later
  * line for the same work replaces the earlier one. Each is cut to what a standup line needs.
  */
+const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+/** An entry cut to what a standup line needs. */
+function standupLine(e) {
+  const o = { date: e.date, ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
+  if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
+  return o;
+}
+
+/**
+ * Entries approved for the page but still queued on this machine, for the same range and project as a standup.
+ * They are chosen here, from the whole queue, so that one project's standup never holds another's work.
+ */
+export function standupQueued(queued, s) {
+  const want = s.project ? s.project.toLowerCase() : null;
+  const list = queued.filter((e) => e.date < s.today && (s.from === null || e.date >= s.from) && (!want || projectOf(e).toLowerCase() === want));
+  return list.sort(byDate).slice(0, STANDUP.entries).map(standupLine);
+}
+
 export function standupFrom(html, today, project, { since = null, days = null } = {}) {
   const lines = dataLines(html);
   if (lines === null) throw new Error('This page has no Work Log data block');
@@ -400,11 +425,7 @@ export function standupFrom(html, today, project, { since = null, days = null } 
     }
   }
   // The page keeps entries in the order they were posted. A standup reads them day by day.
-  const day = before.filter((e) => from !== null && e.date >= from).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((e) => {
-    const o = { date: e.date, ticket: e.ticket, project: projectOf(e), title: clip(e.title, STANDUP.titleChars), type: e.type };
-    if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
-    return o;
-  });
+  const day = before.filter((e) => from !== null && e.date >= from).sort(byDate).map(standupLine);
   const out = { today, from, to, basis, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
   // A name that matches nothing on the whole page is a typing mistake, or not a project at all.
   if (want && ![...byKey.values()].some((e) => projectOf(e).toLowerCase() === want)) {
@@ -479,6 +500,20 @@ function setAsideDamaged(dataDir, damaged, name = 'pending-unreadable.txt') {
   ensureDir(dataDir);
   appendPrivate(path.join(dataDir, name), damaged.join('\n') + '\n');
   return damaged.length;
+}
+
+/**
+ * Remove from the queue the entries a run was shown and then posted or dropped. An entry is removed only when
+ * it is still queued exactly as it was shown: one queued in the meantime, or a newer wording of one, stays.
+ */
+function dropQueued(dataDir, entries) {
+  const done = new Set(entries.map((e) => JSON.stringify(e)));
+  const queued = readPending(dataDir);
+  const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
+  const aside = setAsideDamaged(dataDir, queued.damaged);
+  if (keep.length) writePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
+  return { dropped: queued.length - keep.length, count: keep.length, aside };
 }
 
 function queueEntries(dataDir, entries) {
@@ -606,7 +641,16 @@ function cleanNote(obj) {
   const text = wholeChars(tidy(obj.text ?? ''), NOTE.chars);
   if (!text) throw new Error('not a note');
   const repo = typeof obj.repo === 'string' && tidy(obj.repo) ? wholeChars(tidy(obj.repo), TEXT_FIELDS.repo) : null;
-  return { date: String(obj.date), time: /^\d\d:\d\d$/.test(obj.time) ? obj.time : '', text, repo };
+  const note = { date: String(obj.date), time: /^\d\d:\d\d$/.test(obj.time) ? obj.time : '', text, repo };
+  return { id: noteId(note), ...note };
+}
+
+/**
+ * A note's id comes from what it says and when, so it is the same on every reading, and notes stored by an
+ * earlier version have one too. Two notes that say the same at the same minute are one note.
+ */
+function noteId({ date, time, text, repo }) {
+  return createHash('sha256').update(JSON.stringify([date, time, text, repo])).digest('hex').slice(0, 12);
 }
 
 /** Notes in the order they were written. Lines that cannot be read are returned apart, as `damaged`. */
@@ -623,7 +667,7 @@ function readNotes(dataDir) {
   return out;
 }
 
-const dayNotes = (notes, label) => notes.filter((n) => n.date === label).map(({ time, text, repo }) => ({ time, text, repo }));
+const dayNotes = (notes, label) => notes.filter((n) => n.date === label).map(({ id, time, text, repo }) => ({ id, time, text, repo }));
 
 /** How many notes each other day still holds, oldest first, so that notes from a day never logged are not forgotten. */
 function notesOtherDays(notes, label) {
@@ -655,11 +699,13 @@ function addNote(dataDir, file, useGit) {
   try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
   const written = tidy(raw);
   const full = tidy(redact(raw));
-  if (!full) fail('The note is empty. Nothing was saved.');
+  // A note that is refused is not left behind in its draft either: the draft holds the text before redaction.
+  const refuse = (message) => { try { fs.rmSync(real); } catch { /* already gone */ } fail(message); };
+  if (!full) refuse('The note is empty. Nothing was saved.');
   const now = new Date();
   const date = ymd(now);
   const today = readNotes(dataDir).filter((n) => n.date === date).length;
-  if (today >= NOTE.perDay) fail(`${date} already has ${NOTE.perDay} notes, the most a day holds. Nothing was saved.`);
+  if (today >= NOTE.perDay) refuse(`${date} already has ${NOTE.perDay} notes, the most a day holds. Nothing was saved, and the draft was removed.`);
   let repo = null;
   if (useGit) {
     let cwd = null;
@@ -668,9 +714,11 @@ function addNote(dataDir, file, useGit) {
     if (info.root) repo = remoteName(info.root) || projectName(path.basename(info.root));
   }
   const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
-  appendPrivate(notesFile(dataDir), JSON.stringify(note) + '\n');
+  // A write cut short can leave the file ending in half a line. The new note starts on a line of its own, so
+  // only the broken line is unreadable.
+  appendPrivate(notesFile(dataDir), (endsMidLine(notesFile(dataDir)) ? '\n' : '') + JSON.stringify(note) + '\n');
   try { fs.rmSync(real); } catch { /* the note is saved either way */ }
-  const out = { ok: true, ...note, notesThatDay: today + 1 };
+  const out = { ok: true, id: noteId(note), ...note, notesThatDay: today + 1 };
   if (full.length > NOTE.chars) out.shortened = true;
   // Redaction also catches ordinary words now and then ("password: everyone was locked out"). The person is
   // told, so that a note that lost its meaning can be written again in other words.
@@ -678,14 +726,28 @@ function addNote(dataDir, file, useGit) {
   return out;
 }
 
-/** Remove one day's notes, after they were posted, queued or dropped. Unreadable lines are set aside, not lost. */
-function clearNotes(dataDir, label, seen) {
+/** Whether a file ends without a line break. False when it is empty or missing. */
+function endsMidLine(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+/**
+ * Remove one day's notes, after they were posted, queued or dropped. With `ids`, only those notes: the ones a
+ * run was shown. A note written while its draft was on screen stays and is offered next time, and clearing
+ * the same ids again removes nothing. Unreadable lines are set aside, not lost.
+ */
+function clearNotes(dataDir, label, ids) {
   if (!dataDir) fail('--clear-notes needs --data-dir');
   const notes = readNotes(dataDir);
-  // Notes are only ever added at the end, so the first `seen` of a day are the ones a run was shown. A note
-  // written while that run's draft was on screen stays, and is offered next time.
-  let left = seen === undefined ? 0 : seen;
-  const keep = notes.filter((n) => n.date !== label || (seen !== undefined && left-- <= 0));
+  const keep = notes.filter((n) => n.date !== label || (ids && !ids.has(n.id)));
   const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
   const file = notesFile(dataDir);
   if (keep.length) {
@@ -1521,7 +1583,7 @@ export function fitToBudget(result, budget = OUTPUT_BUDGET) {
   // The queue and the warnings are bounded first: both can grow without limit from one run to the next.
   if (result.pending && (result.pending.length > 6 || JSON.stringify(result.pending).length > 3000)) {
     result.pendingCount = result.pending.length;
-    result.pending = capList(result.pending.map((e) => `${e.date} ${e.ticket || '(no ticket)'} ${clip(e.title, 60)}`), 20, 'queued entries');
+    result.pending = capList(result.pending.map((e) => `${e.date} ${e.ticket || '(no ticket)'} ${projectOf(e)}: ${clip(e.title, 60)}`), 20, 'queued entries');
     result.pendingNote = 'Queued entries are listed in short form. Use --format-pending to get their page lines.';
   }
   // A day's notes are bounded in number and length, but together they can still be large.
@@ -1615,6 +1677,8 @@ async function main() {
     const page = dataFile(args.dataDir, args.standup, '--standup');
     try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days }); }
     catch (e) { fail(e.message); }
+    const queued = standupQueued(readPending(args.dataDir), out);
+    if (queued.length) out.pending = queued;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
@@ -1623,8 +1687,12 @@ async function main() {
     return;
   }
   if (args.clearNotes) {
-    if (args.seen !== undefined && !/^\d{1,4}$/.test(args.seen)) fail(`--seen must be a whole number, got "${args.seen}"`);
-    process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label, args.seen === undefined ? undefined : Number(args.seen)), null, 2) + '\n');
+    let ids;
+    if (args.ids !== undefined) {
+      ids = new Set(args.ids.split(',').map((x) => x.trim()).filter(Boolean));
+      if (![...ids].every((x) => /^[0-9a-f]{12}$/.test(x))) fail(`--ids takes the ids of notes, separated by commas, got "${clip(args.ids, 80)}"`);
+    }
+    process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label, ids), null, 2) + '\n');
     return;
   }
   if (args.listNotes) {
@@ -1633,6 +1701,13 @@ async function main() {
     const notes = readNotes(args.dataDir);
     const out = { date: label, notes: dayNotes(notes, label), notesOtherDays: notesOtherDays(notes, label) };
     if (notes.damaged.length) out.unreadableNoteLines = notes.damaged.length;
+    process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    return;
+  }
+  if (args.queueDrop) {
+    const r = dropQueued(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueDrop, '--queue-drop')));
+    const out = { ok: true, dropped: r.dropped, pendingCount: r.count };
+    if (r.aside) out.unreadableQueueLines = r.aside;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }

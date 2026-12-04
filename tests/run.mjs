@@ -762,12 +762,14 @@ try {
     const d = digest(path.join(tmp, 'none'), '--data-dir', data);
     ok('the day\'s digest offers that day\'s notes, in the order they were written', () => {
       assert.deepEqual(d.userNotes.map((n) => n.text.slice(0, 12)), ['Call with th', 'Reviewed the', 'Rotated the ', 'word word wo']);
-      assert.deepEqual(Object.keys(d.userNotes[0]), ['time', 'text', 'repo']);
+      assert.deepEqual(Object.keys(d.userNotes[0]), ['id', 'time', 'text', 'repo']);
+      assert.match(d.userNotes[0].id, /^[0-9a-f]{12}$/);
     });
     ok('notes left on other days are counted, so they are not forgotten', () => assert.deepEqual(d.notesOtherDays, [{ date: yday, count: 1 }]));
     ok('a damaged line in the notes is reported', () => assert.ok(d.warnings.some((w) => w.includes('notes.jsonl'))));
     ok('notes written today are not called left over when another day is read', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').notesOtherDays, []));
-    ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes, [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'Kestrel' }]));
+    ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes.map(({ id, ...n }) => n), [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'Kestrel' }]));
+    ok('a note keeps its id from one reading to the next', () => assert.deepEqual(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.map((n) => n.id), d.userNotes.map((n) => n.id)));
     const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
     ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
     const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today']));
@@ -796,16 +798,30 @@ try {
       const prose = add2('Reset the staging password: everyone was locked out since Monday');
       ok('when redaction changed a note, the answer says so and shows what was stored', () => { assert.equal(prose.redacted, true); assert.ok(prose.text.includes('[redacted]')); });
       // The end-of-day run saw the first three notes. A fourth is written while its draft is on screen.
+      const shown = JSON.parse(node(['--data-dir', d2, '--list-notes'])).notes.map((n) => n.id);
       add2('written while the draft was on screen');
-      const part = JSON.parse(node(['--data-dir', d2, '--clear-notes', 'today', '--seen', '3']));
+      const part = JSON.parse(node(['--data-dir', d2, '--clear-notes', 'today', '--ids', shown.join(',')]));
       ok('clearing removes only the notes the run was shown', () => { assert.equal(part.cleared, 3); assert.equal(part.leftThatDay, 1); assert.deepEqual(JSON.parse(node(['--data-dir', d2, '--list-notes'])).notes.map((n) => n.text), ['written while the draft was on screen']); });
-      ok('the number seen must be a whole number', () => assert.throws(() => node(['--data-dir', d2, '--clear-notes', 'today', '--seen', 'all'])));
+      const again = JSON.parse(node(['--data-dir', d2, '--clear-notes', 'today', '--ids', shown.join(',')]));
+      ok('clearing the same notes twice removes nothing more', () => { assert.equal(again.cleared, 0); assert.equal(JSON.parse(node(['--data-dir', d2, '--list-notes'])).notes.length, 1); });
+      ok('ids must look like ids', () => assert.throws(() => node(['--data-dir', d2, '--clear-notes', 'today', '--ids', 'all'])));
+      ok('the old count-based clearing is refused rather than guessed at', () => assert.throws(() => node(['--data-dir', d2, '--clear-notes', 'today', '--seen', '1'])));
     }
 
     const full = path.join(tmp, 'notes-full'); fs.mkdirSync(full);
     fs.writeFileSync(path.join(full, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: today, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
     fs.writeFileSync(path.join(full, 'note-draft.txt'), 'one too many');
     ok('a day holds at most 30 notes', () => assert.throws(() => node(['--data-dir', full, '--add-note', path.join(full, 'note-draft.txt')], { cwd: plain })));
+    ok('and the draft of a note that was refused is not left behind', () => assert.ok(!fs.existsSync(path.join(full, 'note-draft.txt'))));
+    {
+      // The notes file ends in half a line, as a write cut short leaves it.
+      const torn = path.join(tmp, 'notes-torn'); fs.mkdirSync(torn);
+      fs.writeFileSync(path.join(torn, 'notes.jsonl'), '{"date":');
+      fs.writeFileSync(path.join(torn, 'note-draft.txt'), 'Release rehearsal');
+      node(['--data-dir', torn, '--add-note', path.join(torn, 'note-draft.txt'), '--no-git']);
+      const after = JSON.parse(node(['--data-dir', torn, '--list-notes']));
+      ok('a note saved after a torn line is still readable', () => { assert.deepEqual(after.notes.map((n) => n.text), ['Release rehearsal']); assert.equal(after.unreadableNoteLines, 1); });
+    }
 
     const busy = { date: today, warnings: [], pending: [], userNotes: Array.from({ length: 30 }, () => ({ time: '09:00', text: 'n'.repeat(500), repo: 'Kestrel' })), groups: [], otherCommits: [] };
     for (let i = 0; i < 40; i++) busy.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: [], gitCommands: [], git: { commits: [] } });
@@ -872,6 +888,18 @@ try {
       ok('the start date must be a real day before today', () => { assert.throws(() => run('--date', '2026-12-09', '--since', '2026-12-09')); assert.throws(() => run('--date', '2026-12-09', '--since', 'monday')); });
       node(['--data-dir', sd, '--set', 'standupDays=mon,tue,wed,thu,fri']);
       ok('with a standup every weekday, Monday still reaches back to Friday', () => assert.equal(run('--date', '2026-12-07').from, '2026-12-04'));
+      const qfile = path.join(sd, 'approved-q1.json');
+      fs.writeFileSync(qfile, JSON.stringify([
+        { date: '2026-12-05', ticket: 'K-1', repo: 'Kestrel', title: 'Queued for Kestrel' },
+        { date: '2026-12-05', ticket: 'J-1', repo: 'Juniper', title: 'Queued for Juniper' },
+        { date: '2026-12-01', ticket: 'K-0', repo: 'Kestrel', title: 'Queued before the range' },
+        ...Array.from({ length: 7 }, (_, i) => ({ date: '2026-12-06', ticket: 'J-' + (10 + i), repo: 'Juniper', title: 'More for Juniper' }))
+      ]));
+      node(['--data-dir', sd, '--queue-entries', qfile]);
+      ok('queued entries in the range are part of the standup', () => assert.deepEqual(run('--date', '2026-12-07').pending.map((e) => e.ticket).sort(), ['J-1', 'J-10', 'J-11', 'J-12', 'J-13', 'J-14', 'J-15', 'J-16', 'K-1']));
+      ok('for one project, only that project\'s queued entries, however long the queue', () => assert.deepEqual(run('--date', '2026-12-07', '--project', 'kestrel').pending, [{ date: '2026-12-05', ticket: 'K-1', project: 'Kestrel', title: 'Queued for Kestrel', type: 'other' }]));
+      ok('the short form of a long queue in the digest names each entry\'s project', () => assert.ok(digest(path.join(tmp, 'none'), '--data-dir', sd).pending.some((l) => typeof l === 'string' && l.includes('Juniper'))));
+      node(['--data-dir', sd, '--queue-clear']);
       const off = JSON.parse(node(['--data-dir', sd, '--set', 'standupDays=']));
       ok('clearing the days goes back to the last logged day', () => { assert.equal(off.config.standupDays, undefined); const r = run('--date', '2026-12-09'); assert.equal(r.basis, 'last-logged-day'); assert.deepEqual(tickets(r), ['A-8']); });
     }
@@ -1072,6 +1100,21 @@ try {
     fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }, { date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' }]));
     ok('queues the same issue number from two repositories separately', () => assert.equal(JSON.parse(node(['--data-dir', data, '--queue-entries', file])).pendingCount, 5));
     ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://log.example/my-log'); });
+    {
+      // A run posts the queued entries it was shown. Meanwhile another run queues one more, and a new wording of one.
+      const reviewed = node(['--data-dir', data, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
+      const changed = { ...reviewed[0], title: 'A newer wording' };
+      fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-900', title: 'queued meanwhile' }, changed]));
+      node(['--data-dir', data, '--queue-entries', file]);
+      const done = path.join(data, 'queue-done-a1b2.json');
+      fs.writeFileSync(done, JSON.stringify(reviewed));
+      const r = JSON.parse(node(['--data-dir', data, '--queue-drop', done]));
+      const left = node(['--data-dir', data, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l).title);
+      ok('dropping the posted entries keeps what was queued meanwhile, and the newer wording', () => { assert.equal(r.dropped, reviewed.length - 1); assert.deepEqual(left.sort(), ['A newer wording', 'queued meanwhile']); });
+      const again = JSON.parse(node(['--data-dir', data, '--queue-drop', done]));
+      ok('dropping them a second time drops nothing', () => { assert.equal(again.dropped, 0); assert.equal(again.pendingCount, 2); });
+      ok('the list of posted entries must be in the data folder too', () => assert.throws(() => node(['--data-dir', data, '--queue-drop', path.join(tmp, 'elsewhere.json')])));
+    }
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
     const bad = (...args) => assert.throws(() => node(args));
@@ -1094,7 +1137,7 @@ try {
     const outsidePage = path.join(tmp, 'sec-page.html');
     fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
-    for (const flag of ['--format-entries', '--queue-entries', '--standup', '--rebuild-page']) {
+    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page']) {
       const isPage = flag === '--standup' || flag === '--rebuild-page';
       const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
       const elsewhere = isPage ? outsidePage : outsideEntries;
@@ -1138,6 +1181,18 @@ try {
   }
 
   /* ============================================================ ticket ids and branch names */
+  section('the skills and the script agree');
+  {
+    const parser = fs.readFileSync(script, 'utf8');
+    const named = new Set();
+    for (const f of ['today', 'note', 'standup']) {
+      const text = fs.readFileSync(path.join(here, '..', 'skills', f, 'SKILL.md'), 'utf8');
+      for (const m of text.matchAll(/digest\.mjs"?([^\n`]*)/g)) for (const flag of m[1].matchAll(/(?:^|\s)(--[a-z-]+)/g)) named.add(flag[1]);
+    }
+    ok('every option a skill passes to the script is one the script takes', () => { assert.ok(named.size >= 10); for (const flag of named) assert.ok(parser.includes(`a === '${flag}'`), flag); });
+    ok('no skill uses the retired count-based clearing of notes', () => assert.ok(!named.has('--seen')));
+  }
+
   section('ticket ids and branch names');
   const t = (b, want, p) => ok(`${b || '(empty)'} -> ${want}`, () => assert.equal(ticketFrom(b, p), want));
   t('feature/ACME-7244-vat-export', 'ACME-7244');

@@ -227,12 +227,15 @@ Skip this step when no new entry was approved, for example when only pending
 entries are being posted: the command refuses an empty file.
 
 Use your file-writing tool, not a shell command, to save the newly approved
-entries as a JSON array in the file named for the day,
-`${CLAUDE_PLUGIN_DATA}/approved-<date>.json`, replacing it if an earlier run
-that day left one. Then get the lines to insert:
+entries as a JSON array in a file of this run's own,
+`${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json`, where `<run>` is six
+random lowercase letters and digits that you pick once for this run. Another
+run may be open in another window, so never reuse or overwrite a file this run
+did not write. Use the same name wherever this file is named below. Then get
+the lines to insert:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>.json"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json"
 ```
 
 It prints one line per entry, escaped so that the text cannot break the page.
@@ -269,13 +272,14 @@ new Work Log. Change the saved address only when the user says so.
 
 ### Insert the lines
 
-1. Open the artifact at that address. Find the data block: the `<script>`
-   element with the id `worklog-data`. Its last line is a marker that reads
-   `#APPEND-NEW-ENTRIES-ABOVE`. If the block or the marker is missing, or the
-   marker appears more than once, stop and tell the user. Do not repair the
-   page yourself. On every post, read the page's `worklog-template` number
-   and compare it with the bundled one as described under "Older pages"
-   below. If the page's number is lower or missing, follow that section.
+1. Open the artifact at that address. First read the page's
+   `worklog-template` number and compare it with the bundled one as described
+   under "Older pages" below. If the page's number is lower or missing,
+   follow that section before going on. Then find the data block: the
+   `<script>` element with the id `worklog-data`. Its last line is a marker
+   that reads `#APPEND-NEW-ENTRIES-ABOVE`. If the block is missing, or the
+   marker is missing from a page that is up to date, or the marker appears
+   more than once, stop and tell the user. Do not repair the page yourself.
 2. Check for duplicates by searching the block for the entry's date. An entry
    is a duplicate when a line has the same `date` and the same `ticket`. For an
    issue number such as `#12` the `repo` must match too. When the ticket is
@@ -319,8 +323,8 @@ To update:
    `${CLAUDE_PLUGIN_DATA}/page-old.html`. The rest of the old
    page is not needed, since the new page comes from the bundled template.
    Copy every line of the block exactly: never retype, reword or leave out
-   one. A page of the very first format has no such element: save the whole
-   page then.
+   one. Every page this plugin has made has that element. If a page has none,
+   it is not a Work Log page the plugin can read: stop and tell the user.
 2. Rebuild it on the bundled template:
 
    ```bash
@@ -350,7 +354,7 @@ When artifacts are not available in this session, publishing is refused, or
 the verification fails, do not lose the work. Queue what was approved:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>.json"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json"
 ```
 
 Tell the user the entries are queued on this machine and why. The next run
@@ -360,22 +364,29 @@ the plugin's data folder, where the user can still read them.
 
 ### Tidy the queue
 
-After a verified post that included every pending entry, clear the queue:
+After a verified post, remove from the queue the pending entries this run
+posted, and the ones the user dropped or that were left out as duplicates.
+Save them as a JSON array, exactly as `--format-pending` printed them, with
+your file-writing tool to `${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and
+run:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-clear
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"
 ```
 
-If only some pending entries were posted, clear the queue and then queue
-again, from a file as above, only the ones the user still wants and that are
-not already on the page. An entry the user dropped, or one left out as a
-duplicate, is not queued again.
+Only entries still queued exactly as they were shown are removed. An entry
+another run queued in the meantime, or a newer wording of one, stays for the
+next run. Pending entries the user still wants and that were not posted stay
+queued: do not list them in the file. Then delete `queue-done-<run>.json`.
+Use `--queue-clear`, which empties the whole queue, only when the user asks
+for that.
 
 Queueing an entry with the same date and ticket as a queued one replaces the
 queued one.
 
 After the entries are posted and verified, or queued, delete
-`approved-<date>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.
+`approved-<date>-<run>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.
+Delete only this run's files, never another run's.
 
 ### Clear the day's notes
 
@@ -385,13 +396,14 @@ not logged, such as plans, are removed with the rest: name them before you
 clear, so that the user can note again any they want to keep.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --clear-notes <date> --seen <count>
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --clear-notes <date> --ids <id>,<id>
 ```
 
-`<count>` is the number of notes in `userNotes` in the digest you read in
-step 1. Only those are removed. If the answer has `leftThatDay`, that many
-notes were written after the digest was read: say so, and that the next run
-for that day offers them.
+`<id>,<id>` are the `id` values of the notes in `userNotes` in the digest you
+read in step 1, separated by commas. Only those notes are removed, and running
+the same command again removes nothing more. If the answer has `leftThatDay`,
+that many notes were written after the digest was read: say so, and that the
+next run for that day offers them.
 
 Do not clear them when the run stops before that, for example when the user
 leaves without approving anything: the next run for that day offers them
