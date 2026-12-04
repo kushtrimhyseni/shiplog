@@ -23,7 +23,7 @@
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
- *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
+ *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME | --project-file DIR/NAME.txt] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -75,6 +75,7 @@ function parseArgs(argv) {
     else if (a === '--seen') fail('--seen is no longer used: pass the ids of the notes that were shown, with --ids.');
     else if (a === '--standup') out.standup = next();
     else if (a === '--project') out.project = next();
+    else if (a === '--project-file') out.projectFile = next();
     else if (a === '--since') out.since = next();
     else if (a === '--aliases') out.aliases = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
@@ -104,7 +105,7 @@ function printHelp() {
     '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
-    '  --standup PAGE [--project NAME] [--since DAY] [--aliases SETTINGS]',
+    '  --standup PAGE [--project NAME | --project-file NAME.txt] [--since DAY] [--aliases SETTINGS]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
     '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
     '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them',
@@ -1850,7 +1851,13 @@ async function main() {
       // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
       try { aliases = cleanAliases(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
     }
-    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, args.project ? tidy(args.project) : null, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
+    let project = args.project ? tidy(args.project) : null;
+    // A name read from a file never passes through a shell, so it may hold any character: Research & Design.
+    if (args.projectFile !== undefined) {
+      project = tidy(fs.readFileSync(dataFile(args.dataDir, args.projectFile, '--project-file'), 'utf8'));
+      if (!project) fail('--project-file: the file holds no project name.');
+    }
+    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
     catch (e) { fail(e.message); }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;

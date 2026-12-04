@@ -1042,6 +1042,17 @@ try {
       const outside = path.join(tmp, 'standup-aliases-outside.json');
       fs.writeFileSync(outside, JSON.stringify({ aliases: { Kestrel: 'my-secret-value-123' } }));
       ok('--aliases reads no file outside the data folder, and prints nothing of it', () => { const err = refusedWith(['--standup', apage, '--data-dir', ad, '--aliases', outside]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
+      // A project name with punctuation the form accepts reaches the script in a file, never through a shell.
+      write({ aliases: { 'Juniper-web': 'Research & Design', 'Juniper-api': 'Research & Design' } });
+      const pfile = path.join(ad, 'standup-project.txt');
+      fs.writeFileSync(pfile, 'Research & Design\n');
+      const rd = run('--aliases', settings, '--project-file', pfile);
+      ok('a name from --project-file, & and all, gives the work of every repository merged under it', () => { assert.equal(rd.project, 'Research & Design'); assert.deepEqual(rd.entries.map((e) => e.title).sort(), ['Api issue twelve', 'Web issue twelve']); });
+      fs.writeFileSync(pfile, ' \n');
+      ok('an empty --project-file is refused', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pfile]) !== null));
+      const pout = path.join(tmp, 'standup-project-outside.txt');
+      fs.writeFileSync(pout, 'Kestrel');
+      ok('--project-file reads no file outside the data folder', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pout]) !== null));
     }
   }
 
@@ -1517,6 +1528,7 @@ try {
     ok('the settings are turned on only after the post and its tidying, and only on an up-to-date page', () => { const at = today.indexOf('### Page settings'); assert.ok(at > today.indexOf('### Clear the day\'s notes')); assert.ok(at < today.indexOf('## 6. Report')); assert.match(today.slice(at), /`worklog-template` number now equals the bundled one/); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
+    ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project\.txt`\. They are working/); });
   }
 
   section('ticket ids and branch names');
