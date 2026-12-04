@@ -56,7 +56,8 @@ page.
 - If git is missing, or a folder no longer exists, the plugin says so. It does
   not report that as "nothing was committed".
 
-Nothing is posted until you approve the draft.
+The draft lists the commits each entry rests on. Nothing is posted until you
+approve it.
 
 ## Requirements
 
@@ -112,11 +113,14 @@ tool printed. The script passes Claude a reduced summary only:
 - the last two notes Claude wrote per branch
 - git commands that were run and the subjects of that day's commits
 - names of edited files, branch names and repository folder names
+- for commits made without a session: the repository, the branch and the
+  commit subjects
+- the client name you recorded for each folder
 
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form and
 on command lines, credentials in URLs, private keys, and long random strings.
-Branch names and folder names are passed as they are. The whole summary is
+Branch names, folder names and client names are passed as they are. The whole summary is
 capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
@@ -136,11 +140,16 @@ node scripts/digest.mjs --inspect
 ## Limits
 
 - It sees Claude Code sessions on the machine where you run it, and commits
-  made on that machine. A repository you have never opened in Claude Code, or
-  not in the last 30 days, is not looked at. Run it on each machine you worked on; entries with the
+  made on that machine. Run it on each machine you worked on; entries with the
   same date and ticket are not posted twice.
-- It cannot see work done outside Claude Code. Add reviews, meetings and manual
-  commits by telling Claude when it shows the draft.
+- A repository you have never opened in Claude Code, or not in the last 30
+  days, is not looked at.
+- It cannot see work that never reaches git, such as reviews and meetings. Add
+  those by telling Claude when it shows the draft.
+- A commit is evidence of work, not proof that a ticket is finished. The draft
+  lists the commits each entry rests on, so check them before you approve.
+- Client rules are saved on each machine, so another machine asks once per
+  repository too.
 - Claude Code deletes session files after 30 days by default, so older days
   cannot be rebuilt.
 - The session file format is not documented and may change. The command warns
@@ -197,6 +206,8 @@ scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
 tests/run.mjs                     tests
+docs/                             the pictures in this README, made from sample data
+.github/workflows/test.yml        runs the tests on Linux, macOS and Windows
 ```
 
 ## Licence
