@@ -22,6 +22,18 @@ const S = {
   pgpBegin: '-----BEGIN PGP ' + 'PRIVATE KEY BLOCK-----',
   pgpEnd: '-----END PGP ' + 'PRIVATE KEY BLOCK-----'
 };
+// The fixtures are built around today's date, and git stamps commits with the real time. A run that crosses
+// midnight therefore cannot pass, so close to midnight the run waits until the new day has started.
+{
+  const t = new Date();
+  const dayStart = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+  const untilMidnight = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1).getTime() - t.getTime();
+  const wait = untilMidnight < 180000 ? untilMidnight + 60000 : Math.max(0, 60000 - (t.getTime() - dayStart));
+  if (wait > 0) {
+    console.log(`waiting ${Math.ceil(wait / 1000)} s: too close to midnight for fixtures built around today`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+  }
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'scripts', 'digest.mjs');
 const template = path.join(here, '..', 'templates', 'work-log.html');
