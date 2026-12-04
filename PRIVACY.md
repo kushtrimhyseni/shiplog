@@ -41,14 +41,14 @@ agreement with Anthropic, not by this policy.
 
 ## What is stored, and where
 
-- **On your computer:** a settings file holding the address of your Work Log
-  and your preferences, and a queue of entries you approved that could not be
+- **On your computer:** a settings file holding the address of your Work Log,
+  your preferences and the client names you gave for your folders, and a queue of entries you approved that could not be
   posted yet. Both are in the plugin's data folder under
   `~/.claude/plugins/data/` and are removed when you uninstall the plugin.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
-  share it. Each entry holds a date, a ticket id, a repository name, a title,
-  and short descriptions of the problem, the fix and the reason.
+  share it. Each entry holds a date, a ticket id, a repository name, the
+  client's name if you gave one, a title, and short descriptions of the problem, the fix and the reason.
 
 Nothing is posted without your approval of the draft in the conversation.
 

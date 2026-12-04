@@ -41,10 +41,23 @@ evidence:
   last 30 days. They are offered separately and logged only if you say so.
 - Work on `main`, or on a branch with no id, is offered with a question about
   its ticket.
+
+## Clients
+
+If you work for an employer and for clients of your own, the plugin asks once
+per repository who the work is for and remembers the answer. You can also give
+a rule for a whole folder, such as everything under `~/work`. Each entry then
+carries its client, and the Work Log gets a client filter and a chart by
+client. "Copy as text" copies what the filters show, so a copy made with one
+client selected holds only that client's entries.
+
+The page itself holds every client's entries. Share a filtered copy, not the
+page.
 - If git is missing, or a folder no longer exists, the plugin says so. It does
   not report that as "nothing was committed".
 
-Nothing is posted until you approve the draft.
+The draft lists the commits each entry rests on. Nothing is posted until you
+approve it.
 
 ## Requirements
 
@@ -100,11 +113,14 @@ tool printed. The script passes Claude a reduced summary only:
 - the last two notes Claude wrote per branch
 - git commands that were run and the subjects of that day's commits
 - names of edited files, branch names and repository folder names
+- for commits made without a session: the repository, the branch and the
+  commit subjects
+- the client name you recorded for each folder
 
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form and
 on command lines, credentials in URLs, private keys, and long random strings.
-Branch names and folder names are passed as they are. The whole summary is
+Branch names, folder names and client names are passed as they are. The whole summary is
 capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
@@ -124,11 +140,16 @@ node scripts/digest.mjs --inspect
 ## Limits
 
 - It sees Claude Code sessions on the machine where you run it, and commits
-  made on that machine. A repository you have never opened in Claude Code, or
-  not in the last 30 days, is not looked at. Run it on each machine you worked on; entries with the
+  made on that machine. Run it on each machine you worked on; entries with the
   same date and ticket are not posted twice.
-- It cannot see work done outside Claude Code. Add reviews, meetings and manual
-  commits by telling Claude when it shows the draft.
+- A repository you have never opened in Claude Code, or not in the last 30
+  days, is not looked at.
+- It cannot see work that never reaches git, such as reviews and meetings. Add
+  those by telling Claude when it shows the draft.
+- A commit is evidence of work, not proof that a ticket is finished. The draft
+  lists the commits each entry rests on, so check them before you approve.
+- Client rules are saved on each machine, so another machine asks once per
+  repository too.
 - Claude Code deletes session files after 30 days by default, so older days
   cannot be rebuilt.
 - The session file format is not documented and may change. The command warns
@@ -164,6 +185,10 @@ node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/
 | `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ALPHA-1234`. The first capture group is used if there is one |
 | `recordSessionTime` | `true` to fill `hours` from session activity |
 
+Client rules are kept in the same settings file. Set one with
+`--client "<folder>=<name>"`; use `-` as the name for "no client" and an empty
+name to remove the rule.
+
 ## Development
 
 ```bash
@@ -181,6 +206,8 @@ scripts/digest.mjs                reads sessions and git, prints redacted JSON
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
 tests/run.mjs                     tests
+docs/                             the pictures in this README, made from sample data
+.github/workflows/test.yml        runs the tests on Linux, macOS and Windows
 ```
 
 ## Licence

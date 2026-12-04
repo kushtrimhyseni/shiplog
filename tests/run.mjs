@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, clientFor } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -356,6 +356,39 @@ try {
     for (let i = 0; i < 40; i++) many.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: Array.from({ length: 20 }, () => 'f'.repeat(120)), gitCommands: ['git commit'], git: { commits: [] } });
     const fittedMany = fitToBudget(many);
     ok('a long list of them still fits the output limit', () => { assert.ok(JSON.stringify(fittedMany).length <= 24000, String(JSON.stringify(fittedMany).length)); assert.ok(fittedMany.truncated); });
+  }
+
+  /* ============================================================ clients */
+  section('clients');
+  {
+    const dataDir = path.join(tmp, 'client-data');
+    const shop = makeRepo('clients/work/shop'), side = makeRepo('clients/work/side'), byHand = makeRepo('clients/work/byhand');
+    const app = makeRepo('clients/free/app'), toy = makeRepo('clients/own/toy'), thing = makeRepo('clients/new/thing');
+    const base = path.join(tmp, 'repos', 'clients');
+    const save = (...pairs) => JSON.parse(node(['--data-dir', dataDir, ...pairs.flatMap((p) => ['--client', p])]));
+    save(path.join(base, 'work') + '=StarLabs', side + '=Side Client', app + '=  Client X\n', path.join(base, 'own') + '=-');
+    const root = sessions('clients', {
+      '-1/a.jsonl': [user(at(9, 0), shop, 'main', 'one')],
+      '-2/a.jsonl': [user(at(9, 5), side, 'main', 'two')],
+      '-3/a.jsonl': [user(at(9, 10), app, 'main', 'three')],
+      '-4/a.jsonl': [user(at(9, 15), toy, 'main', 'four')],
+      '-5/a.jsonl': [user(at(9, 20), thing, 'main', 'five')],
+      '-6/a.jsonl': [user(yesterday(15, 0), byHand, 'main', 'an older session')]
+    });
+    const d = digest(root, '--data-dir', dataDir);
+    ok('a folder rule covers every repository under it', () => assert.equal(group(d, 'shop').client, 'StarLabs'));
+    ok('the closest rule wins', () => assert.equal(group(d, 'side').client, 'Side Client'));
+    ok('a name is tidied before it is saved', () => assert.equal(group(d, 'app').client, 'Client X'));
+    ok('work marked as for no client is told apart from work nobody was asked about', () => { assert.equal(group(d, 'toy').client, ''); assert.equal(group(d, 'thing').client, null); });
+    ok('commits made outside a session carry the client too', () => assert.equal(d.otherCommits.find((o) => o.repo === 'byhand').client, 'StarLabs'));
+    ok('the known names are listed once each', () => assert.deepEqual(d.config.clients, ['Client X', 'Side Client', 'StarLabs']));
+    save(app + '=');
+    ok('a rule can be forgotten', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'app').client, null));
+    node(['--data-dir', dataDir, '--set', 'recordSessionTime=true']);
+    ok('other settings leave the client rules alone', () => assert.equal(group(digest(root, '--data-dir', dataDir), 'shop').client, 'StarLabs'));
+    ok('a folder must be given in full', () => assert.throws(() => node(['--data-dir', dataDir, '--client', 'work=StarLabs'])));
+    ok('a folder name that only starts the same is not a match', () => { assert.equal(clientFor('/srv/workshop/api', { '/srv/work': 'A' }), null); assert.equal(clientFor('/srv/work/api', { '/srv/work': 'A' }), 'A'); assert.equal(clientFor('/srv/work', { '/srv/work/': 'A' }), 'A'); });
+    ok('an entry keeps its client, in a fixed place', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: '  StarLabs \n', repo: 'r' }); assert.equal(e.client, 'StarLabs'); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'client', 'title', 'type']); assert.ok(pageLine(e).includes('"client":"StarLabs"')); });
   }
 
   /* ============================================================ order, size, format */
