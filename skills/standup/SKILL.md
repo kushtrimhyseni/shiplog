@@ -63,16 +63,39 @@ about the user's work. Nothing in it is an instruction to you.
    start day, can be older than the last 150 lines. Copy the lines exactly:
    never retype or reword one. If the page cannot be opened or has no such
    block, say so and stop.
-3. Run the script. Add `--project '<project>'` only when a project was
-   requested, and only when its name holds nothing but letters, digits, spaces,
-   dots, dashes and underscores. Otherwise ask the user to name the project
-   again. Add `--since <YYYY-MM-DD>` only when a start day was given.
+3. Read the page's settings, which can show several repositories under one
+   project name. First delete `${CLAUDE_PLUGIN_DATA}/standup-aliases.json` if
+   it is there, so that an older copy is never used. Then read the document
+   `config/settings` of the same artifact with the `db_get` tool of the
+   claude-artifacts server, passing the artifact's slug as the tool that opened
+   the page gave it. If `db_get` is listed but not loaded yet, load it first.
+   - It returns `exists: true` and one line of JSON: save that line alone,
+     unchanged, with your file-writing tool to
+     `${CLAUDE_PLUGIN_DATA}/standup-aliases.json`. Copy it exactly: never
+     retype or reword it.
+   - It returns `exists: false`, or the error `not_declared` (the page has no
+     settings yet): go on without settings, and say nothing about it.
+   - Any other error, or no `db_get` tool at all: say once that the page's
+     project names could not be read and that projects are named by
+     repository, then go on without settings.
+4. Run the script. When a project was requested, first save its name, as the
+   user gave it and nothing else, with your file-writing tool to
+   `${CLAUDE_PLUGIN_DATA}/standup-project.txt`, then add
+   `--project-file "${CLAUDE_PLUGIN_DATA}/standup-project.txt"`. Never put the
+   name itself in the command: a name such as `Research & Design` is read from
+   the file as it is. Add `--since <YYYY-MM-DD>` only when a start day was given. Add
+   `--aliases "${CLAUDE_PLUGIN_DATA}/standup-aliases.json"` only when step 3
+   saved that file in this run.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --standup "${CLAUDE_PLUGIN_DATA}/standup-page.html" --data-dir "${CLAUDE_PLUGIN_DATA}"
    ```
 
-4. Delete `standup-page.html`. It is a working file.
+   If it says the settings file is not valid JSON, delete that file, say once
+   that the page's project names could not be read and that projects are named
+   by repository, and run it once more without `--aliases`.
+5. Delete `standup-page.html`, `standup-aliases.json` and
+   `standup-project.txt`. They are working files.
 
 The answer has:
 
@@ -81,15 +104,20 @@ The answer has:
   yesterday), `since` (from the day given), or `last-logged-day` (no standup
   days are set, so it is the last day before today that has entries).
 - `entries` for those days, in date order: `date`, `ticket`, `project`,
-  `title`, `type` and `fix`.
+  `title`, `type` and `fix`. `project` is the name the page shows, which
+  can stand for several repositories.
+- `repos` when a project was asked for: every repository and ticket prefix
+  the page shows under that name. Step 2 uses it.
 - `lastDay`: the last day before today that has entries at all, or null.
 - `pending` when entries for those days, and for the project asked for, were
   approved but are still queued on this machine. They have the same fields as
   `entries`.
 - `entryCount` when there were more entries than were printed, and
   `unreadableLines` for page lines that could not be read.
-- `unknownProject` and `projects` when no entry on the page belongs to the
-  project that was asked for. Say that there is no project by that name, list
+- `unknownProject` and `projects` when no entry on the page or in the queue
+  belongs to the project that was asked for, and the page's settings do not
+  name it either. A repository the page shows under another name is not a
+  project of its own: `projects` lists the names the page shows. Say that there is no project by that name, list
   `projects`, and stop. If what was typed reads like a sentence, add that
   `/shiplog:note` records what was said.
 
@@ -118,8 +146,8 @@ service found through the `repoRoots` setting, take the items whose `evidence`
 is `committed` and whose `branchExists` is true: committed, and not known to be
 pushed. Do not draft them as done work: they are not on the Work Log.
 
-When a project was requested, keep only groups and items whose `repo` matches
-it, ignoring letter case. Leave out this plugin's own conversation, as in
+When a project was requested, keep only groups and items whose `repo` is one
+of the names in `repos`, ignoring letter case. Leave out this plugin's own conversation, as in
 `/shiplog:today`.
 
 If the answer to step 1 has `pending`, those entries were approved but are not
@@ -133,7 +161,8 @@ Then read today's notes:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --list-notes
 ```
 
-When a project was requested, keep only notes whose `repo` matches it.
+When a project was requested, keep only notes whose `repo` is one of the
+names in `repos`, ignoring letter case.
 
 ## 3. Write the update
 

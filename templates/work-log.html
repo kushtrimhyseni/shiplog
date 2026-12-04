@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="10">
+<meta name="worklog-template" content="11">
 <title>Work Log</title>
 <style>
 /* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
@@ -259,6 +259,26 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 .notice ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .foot { color: var(--ink-2); font-size: 12.5px; max-width: 80ch; }
+/* Settings: links to the tracker, projects shown under one name, the date format */
+.settings { background: var(--surface); border-radius: 14px; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px; }
+.settings h2 { font-size: 17px; font-weight: 600; }
+.settings form { display: flex; flex-direction: column; gap: 22px; }
+.settings fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.settings legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 2px; }
+.settings .note { max-width: 78ch; }
+.s-rows { display: flex; flex-direction: column; gap: 8px; }
+.s-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.s-row input.s-key { flex: 0 1 110px; min-width: 90px; font-family: var(--mono); }
+.s-row input.s-url { flex: 1 1 300px; font-family: var(--mono); font-size: 13px; }
+.s-row .s-name { flex: 0 1 200px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.s-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.s-add { align-self: flex-start; }
+.btn.primary { background: var(--accent-bg); color: var(--on-accent); border-color: var(--accent-bg); font-weight: 600; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+/* A linked ticket is marked by a dotted line, so it is told from one with no link before it is pointed at. */
+a.ticket { text-decoration: underline dotted; text-underline-offset: 3px; }
+a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
+.btn[aria-expanded="true"] { border-color: var(--accent-bg); }
 .copy-out { width: 100%; min-height: 160px; font-family: var(--mono); font-size: 12.5px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 10px; }
 
 @media (max-width: 720px) {
@@ -300,6 +320,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   <header class="top">
     <h1>Work Log</h1>
     <p class="meta" id="meta"></p>
+    <p class="meta" id="settings-note" role="status" hidden></p>
   </header>
 
   <div class="notice" id="notice" role="alert" hidden></div>
@@ -320,8 +341,48 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     <input class="field" id="f-q" type="search" placeholder="Search ticket, title or text" aria-label="Search entries">
     <button class="btn" type="button" id="details" aria-pressed="false">Details</button>
     <button class="btn" type="button" id="copy">Copy as text</button>
+    <button class="btn" type="button" id="open-settings" aria-expanded="false" aria-controls="settings" hidden>Settings</button>
   </div>
   <textarea class="copy-out" id="copy-out" aria-label="Entries as text" readonly hidden></textarea>
+
+  <section class="settings" id="settings" aria-labelledby="settings-title" hidden>
+    <div>
+      <h2 id="settings-title" tabindex="-1">Settings</h2>
+      <p class="note">Saved with this Work Log. Everyone you share it with sees them, and only you can change them.</p>
+    </div>
+    <form id="settings-form" novalidate>
+      <fieldset>
+        <legend>Ticket links</legend>
+        <p class="note">Turn ticket ids into links to your tracker: give the letters the ids start with, and the address with {ticket} where the id goes. No key or sign-in is needed here. A link opens in your browser, where you are already signed in to the tracker.</p>
+        <div class="s-rows" id="s-links"></div>
+        <button class="btn s-add" type="button" id="s-add-link">Add a ticket link</button>
+      </fieldset>
+      <fieldset id="s-issues-set">
+        <legend>Issue numbers such as #12</legend>
+        <p class="note">An issue number is a different issue in each repository, so each repository has a link of its own.</p>
+        <div class="s-rows" id="s-issues"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Projects</legend>
+        <p class="note">Show several repositories as one project, such as a front end and its API, by giving them the same name. Leave a name empty to show the repository's own. /shiplog:standup uses these names too.</p>
+        <div class="s-rows" id="s-aliases"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Dates</legend>
+        <select class="field" id="s-locale" aria-label="Date format">
+          <option value="">Thu 3 Dec 2026</option>
+          <option value="en-US">Thu, Dec 3, 2026</option>
+          <option value="browser">As your browser writes dates</option>
+        </select>
+      </fieldset>
+      <div class="notice" id="s-error" role="alert" hidden></div>
+      <div class="s-actions">
+        <button class="btn primary" type="submit" id="s-save">Save</button>
+        <button class="btn" type="button" id="s-cancel">Cancel</button>
+        <span class="note" id="s-status" role="status"></span>
+      </div>
+    </form>
+  </section>
 
   <section class="band" id="band" aria-label="Activity and figures">
     <div class="band-heat">
@@ -390,26 +451,51 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function wdIndex(d) { return (d.getDay() + 6) % 7; }           /* Monday = 0 */
   function monday(d) { return addDays(d, -wdIndex(d)); }
   function dayDiff(a, b) { return Math.round((b - a) / DAY); }
-  function fmtShort(d) { return d.getDate() + ' ' + MON[d.getMonth()]; }
-  function fmtMed(d) { return WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
-  function fmtLong(d) { return WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
+  /* Dates are written the page's own way (Thu 3 Dec 2026) in every browser, unless the settings name another
+     format: month first (Thu, Dec 3, 2026), or the way the viewer's browser writes them. */
+  var DATE_STYLE = {
+    short: { day: 'numeric', month: 'short' },
+    day: { day: 'numeric', month: 'short', year: 'numeric' },
+    med: { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
+    long: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }
+  };
+  var dateFormats = Object.create(null);
+  function dateIn(style, d) {
+    var loc = SETTINGS.locale;
+    if (!loc) return '';
+    var key = loc + '|' + style;
+    if (!dateFormats[key]) dateFormats[key] = new Intl.DateTimeFormat(loc === 'browser' ? undefined : loc, DATE_STYLE[style]);
+    return dateFormats[key].format(d);
+  }
+  function numLocale() { return SETTINGS.locale === 'browser' ? undefined : (SETTINGS.locale || 'en-GB'); }
+  function fmtShort(d) { return dateIn('short', d) || d.getDate() + ' ' + MON[d.getMonth()]; }
+  function fmtDay(d) { return dateIn('day', d) || d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function fmtMed(d) { return dateIn('med', d) || WD[wdIndex(d)] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); }
+  function fmtLong(d) { return dateIn('long', d) || WDL[wdIndex(d)] + ' ' + d.getDate() + ' ' + MONL[d.getMonth()] + ' ' + d.getFullYear(); }
 
   /* ---------- data ---------- */
   function str(v) { return (v === null || v === undefined) ? '' : String(v).trim(); }
+  /* The letters of a ticket id, in capitals: ACME for ACME-7244 or acme12. '' for an issue number or no id. */
+  function ticketLetters(ticket) {
+    var m = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    return m ? m[1].toUpperCase() : '';
+  }
   function normalize(r) {
     if (!r || typeof r !== 'object') return null;
     var d = parseDate(r.date);
     if (!d) return null;
     var ticket = str(r.ticket);
-    var pm = /^([A-Za-z][A-Za-z0-9]*)[-_ ]\d+/.exec(ticket) || /^([A-Za-z]+)\d+$/.exec(ticket);
+    var letters = ticketLetters(ticket);
     var type = str(r.type).toLowerCase();
     var h = Number(r.hours);
+    /* The repository names the project. An entry logged without one falls back to its ticket's letters
+       (ACME-7244), and one with neither is "No project". The settings can show several of these under one
+       name: base keeps the name the entry was filed under, and project is the name it is shown under. */
+    var base = str(r.repo) || letters || 'No project';
     return {
       date: d, key: keyOf(d), ticket: ticket,
       repo: str(r.repo),
-      /* The repository names the project. An entry logged without one falls back to its ticket's letters
-         (ACME-7244), and one with neither is "No project". */
-      project: str(r.repo) || (pm ? pm[1].toUpperCase() : 'No project'),
+      base: base, project: base,
       title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
       problem: str(r.problem), fix: str(r.fix), why: str(r.why),
       hours: (isFinite(h) && h > 0) ? h : null,
@@ -457,8 +543,13 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   /* The first three projects in the log, in the order they first appear, get a marker of their own: three is as
      many as stay easy to tell apart side by side. That order never changes as the log grows, so a project keeps
      its marker whatever is filtered. Every later project shares a plain ring. The name is always beside it. */
-  var MARK = Object.create(null), marks = 0;
-  ALL.forEach(function (e) { if (!(e.project in MARK)) { MARK[e.project] = marks < 3 ? marks : -1; marks++; } });
+  var MARK;
+  function markProjects() {
+    var marks = 0;
+    MARK = Object.create(null);
+    ALL.forEach(function (e) { if (!(e.project in MARK)) { MARK[e.project] = marks < 3 ? marks : -1; marks++; } });
+  }
+  markProjects();
 
   var LATEST = ALL.reduce(function (m, e) { return e.date > m ? e.date : m; }, new Date(0));
   var EARLIEST = ALL.reduce(function (m, e) { return e.date < m ? e.date : m; }, TODAY);
@@ -486,9 +577,9 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function sum(list) { return list.reduce(function (s, e) { return s + val(e); }, 0); }
 
   /* ---------- formatting ---------- */
-  function num(v) { return (Math.round(v * 10) / 10).toLocaleString('en-GB', { maximumFractionDigits: 1 }); }
+  function num(v) { return (Math.round(v * 10) / 10).toLocaleString(numLocale(), { maximumFractionDigits: 1 }); }
   /* Hours are stored to two decimals and session time is rounded to quarter hours, so they are shown that way. */
-  function hnum(v) { return (Math.round(v * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 }); }
+  function hnum(v) { return (Math.round(v * 100) / 100).toLocaleString(numLocale(), { maximumFractionDigits: 2 }); }
   function mnum(v) { return state.metric === 'hours' ? hnum(v) : num(v); }
   function unit(v) {
     if (state.metric === 'hours') return hnum(v) + ' h';
@@ -521,6 +612,167 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     if (state.project) text = state.project + '\n\n' + text;
     return text;
   }
+
+  /* ---------- settings ---------- */
+  /* The settings live in the page's database, not in this page: links to the ticket tracker, projects shown
+     under one name, and the date format. Anyone who can write there could have written anything, so every
+     value is checked here, and a value that does not fit is left out, never shown and never thrown on. */
+  var LIMIT = { name: 80, link: 500, prefixes: 100, repos: 200, aliases: 200 };
+  /* '' is the page's own way of writing dates. */
+  var LOCALES = ['en-US', 'browser'];
+  var SETTINGS = { links: Object.create(null), issues: Object.create(null), aliases: Object.create(null), locale: '' };
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function shortText(v, max) { return typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : ''; }
+  /* A link must go to a web address over https, with {ticket} somewhere after the host, so that a ticket id can
+     never change which site the link opens. */
+  function linkTemplate(v) {
+    var t = shortText(v, LIMIT.link);
+    if (!t || t.indexOf('{ticket}') < 0) return '';
+    return /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[^\s<>"'`\\]*$/.test(t) ? t : '';
+  }
+  /* Copy at most max entries of a map whose keys and values pass check, keyed by key(k). */
+  function cleanMap(raw, max, key, check) {
+    var out = Object.create(null), n = 0;
+    if (!isMap(raw)) return out;
+    Object.keys(raw).forEach(function (k) {
+      var name = shortText(k, LIMIT.name), v = check(raw[k]);
+      if (n < max && name && v && !own(out, key(name))) { out[key(name)] = v; n++; }
+    });
+    return out;
+  }
+  function upper(k) { return k.toUpperCase(); }
+  function lower(k) { return k.toLowerCase(); }
+  function cleanSettings(raw) {
+    var s = isMap(raw) ? raw : {};
+    var links = isMap(s.links) ? s.links : {};
+    var prefixes = {};
+    Object.keys(links).forEach(function (k) { if (k !== '#') prefixes[k] = links[k]; });
+    return {
+      /* By the letters of a ticket id: ACME for ACME-7244. */
+      links: cleanMap(prefixes, LIMIT.prefixes, upper, linkTemplate),
+      /* An issue number such as #12 means a different issue in each repository, so it is linked by repository. */
+      issues: cleanMap(links['#'], LIMIT.repos, lower, linkTemplate),
+      /* Project name, as the entry is filed, to the name it is shown under. */
+      aliases: cleanMap(s.aliases, LIMIT.aliases, function (k) { return k; }, function (v) { return shortText(v, LIMIT.name); }),
+      locale: LOCALES.indexOf(s.locale) >= 0 ? s.locale : ''
+    };
+  }
+  /* Take new settings: show each entry under its project's shown name, and give the projects their markers
+     again in that light. A filter on a project name that no longer exists is let go. */
+  function applySettings(raw) {
+    SETTINGS = cleanSettings(raw);
+    ALL.forEach(function (e) { e.project = own(SETTINGS.aliases, e.base) ? SETTINGS.aliases[e.base] : e.base; });
+    markProjects();
+    if (state.project && !ALL.some(function (e) { return e.project === state.project; })) state.project = '';
+    return SETTINGS;
+  }
+  /* The tracker address of an entry's ticket, or '' when no link is set for it. */
+  function ticketLink(e) {
+    if (!e.ticket) return '';
+    var t = '', id = e.ticket;
+    var issue = /^#(\d+)$/.exec(id);
+    if (issue) {
+      if (e.repo && own(SETTINGS.issues, e.repo.toLowerCase())) t = SETTINGS.issues[e.repo.toLowerCase()];
+      id = issue[1];
+    } else {
+      var letters = ticketLetters(id);
+      if (letters && own(SETTINGS.links, letters)) t = SETTINGS.links[letters];
+    }
+    return t ? t.split('{ticket}').join(encodeURIComponent(id)) : '';
+  }
+
+  /* What the settings form holds, as plain rows, checked and turned into the three sections of the settings
+     document. Rows left empty are skipped; a row that is half filled in, or wrong, is an error to show. */
+  var LINK_RULE = 'it must be a web address that starts with https and holds {ticket} after the site\'s name, such as https://tracker.example/browse/{ticket}.';
+  function settingsFrom(f) {
+    var errors = [], links = Object.create(null), issues = Object.create(null), aliases = Object.create(null), nIssues = 0;
+    function cell(v) { return typeof v === 'string' ? v.trim() : ''; }
+    (f.links || []).forEach(function (r, i) {
+      var k = cell(r[0]), u = cell(r[1]);
+      if (!k && !u) return;
+      var key = k.toUpperCase();
+      if (!/^[A-Za-z][A-Za-z0-9]{0,19}$/.test(k)) errors.push('Ticket link ' + (i + 1) + ': the ticket letters are letters and digits that start with a letter, such as ACME.');
+      else if (!linkTemplate(u)) errors.push('Ticket link for ' + key + ': ' + LINK_RULE);
+      else if (own(links, key)) errors.push('There are two ticket links for ' + key + '.');
+      else links[key] = u;
+    });
+    (f.issues || []).forEach(function (r) {
+      var repo = cell(r[0]), u = cell(r[1]);
+      if (!repo || !u) return;
+      if (!linkTemplate(u)) errors.push('Issue link for ' + repo + ': ' + LINK_RULE);
+      else { issues[repo.toLowerCase()] = u; nIssues++; }
+    });
+    (f.aliases || []).forEach(function (r) {
+      var base = cell(r[0]), name = cell(r[1]);
+      if (!base || !name || name === base) return;
+      if (name.length > LIMIT.name) errors.push('The name for ' + base + ' is longer than ' + LIMIT.name + ' characters.');
+      else aliases[base] = name;
+    });
+    /* The page reads only so many of each: one more would be saved and never used. */
+    function most(map, max, what) {
+      var n = Object.keys(map).length;
+      if (n > max) errors.push('There are ' + n + ' ' + what + ', and the page uses at most ' + max + '. Take out ' + (n - max) + '.');
+    }
+    most(links, LIMIT.prefixes, 'ticket links');
+    most(issues, LIMIT.repos, 'issue links');
+    most(aliases, LIMIT.aliases, 'project names');
+    if (nIssues) links['#'] = issues;
+    return { errors: errors, sections: { links: links, aliases: aliases, locale: LOCALES.indexOf(f.locale) >= 0 ? f.locale : '' } };
+  }
+  /* What this form changed since it was opened, key by key, with null for a key taken out, or null when nothing
+     changed. The database merges it into what is saved, so a save never undoes what another tab saved meanwhile,
+     nor a setting this form did not show (a project name for a repository with no entries left). The page reads
+     a null as no setting. */
+  function settingsPatch(opened, now) {
+    function diff(a, b) {
+      if (!isMap(a) && !isMap(b)) return JSON.stringify(a) === JSON.stringify(b) ? undefined : (b === undefined ? null : b);
+      a = isMap(a) ? a : {}; b = isMap(b) ? b : {};
+      var out = Object.create(null), any = false;
+      Object.keys(a).concat(Object.keys(b)).forEach(function (k) {
+        if (own(out, k)) return;
+        var d = diff(own(a, k) ? a[k] : undefined, own(b, k) ? b[k] : undefined);
+        if (d !== undefined) { out[k] = d; any = true; }
+      });
+      return any ? out : undefined;
+    }
+    var p = diff(opened, now);
+    return p ? JSON.parse(JSON.stringify(p)) : null;
+  }
+  /* A save merges into the saved document. update needs one to exist and is refused otherwise, so after a refusal
+     the document is read, and only a missing one is written whole: a save never replaces what another tab saved
+     first. Any other refusal is passed on.
+     shortcut: two tabs saving the first settings within the same moment can still race between the read and the
+     write; take a lease with acquire around them if that ever matters. */
+  function writeSettings(ref, patch) {
+    return ref.update(patch).catch(function (err) {
+      if (!err || err.code !== 'invalid_argument') throw err;
+      return ref.get().then(function (snap) {
+        if (snap.exists) throw err;
+        return ref.set(patch);
+      });
+    });
+  }
+
+  /* ---------- the viewer's own view ---------- */
+  /* The range and measure a viewer last picked are kept in their own browser, never in the shared settings, so
+     one viewer's clicks never become another's default. They are read before the first drawing, so nothing
+     that arrives later can undo a click. */
+  var VIEW_KEY = 'worklog-view';
+  var RANGES = ['30', '90', '365', 'all'], METRICS = ['tickets', 'hours'];
+  function readView(storage) {
+    var v = null;
+    try { v = JSON.parse(storage.getItem(VIEW_KEY)); } catch (err) { v = null; }   /* no storage, or not JSON: no view kept */
+    if (!isMap(v)) return null;
+    return { range: RANGES.indexOf(v.range) >= 0 ? v.range : '', metric: METRICS.indexOf(v.metric) >= 0 ? v.metric : '' };
+  }
+  function startView(stored) {
+    if (stored && stored.range) state.range = stored.range;
+    /* Open on a range that has something in it. */
+    else if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
+    if (stored && stored.metric && (stored.metric === 'tickets' || HAS_HOURS)) state.metric = stored.metric;
+  }
+  function viewText() { return JSON.stringify({ v: 1, range: state.range, metric: state.metric }); }
   /* page-logic:end */
 
   /* ---------- dom helpers ---------- */
@@ -614,7 +866,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       var diff = count - prev;
       delta = (diff > 0 ? '+' + diff : diff < 0 ? '−' + Math.abs(diff) : 'Same') + (diff === 0 ? ' as' : ' vs') + ' the previous ' + b.days + ' days';
     } else if (count) {
-      delta = 'since ' + fmtShort(EARLIEST) + ' ' + EARLIEST.getFullYear();
+      delta = 'since ' + fmtDay(EARLIEST);
     }
     host.appendChild(tile('Tickets logged', num(count), delta));
     host.appendChild(tile('Active days', num(keys.length), 'of ' + num(b.days) + (b.days === 1 ? ' day' : ' days') + ' in range'));
@@ -668,7 +920,21 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
   function entryRows(e, cols, wide) {
     var tr = el('tr', 'row');
     var c1 = el('td', 'c-ticket');
-    if (e.ticket) c1.appendChild(el('span', 'ticket', e.ticket));
+    if (e.ticket) {
+      var href = ticketLink(e);
+      if (href) {
+        /* ticketLink gives only https addresses whose site the ticket id cannot change. */
+        var a = el('a', 'ticket', e.ticket);
+        a.setAttribute('href', href);
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+        a.setAttribute('aria-label', e.ticket + ', opens the tracker');
+        a.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        c1.appendChild(a);
+      } else {
+        c1.appendChild(el('span', 'ticket', e.ticket));
+      }
+    }
     tr.appendChild(c1);
     var c2 = el('td', 'c-title');
     var dl = detailList(e);
@@ -821,7 +1087,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
       for (i = 0; i < b.days; i++) { d = addDays(b.start, i); bins.push({ id: keyOf(d), from: d, label: fmtMed(d), tick: fmtShort(d), v: 0 }); }
     } else if (unitName === 'week') {
       var w = monday(b.start);
-      for (i = 0; i < weeks; i++) { d = addDays(w, i * 7); bins.push({ id: keyOf(d), from: d, label: 'Week of ' + fmtShort(d) + ' ' + d.getFullYear(), tick: fmtShort(d), v: 0 }); }
+      for (i = 0; i < weeks; i++) { d = addDays(w, i * 7); bins.push({ id: keyOf(d), from: d, label: 'Week of ' + fmtDay(d), tick: fmtShort(d), v: 0 }); }
     } else {
       d = new Date(b.start.getFullYear(), b.start.getMonth(), 1);
       while (d <= b.end) {
@@ -1038,17 +1304,67 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     fillSelect('f-project', 'All projects', counts('project'));
     fillSelect('f-type', 'All types', counts('type'), function (v) { return v.charAt(0).toUpperCase() + v.slice(1); });
     $('f-metric').hidden = !HAS_HOURS;
-    $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; syncControls(); render(); });
-    $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; syncControls(); render(); });
+    $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; saveView(); syncControls(); render(); });
+    $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; saveView(); syncControls(); render(); });
     $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
     $('f-q').addEventListener('input', function () { setQuery(this.value.trim()); syncControls(); render(); });
     /* One switch for every entry's detail. It forgets what was opened or closed one by one. */
     $('details').addEventListener('click', function () { state.details = !state.details; state.open = Object.create(null); syncControls(); render(); });
     $('copy').addEventListener('click', copyText);
-    /* Open on a range that has something in it. */
-    if (ALL.length && !slice(bounds('90')).length) state.range = 'all';
+    startView(readView(store));
+    savedView = viewText();
     syncControls();
+  }
+  /* A viewer's range and measure, kept in this browser. Storage can be missing or refuse a write (a private
+     window, a full quota): the page then simply does not remember, and stops trying for this visit. */
+  var store = null, savedView = '';
+  try { store = window.localStorage; } catch (err) { store = null; }
+  function saveView() {
+    var t = viewText();
+    if (!store || t === savedView) return;
+    try { store.setItem(VIEW_KEY, t); savedView = t; } catch (err) { store = null; }
+  }
+
+  /* ---------- shared settings ---------- */
+  /* The settings are read from the page's database once it answers. Until then, and when this page has no
+     database (opened outside Claude, or from an older declaration), it shows its defaults. */
+  var SETTINGS_PATH = 'config/settings', SETTINGS_WAIT = 10000;
+  var settingsShown = JSON.stringify(cleanSettings(null));
+  function settingsNote(text) { var n = $('settings-note'); n.textContent = text; n.hidden = !text; }
+  function takeSettings(raw) {
+    var before = settingsShown;
+    settingsShown = JSON.stringify(cleanSettings(raw));
+    if (settingsShown === before) return;
+    applySettings(raw);
+    fillSelect('f-project', 'All projects', counts('project'));
+    syncControls();
+    render();
+  }
+  function startSettings() {
+    if (!window.claude || typeof window.claude.use !== 'function') return;
+    var waiting = setTimeout(function () { settingsNote('Saved settings could not be reached yet, so the page shows its defaults.'); }, SETTINGS_WAIT);
+    function done() { clearTimeout(waiting); }
+    window.claude.use('db').then(function (db) {
+      if (!db) { done(); return; }
+      DB = db;
+      db.doc(SETTINGS_PATH).onSnapshot(function (snap) {
+        var raw = snap.exists ? snap.data() : null;
+        if (!snap.metadata.fromCache) { done(); settingsNote(''); confirmed = true; offerSettings(); }
+        takeSettings(raw);
+      }, function (err) {
+        done();
+        /* The listener is dead, so what the page holds is no longer kept up to date: the panel is no longer offered. */
+        DB = null;
+        $('open-settings').hidden = true;
+        if (!$('settings').hidden) { $('settings').hidden = true; $('open-settings').setAttribute('aria-expanded', 'false'); }
+        /* Access withdrawn while open: the surrounding app says why. Anything else: say the settings are not in use. */
+        if (!err || err.code !== 'revoked') settingsNote('Saved settings could not be read, so the page shows its defaults.');
+      });
+    }, function () {
+      done();
+      settingsNote('Saved settings could not be read, so the page shows its defaults.');
+    });
   }
 
   function copyText() {
@@ -1104,8 +1420,144 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
     note.hidden = false;
   }
 
+  /* ---------- settings panel ---------- */
+  /* Only the owner can change the settings (the database refuses anyone else), so only the owner is offered the
+     panel, and only once the database has sent what is saved: a save is built on top of that. */
+  var DB = null, confirmed = false, asked = false, opened = null, saving = false;
+  function offerSettings() {
+    if (!confirmed || asked) return;
+    asked = true;
+    window.claude.use('user').then(function (u) { return u ? u.isOwner() : false; }).then(function (owner) {
+      if (owner && DB) $('open-settings').hidden = false;
+    }, function (err) {
+      /* No answer about the viewer: the panel is not offered. Not shown on the page, which every viewer sees. */
+      console.warn('Work Log: could not tell whether this viewer owns the page, so settings are not offered.', err);
+    });
+  }
+  function textInput(value, label, placeholder, cls) {
+    var i = el('input', 'field ' + cls);
+    i.type = 'text'; i.value = value; i.spellcheck = false; i.autocomplete = 'off';
+    i.setAttribute('aria-label', label);
+    if (placeholder) i.placeholder = placeholder;
+    return i;
+  }
+  /* Rows are labelled by their place in the list, so the labels are written again whenever a row comes or goes. */
+  function numberLinkRows() {
+    Array.prototype.forEach.call($('s-links').children, function (row, i) {
+      var n = i + 1, parts = row.querySelectorAll('input, button');
+      parts[0].setAttribute('aria-label', 'Ticket letters, link ' + n);
+      parts[1].setAttribute('aria-label', 'Address, link ' + n);
+      parts[2].setAttribute('aria-label', 'Remove link ' + n);
+    });
+  }
+  function addLinkRow(k, u) {
+    var host = $('s-links');
+    var row = el('div', 's-row');
+    row.appendChild(textInput(k, '', 'ACME', 's-key'));
+    row.appendChild(textInput(u, '', 'https://tracker.example/browse/{ticket}', 's-url'));
+    var rm = el('button', 'btn', 'Remove');
+    rm.type = 'button';
+    rm.addEventListener('click', function () { row.parentNode.removeChild(row); numberLinkRows(); $('s-add-link').focus(); });
+    row.appendChild(rm);
+    host.appendChild(row);
+    numberLinkRows();
+    return row;
+  }
+  function namedRow(host, name, value, label, placeholder, cls) {
+    var row = el('div', 's-row');
+    row.dataset.name = name;
+    row.appendChild(el('span', 's-name', name));
+    row.appendChild(textInput(value, label, placeholder, cls));
+    host.appendChild(row);
+  }
+  function fillPanel() {
+    clear($('s-links')); clear($('s-issues')); clear($('s-aliases'));
+    Object.keys(SETTINGS.links).forEach(function (k) { addLinkRow(k, SETTINGS.links[k]); });
+    if (!$('s-links').children.length) addLinkRow('', '');
+    /* Every repository with issue numbers in the log, and any other that has a link saved. */
+    var repos = [], seen = Object.create(null);
+    function addRepo(r) { if (r && !seen[r.toLowerCase()]) { seen[r.toLowerCase()] = true; repos.push(r); } }
+    ALL.forEach(function (e) { if (/^#\d+$/.test(e.ticket)) addRepo(e.repo); });
+    Object.keys(SETTINGS.issues).forEach(addRepo);
+    repos.sort().forEach(function (r) {
+      var v = own(SETTINGS.issues, r.toLowerCase()) ? SETTINGS.issues[r.toLowerCase()] : '';
+      namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
+    });
+    $('s-issues-set').hidden = !repos.length;
+    /* Every project in the log, and any other that has a name saved, so each saved name can be seen and counted. */
+    var bases = Object.create(null);
+    ALL.forEach(function (e) { bases[e.base] = true; });
+    Object.keys(SETTINGS.aliases).forEach(function (b) { bases[b] = true; });
+    Object.keys(bases).sort().forEach(function (b) {
+      namedRow($('s-aliases'), b, own(SETTINGS.aliases, b) ? SETTINGS.aliases[b] : '', 'Show ' + b + ' as', b, 's-url');
+    });
+    $('s-locale').value = SETTINGS.locale;
+  }
+  function readPanel() {
+    function rows(id) { return Array.prototype.slice.call($(id).children); }
+    return {
+      links: rows('s-links').map(function (r) { var i = r.querySelectorAll('input'); return [i[0].value, i[1].value]; }),
+      issues: rows('s-issues').map(function (r) { return [r.dataset.name, r.querySelector('input').value]; }),
+      aliases: rows('s-aliases').map(function (r) { return [r.dataset.name, r.querySelector('input').value]; }),
+      locale: $('s-locale').value
+    };
+  }
+  function showErrors(list) {
+    var box = $('s-error'); clear(box);
+    if (!list.length) { box.hidden = true; return; }
+    box.appendChild(el('b', null, list.length === 1 ? 'One setting needs a change before it can be saved' : list.length + ' settings need a change before they can be saved'));
+    var ul = el('ul');
+    list.forEach(function (t) { ul.appendChild(el('li', null, t)); });
+    box.appendChild(ul);
+    box.hidden = false;
+  }
+  function openPanel() {
+    fillPanel();
+    opened = settingsFrom(readPanel()).sections;
+    showErrors([]); $('s-status').textContent = '';
+    $('settings').hidden = false;
+    $('open-settings').setAttribute('aria-expanded', 'true');
+    $('settings-title').focus();
+  }
+  function closePanel() {
+    $('settings').hidden = true;
+    $('open-settings').setAttribute('aria-expanded', 'false');
+    $('open-settings').focus();
+  }
+  var SAVE_REFUSED = {
+    invalid_argument: 'The Work Log refused these settings. Only its owner can change them: if that is you, reload the page and save again.',
+    quota_exceeded: 'The Work Log has no room left to save settings.',
+    resource_exhausted: 'Too many saves at once. Wait a moment and save again.'
+  };
+  function savePanel(ev) {
+    ev.preventDefault();
+    if (saving || !DB) return;
+    var r = settingsFrom(readPanel());
+    showErrors(r.errors);
+    if (r.errors.length) { $('s-error').scrollIntoView({ block: 'nearest' }); return; }
+    var patch = settingsPatch(opened, r.sections);
+    if (!patch) { closePanel(); return; }
+    var ref = DB.doc(SETTINGS_PATH);
+    patch.v = 1;
+    saving = true; $('s-save').disabled = true; $('s-status').textContent = 'Saving…';
+    writeSettings(ref, patch).then(function () {
+      saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
+      closePanel();
+      $('live').textContent = 'Settings saved.';
+    }, function (err) {
+      saving = false; $('s-save').disabled = false; $('s-status').textContent = '';
+      showErrors([SAVE_REFUSED[err && err.code] || 'The settings could not be saved just now. Nothing was changed. Try again in a moment.']);
+    });
+  }
+  $('open-settings').addEventListener('click', function () { if ($('settings').hidden) openPanel(); else closePanel(); });
+  $('s-add-link').addEventListener('click', function () { addLinkRow('', '').querySelector('input').focus(); });
+  $('s-cancel').addEventListener('click', closePanel);
+  $('settings-form').addEventListener('submit', savePanel);
+  $('settings').addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closePanel(); });
+
   initControls();
   render();
+  startSettings();
   /* The charts are drawn to the width they have. A new width redraws them, and leaves the log as it is. */
   var lastW = window.innerWidth, timer = null;
   window.addEventListener('resize', function () {

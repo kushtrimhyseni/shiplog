@@ -441,6 +441,65 @@ again. If the command reports `unreadableNoteLines`, say that this many damaged
 lines of the notes were moved to `notes-unreadable.txt` in the plugin's data
 folder.
 
+### Page settings
+
+The page keeps its settings (ticket links, project names, date format) in its
+own database, not in the HTML, so posts and updates never touch them. The
+page can use that database only when the artifact declares it.
+
+Do this last in this step, after the queue and the notes are tidied, and only
+when this run created the page, updated it, or made a verified post to it,
+and the page's `worklog-template` number now equals the bundled one. An
+older page has no Settings button: leave it alone until it is updated.
+
+1. Read the artifact's declaration with the `read_declaration` tool of the
+   claude-artifacts server. If the tool is listed but not loaded, load it
+   first.
+2. If it declares `db`, check who may read and write `config/settings`, the
+   document the settings are kept in. Of its rules (`db.rules`), take the one
+   whose `path` is `config/settings`, else `config`, else `""`. A level that
+   rule leaves out comes from the next one in that order; with none at all,
+   `read` is `view` and `write` is `interact`. If that gives `read: "view"`
+   and `write: "owner"`, change nothing, skip steps 3 and 4 and go on. Otherwise
+   declare with `declare_capabilities` as in step 3, but with `capabilities`
+   unchanged except in `db.rules`: put in this rule, in place of any rule
+   whose `path` is already `config/settings`, and leave every other rule as
+   it is:
+
+   ```json
+   { "path": "config/settings", "read": "view", "write": "owner" }
+   ```
+
+   Then tell the user once, in one line, what `config/settings` allowed
+   before (who could read, who could write) and that now everyone the page
+   is shared with can read the settings and only the owner can change them.
+   Skip steps 3 and 4.
+3. Otherwise declare it with `declare_capabilities`, passing:
+   - `base_version`: the `version` that `read_declaration` returned;
+   - `shared_live`: its `read` value, unless that is `owner`, and
+     `artifact_title` too when it is `public`;
+   - `capabilities`: every capability the page already declares, unchanged,
+     plus this one:
+
+     ```json
+     { "db": { "rules": [ { "path": "", "read": "view", "write": "owner" } ] } }
+     ```
+
+     With these rules everyone the page is shared with can read the
+     settings, and only the owner can change them. Declare nothing else: the
+     page needs no other capability.
+4. Tell the user once, in one line, that the page's Settings button is now
+   on: it sets links to the ticket tracker, project names and the date
+   format, and the settings stay with the page. Add that a page using its
+   database gets no automatic preview picture, and that one can be set from
+   the Share menu.
+
+If this session has no `read_declaration` or `declare_capabilities` tool,
+say nothing and go on: the page works without settings. If declaring is
+tried and refused or fails, say once that settings could not be turned on and
+that the next run will try again. Never publish the page yourself to add the
+declaration, and never let this step hold back a post or its tidying.
+
 ## 6. Report
 
 Say how many entries were posted, how many were left out as duplicates, and how
