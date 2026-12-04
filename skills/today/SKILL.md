@@ -295,6 +295,8 @@ artifact titled "Work Log". Then save the address:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --set 'artifact=<address>'
 ```
 
+Then turn on its settings, as described under "Page settings" below.
+
 Never create a second artifact when an address is already saved. If the page
 at the saved address cannot be opened, say so, queue the approved entries as
 described below, and ask the user for the right address or whether to start a
@@ -325,6 +327,8 @@ new Work Log. Change the saved address only when the user says so.
 5. Verify: read the published page back and confirm that every new line is
    there and that the marker still appears exactly once. If not, tell the user
    what is wrong and queue the entries as described below.
+6. After a verified post, check the page's settings as described under "Page
+   settings" below.
 
 ### Older pages
 
@@ -375,8 +379,46 @@ To update:
    confirm the entry count. Then delete `page-old.html` and `page-new.html`:
    they are working files. The script reads and writes only files directly
    in the plugin's data folder, and refuses any other path.
+4. Check the page's settings as described under "Page settings" below.
 
 Never rebuild a page by hand.
+
+### Page settings
+
+The page keeps its settings (ticket links, project names, date format) in its
+own database, not in the HTML, so posts and updates never touch them. The
+page can use that database only when the artifact declares it. Check this
+after a page is created, after it is updated, and after each verified post:
+
+1. Read the artifact's declaration with the `read_declaration` tool of the
+   claude-artifacts server. If the tool is listed but not loaded, load it
+   first.
+2. If it declares `db`, change nothing and go on.
+3. Otherwise declare it with `declare_capabilities`, passing:
+   - `base_version`: the `version` that `read_declaration` returned;
+   - `shared_live`: its `read` value, unless that is `owner`, and
+     `artifact_title` too when it is `public`;
+   - `capabilities`: every capability the page already declares, unchanged,
+     plus these two:
+
+     ```json
+     { "db": { "rules": [ { "path": "", "read": "view", "write": "owner" } ] }, "user": {} }
+     ```
+
+     With these rules everyone the page is shared with can read the
+     settings, and only the owner can change them. Keep a `user` the page
+     already declares as it is.
+4. Tell the user once, in one line, that the page's Settings button is now
+   on: it sets links to the ticket tracker, project names and the date
+   format, and the settings stay with the page. Add that a page using its
+   database gets no automatic preview picture, and that one can be set from
+   the Share menu.
+
+If these tools are not available in this session, or declaring is refused or
+fails, go on: the page works without settings and shows nothing about them.
+Say once that settings could not be turned on and that the next run will try
+again. Never publish the page yourself to add the declaration, and never
+stop or queue a post because of it.
 
 ### If the post cannot be made
 
