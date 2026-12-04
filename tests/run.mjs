@@ -1500,6 +1500,12 @@ try {
     const review = today.indexOf('## 4. Show the draft and wait');
     const runs = [...today.matchAll(/^node .*--format-pending\s*$/gm)].map((m) => m.index);
     ok('the queued entries are read once, before the user reviews them, so what is posted is what was shown', () => { assert.ok(review > 0); assert.equal(runs.length, 1); assert.ok(runs[0] < review); });
+    // The page's settings: only the owner may write them, and nothing but the database is asked for.
+    const declared = /### Page settings[\s\S]*?```json\s*([\s\S]*?)```/.exec(today);
+    ok('the page declares only its database, which only the owner can write', () => { assert.ok(declared); assert.deepEqual(JSON.parse(declared[1]), { db: { rules: [{ path: '', read: 'view', write: 'owner' }] } }); });
+    ok('the settings are turned on only after the post and its tidying, and only on an up-to-date page', () => { const at = today.indexOf('### Page settings'); assert.ok(at > today.indexOf('### Clear the day\'s notes')); assert.ok(at < today.indexOf('## 6. Report')); assert.match(today.slice(at), /`worklog-template` number now equals the bundled one/); });
+    const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
+    ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
   }
 
   section('ticket ids and branch names');
