@@ -1002,7 +1002,7 @@ function repoRoot(cwd) {
 
 /**
  * The repository's name as its host knows it: the last part of the address of its "origin" remote, or of its
- * only remote, such as DryTripping for git@github.com:acme/DryTripping.git. Only that name is kept: the
+ * only remote, such as Juniper for git@github.com:acme/Juniper.git. Only that name is kept: the
  * address itself can hold a user name or a token, and is never printed. Without a usable remote, null.
  */
 const remoteNames = new Map();

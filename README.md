@@ -31,8 +31,8 @@ Calls, reviews, deploys and investigations rarely leave a commit. Note them
 when they happen:
 
 ```text
-/shiplog:note Call with the AutoZulu team about the launch date, 45 min
-/shiplog:note Reviewed the PR for ALPHA-7244
+/shiplog:note Call with the Kestrel team about the launch date, 45 min
+/shiplog:note Reviewed the PR for ACME-7244
 /shiplog:note
 ```
 
@@ -56,7 +56,7 @@ for the next run.
 
 ```text
 /shiplog:standup
-/shiplog:standup AutoZulu
+/shiplog:standup Kestrel
 /shiplog:standup days mon wed fri
 /shiplog:standup since 2026-12-01
 ```
@@ -84,8 +84,8 @@ saved: the update is text for you to copy.
 A conversation about a ticket is not a finished ticket, so the plugin looks for
 evidence:
 
-- The ticket id comes from the branch name: `feature/ALPHA-7244-vat-export`
-  gives `ALPHA-7244`, and an issue number such as `feature/486-part-page`
+- The ticket id comes from the branch name: `feature/ACME-7244-vat-export`
+  gives `ACME-7244`, and an issue number such as `feature/486-part-page`
   gives `#486`.
 - A branch counts as finished work when you made commits on it that day, on
   that machine. The plugin reads this from git's own local history (the
@@ -113,7 +113,7 @@ approve it.
 
 Each entry is filed under the repository it came from, named as GitHub or
 GitLab names it: the last part of the repository's `origin` address, such as
-`DryTripping` for `git@github.com:you/DryTripping.git`. A project you cloned
+`Juniper` for `git@github.com:you/Juniper.git`. A project you cloned
 into a folder with another name, or on another machine, is still one project.
 A repository with no remote is named after its folder. Only the name is used:
 the address itself, which can hold a user name or a token, is never passed on.
@@ -124,7 +124,7 @@ copies what the filters show, so a copy made with one project selected holds
 only that project's entries.
 
 Entries logged without a repository, such as work you add by hand, fall back to
-their ticket's letters (`ALPHA` for `ALPHA-7244`), or to "No project". A
+their ticket's letters (`ACME` for `ACME-7244`), or to "No project". A
 project split across several repositories, such as a front end and an API,
 shows as one project per repository.
 
@@ -236,7 +236,7 @@ node scripts/digest.mjs --inspect
   home folder path.
 - Ticket ids are read from branch names. An id that is only a guess, such as
   `#404` from `fix/404-page`, is shown to you for confirmation. Set
-  `ticketPattern` if your ids do not look like `ALPHA-1234` or `#486`.
+  `ticketPattern` if your ids do not look like `ACME-1234` or `#486`.
 - The page is a copy of the template taken when your Work Log was created.
   When a plugin update changes the template, the command offers to move your
   entries onto the new one.
@@ -265,7 +265,7 @@ two repositories with the same id on the same day make one entry.
 | Setting | Meaning |
 | :-- | :-- |
 | `artifact` | Address of your Work Log artifact |
-| `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ALPHA-1234`. The first capture group is used if there is one |
+| `ticketPattern` | Regular expression for ticket ids in branch names, when yours do not look like `ACME-1234`. The first capture group is used if there is one |
 | `recordSessionTime` | `true` to fill `hours` from session activity |
 | `standupDays` | The days of the week you have standups, such as `mon,wed,fri`. `/shiplog:standup days mon wed fri` sets it |
 

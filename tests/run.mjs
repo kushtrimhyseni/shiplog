@@ -95,9 +95,9 @@ try {
   section('reading sessions');
   {
     const repo = makeRepo('shop-api');
-    const B = 'feature/ALPHA-7244-vat-export';
+    const B = 'feature/ACME-7244-vat-export';
     sh(repo, 'checkout', '-q', '-b', B);
-    commit(repo, 'ALPHA-7244 keep customers without a VAT id in the export');
+    commit(repo, 'ACME-7244 keep customers without a VAT id in the export');
     const scratch = path.join(tmp, 'scratch');
     fs.mkdirSync(scratch);
     const root = sessions('basic', {
@@ -108,7 +108,7 @@ try {
         user(at(9, 1), repo, B, 'meta text', { isMeta: true }),
         asst(at(9, 2), repo, B, [{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: path.join(repo, 'app/Http/Controllers/Api/V2/InvoiceExportController.php'), old_string: 'a', new_string: 'b' } }]),
         user(at(9, 2), repo, B, [{ type: 'tool_result', tool_use_id: 'e1', content: 'ok' }]),
-        bash(at(9, 4), repo, B, 'git commit -am "ALPHA-7244 keep customers" && git push'),
+        bash(at(9, 4), repo, B, 'git commit -am "ACME-7244 keep customers" && git push'),
         say(at(9, 5), repo, B, 'The export used an inner join on the tax table, so customers without a tax row were dropped. I changed it to a left join and added a test.'),
         user(at(9, 30), repo, B, 'side prompt that must be ignored', { isSidechain: true }),
         'this line is not json but mentions ' + at(9, 31).slice(0, 10)
@@ -122,7 +122,7 @@ try {
     const g = group(d, 'shop-api'), s = group(d, 'scratch');
     ok('finds both groups and nothing else', () => assert.equal(d.groups.length, 2));
     ok('puts warnings first in the output', () => assert.deepEqual(Object.keys(d).slice(0, 3), ['date', 'warnings', 'pending']));
-    ok('takes the ticket id from the branch', () => { assert.equal(g.ticket, 'ALPHA-7244'); assert.equal(g.branch, B); });
+    ok('takes the ticket id from the branch', () => { assert.equal(g.ticket, 'ACME-7244'); assert.equal(g.branch, B); });
     ok('leaves out yesterday', () => assert.ok(!JSON.stringify(d).includes('must not appear')));
     ok('keeps only what the user typed', () => { assert.equal(g.promptCount, 1); assert.equal(g.prompts.length, 1); });
     ok('ignores sidechain prompts', () => assert.ok(!JSON.stringify(d).includes('side prompt')));
@@ -145,7 +145,7 @@ try {
     }
     ok('records git commands', () => assert.equal(g.gitCommands.length, 1));
     ok('keeps Claude\'s closing note', () => assert.ok(g.closingNotes[0].includes('left join')));
-    ok('finds the commit made on the branch', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('ALPHA-7244')); assert.equal(g.git.commitScope, 'branch-history'); });
+    ok('finds the commit made on the branch', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('ACME-7244')); assert.equal(g.git.commitScope, 'branch-history'); });
     ok('does not call it pushed when there is no remote', () => { assert.equal(g.evidence, 'committed'); assert.ok(g.note.includes('not known to be fully pushed')); });
     ok('measures active minutes', () => assert.equal(g.activeMinutes, 5));
     ok('reports the unparsable line', () => assert.ok(d.warnings.some((w) => w.includes('could not be parsed'))));
@@ -168,9 +168,9 @@ try {
         say(at(9, 5), dir, '', 'Fixed: the export joined on the wrong key, so customers without a VAT id were dropped.'),
         cmd(at(11, 0), 'note', 'Call with the team about the launch'),
         user(at(11, 0), dir, '', 'Base directory for this skill: /plugins/shiplog/skills/note\n\n# Note work that leaves no commit'),
-        say(at(11, 1), dir, '', 'Noted for today at 11:00 under AutoZulu: the end-of-day run will offer it.'),
+        say(at(11, 1), dir, '', 'Noted for today at 11:00 under Kestrel: the end-of-day run will offer it.'),
         cmd(at(12, 0), 'note', 'Reviewed the pull request'),
-        say(at(12, 1), dir, '', 'Noted for today at 12:00 under AutoZulu: the end-of-day run will offer it.'),
+        say(at(12, 1), dir, '', 'Noted for today at 12:00 under Kestrel: the end-of-day run will offer it.'),
         user(at(13, 0), dir, '', 'now rename the helper'),
         say(at(13, 5), dir, '', 'Renamed the helper and updated its three callers in the export module.')
       ] });
@@ -200,12 +200,12 @@ try {
       execFileSync('git', ['init', '-q', '--bare', remote]);
       sh(r, 'remote', 'add', 'origin', remote);
       sh(r, 'push', '-q', '-u', 'origin', 'main');
-      sh(r, 'checkout', '-q', '-b', 'feature/ALPHA-50-merge');
-      commit(r, 'ALPHA-50 work');
-      const mroot = sessions('merged-by-hand', { '-m/a.jsonl': [user(at(9, 0), r, 'feature/ALPHA-50-merge', 'do the work')] });
+      sh(r, 'checkout', '-q', '-b', 'feature/ACME-50-merge');
+      commit(r, 'ACME-50 work');
+      const mroot = sessions('merged-by-hand', { '-m/a.jsonl': [user(at(9, 0), r, 'feature/ACME-50-merge', 'do the work')] });
       ok('a branch with no upstream, and work no remote has, is not pushed', () => { const g3 = group(digest(mroot), 'merged-by-hand'); assert.equal(g3.evidence, 'committed'); assert.equal(g3.git.pushed, false); });
       sh(r, 'checkout', '-q', 'main');
-      sh(r, 'merge', '-q', '--ff-only', 'feature/ALPHA-50-merge');
+      sh(r, 'merge', '-q', '--ff-only', 'feature/ACME-50-merge');
       sh(r, 'push', '-q', 'origin', 'main');
       ok('once a remote branch holds its work, it counts as pushed', () => assert.equal(group(digest(mroot), 'merged-by-hand').evidence, 'committed-and-pushed'));
     }
@@ -263,7 +263,7 @@ try {
   {
     const repo = makeRepo('nogit');
     const gone = path.join(tmp, 'repos', 'removed-worktree');
-    const root = sessions('failures', { '-x/a.jsonl': [user(at(14, 0), repo, 'main', 'hello there'), user(at(14, 5), gone, 'feature/ALPHA-1-x', 'work in a worktree'), bash(at(14, 6), gone, 'feature/ALPHA-1-x', 'git commit -m x')] });
+    const root = sessions('failures', { '-x/a.jsonl': [user(at(14, 0), repo, 'main', 'hello there'), user(at(14, 5), gone, 'feature/ACME-1-x', 'work in a worktree'), bash(at(14, 6), gone, 'feature/ACME-1-x', 'git commit -m x')] });
     const d = digest(root);
     if (windows) console.log('  --  skipped on Windows: the check plants a shell script named git on the PATH, which Windows will not run');
     else {
@@ -299,23 +299,23 @@ try {
   {
     // A commit that was thrown away again.
     const repo = makeRepo('abandoned');
-    sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-5-try');
-    commit(repo, 'ALPHA-5 an idea that did not work');
+    sh(repo, 'checkout', '-q', '-b', 'feature/ACME-5-try');
+    commit(repo, 'ACME-5 an idea that did not work');
     sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
-    const root = sessions('abandoned', { '-a/a.jsonl': [user(at(10, 0), repo, 'feature/ALPHA-5-try', 'try it')] });
+    const root = sessions('abandoned', { '-a/a.jsonl': [user(at(10, 0), repo, 'feature/ACME-5-try', 'try it')] });
     ok('a commit that was reset away is not finished work', () => assert.equal(group(digest(root), 'abandoned').evidence, 'no-commits'));
   }
   {
     // A commit that was rebased keeps counting, under its subject.
     const repo = makeRepo('rebased');
-    sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-6-rebase');
-    commit(repo, 'ALPHA-6 my change');
+    sh(repo, 'checkout', '-q', '-b', 'feature/ACME-6-rebase');
+    commit(repo, 'ACME-6 my change');
     sh(repo, 'checkout', '-q', 'main');
     commit(repo, 'someone else on main');
-    sh(repo, 'checkout', '-q', 'feature/ALPHA-6-rebase');
+    sh(repo, 'checkout', '-q', 'feature/ACME-6-rebase');
     sh(repo, 'rebase', '-q', 'main');
-    const root = sessions('rebased', { '-r/a.jsonl': [user(at(10, 0), repo, 'feature/ALPHA-6-rebase', 'change')] });
-    ok('a rebased commit still counts, and the commit it was rebased onto does not', () => assert.deepEqual(group(digest(root), 'rebased').git.commits.map((c) => c.subject), ['ALPHA-6 my change']));
+    const root = sessions('rebased', { '-r/a.jsonl': [user(at(10, 0), repo, 'feature/ACME-6-rebase', 'change')] });
+    ok('a rebased commit still counts, and the commit it was rebased onto does not', () => assert.deepEqual(group(digest(root), 'rebased').git.commits.map((c) => c.subject), ['ACME-6 my change']));
   }
   {
     // A cherry-pick that needed conflict resolution is recorded by git as "commit (cherry-pick)".
@@ -358,12 +358,12 @@ try {
   {
     // A commit dated the day before, on a branch with a session today.
     const repo = makeRepo('dated');
-    const B = 'feature/ALPHA-70-dated';
+    const B = 'feature/ACME-70-dated';
     sh(repo, 'checkout', '-q', '-b', B);
     fs.writeFileSync(path.join(repo, 'old.txt'), 'x\n');
     sh(repo, 'add', '-A');
     const when = yesterday(15, 0);
-    execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ALPHA-70 committed the day before'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } });
+    execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ACME-70 committed the day before'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when } });
     const root = sessions('dated', { '-d/a.jsonl': [user(at(9, 0), repo, B, 'hello')] });
     ok('a commit made the day before is not today\'s work', () => { const g = group(digest(root), 'dated'); assert.equal(g.evidence, 'no-commits'); assert.equal(g.git.commitCount, 0); });
     const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
@@ -415,10 +415,10 @@ try {
     {
       // A branch that tracks another local branch has been pushed nowhere.
       const repo = makeRepo('local-upstream');
-      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-60-local', '--track', 'main');
-      commit(repo, 'ALPHA-60 local only');
-      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', 'feature/ALPHA-60-local'); sh(repo, 'checkout', '-q', 'feature/ALPHA-60-local');
-      ok('tracking a local branch is not being pushed', () => assert.equal(group(run('local-upstream', repo, ['feature/ALPHA-60-local']), 'local-upstream').evidence, 'committed'));
+      sh(repo, 'checkout', '-q', '-b', 'feature/ACME-60-local', '--track', 'main');
+      commit(repo, 'ACME-60 local only');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', 'feature/ACME-60-local'); sh(repo, 'checkout', '-q', 'feature/ACME-60-local');
+      ok('tracking a local branch is not being pushed', () => assert.equal(group(run('local-upstream', repo, ['feature/ACME-60-local']), 'local-upstream').evidence, 'committed'));
     }
     {
       // A commit subject with a very long run of spaces, written by someone else long ago.
@@ -445,9 +445,9 @@ try {
       const repo = path.join(tmp, 'repos', 'merged-once');
       fs.mkdirSync(repo, { recursive: true });
       sh(repo, 'init', '-q', '-b', 'main'); sh(repo, 'config', 'user.email', 'dev@mail.example'); sh(repo, 'config', 'user.name', 'Dev'); sh(repo, 'config', 'commit.gpgsign', 'false');
-      const B = 'feature/ALPHA-12-cron';
+      const B = 'feature/ACME-12-cron';
       gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'older work on main');
-      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ALPHA-12 fix the cron schedule');
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ACME-12 fix the cron schedule');
       sh(repo, 'checkout', '-q', 'main'); sh(repo, 'merge', '-q', '--ff-only', B); sh(repo, 'branch', '-q', '-d', B);
       const d = run('merged-once', repo, [B, 'main']);
       ok('a branch merged and deleted is counted once, under its own name', () => { assert.equal(group(d, 'merged-once', B).evidence, 'committed'); assert.equal(group(d, 'merged-once', 'main').evidence, 'no-commits'); });
@@ -455,27 +455,27 @@ try {
     {
       // Deleted without being merged: the work is gone.
       const repo = makeRepo('dropped');
-      const B = 'feature/ALPHA-5-dropped';
-      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ALPHA-5 an idea that did not work');
+      const B = 'feature/ACME-5-dropped';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ACME-5 an idea that did not work');
       sh(repo, 'checkout', '-q', 'main'); sh(repo, 'branch', '-q', '-D', B);
       ok('work deleted with its branch is not finished work, session or not', () => assert.equal(group(run('dropped', repo, [B]), 'dropped', B).evidence, 'no-commits'));
     }
     {
       // A commit rewritten under a new message, as a squash or a reword leaves it: same author time, new id.
       const repo = makeRepo('reworded');
-      const B = 'feature/ALPHA-20-export';
+      const B = 'feature/ACME-20-export';
       sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'wip export');
       const authored = sh(repo, 'show', '-s', '--format=%at', 'HEAD').trim();
       const tree = sh(repo, 'rev-parse', 'HEAD^{tree}').trim(), parent = sh(repo, 'rev-parse', 'HEAD~1').trim();
-      const rewritten = gitAt(repo, authored + ' +0000', 'commit-tree', tree, '-p', parent, '-m', 'ALPHA-20 export invoices as CSV').trim();
+      const rewritten = gitAt(repo, authored + ' +0000', 'commit-tree', tree, '-p', parent, '-m', 'ACME-20 export invoices as CSV').trim();
       sh(repo, 'reset', '-q', '--hard', rewritten);
       const g = group(run('reworded', repo, [B]), 'reworded', B);
-      ok('a commit rewritten under a new message still counts, as the commit the branch holds', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ALPHA-20 export invoices as CSV']); assert.equal(g.git.commits[0].hash, rewritten.slice(0, 8)); });
+      ok('a commit rewritten under a new message still counts, as the commit the branch holds', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ACME-20 export invoices as CSV']); assert.equal(g.git.commits[0].hash, rewritten.slice(0, 8)); });
     }
     {
       // A commit that was reset away, whose subject an older commit on the branch already has.
       const repo = makeRepo('same-subject');
-      const B = 'feature/ALPHA-6-form';
+      const B = 'feature/ACME-6-form';
       sh(repo, 'checkout', '-q', '-b', B);
       gitAt(repo, yesterday(12, 0), 'commit', '-q', '--allow-empty', '-m', 'fix lint');
       commit(repo, 'fix lint'); sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
@@ -484,11 +484,11 @@ try {
     {
       // Yesterday's commit, amended today.
       const repo = makeRepo('amended-later');
-      const B = 'feature/ALPHA-50-report';
+      const B = 'feature/ACME-50-report';
       sh(repo, 'checkout', '-q', '-b', B);
-      gitAt(repo, yesterday(17, 0), 'commit', '-q', '--allow-empty', '-m', 'ALPHA-50 add the report');
-      sh(repo, 'commit', '-q', '--allow-empty', '--amend', '-m', 'ALPHA-50 add the monthly report');
-      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-51-today', 'main'); commit(repo, 'ALPHA-51 made today');
+      gitAt(repo, yesterday(17, 0), 'commit', '-q', '--allow-empty', '-m', 'ACME-50 add the report');
+      sh(repo, 'commit', '-q', '--allow-empty', '--amend', '-m', 'ACME-50 add the monthly report');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ACME-51-today', 'main'); commit(repo, 'ACME-51 made today');
       const root = sessions('amended-later', { '-al/a.jsonl': [user(at(9, 0), repo, 'main', 'hello')] });
       const dy = digest(root, '--date', 'yesterday');
       ok('amending a commit today leaves it in the day it was made', () => assert.ok(dy.otherCommits.some((o) => o.branch === B && o.commits.length === 1)));
@@ -498,16 +498,16 @@ try {
       // Work done under a branch's old name, and work done with a tag checked out.
       const repo = makeRepo('renamed');
       sh(repo, 'checkout', '-q', '-b', 'fix-thing'); commit(repo, 'first part');
-      sh(repo, 'branch', '-m', 'fix-thing', 'feature/ALPHA-30-fix-thing'); commit(repo, 'second part');
-      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'tag', 'v1.0'); sh(repo, 'checkout', '-q', 'v1.0'); commit(repo, 'ALPHA-40 patch the release');
-      sh(repo, 'switch', '-q', '-c', 'feature/ALPHA-40-patch');
-      sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-31-topic', 'main'); sh(repo, 'checkout', '-q', '-b', 'feature/ALPHA-32-other', 'main');
-      sh(repo, 'rebase', '-q', 'main', 'feature/ALPHA-31-topic'); commit(repo, 'work on the topic branch');
+      sh(repo, 'branch', '-m', 'fix-thing', 'feature/ACME-30-fix-thing'); commit(repo, 'second part');
+      sh(repo, 'checkout', '-q', 'main'); sh(repo, 'tag', 'v1.0'); sh(repo, 'checkout', '-q', 'v1.0'); commit(repo, 'ACME-40 patch the release');
+      sh(repo, 'switch', '-q', '-c', 'feature/ACME-40-patch');
+      sh(repo, 'checkout', '-q', '-b', 'feature/ACME-31-topic', 'main'); sh(repo, 'checkout', '-q', '-b', 'feature/ACME-32-other', 'main');
+      sh(repo, 'rebase', '-q', 'main', 'feature/ACME-31-topic'); commit(repo, 'work on the topic branch');
       const d = digest(sessions('renamed', { '-rn/a.jsonl': [user(yesterday(15, 0), repo, 'main', 'an older session')] }));
       const by = (subject) => d.otherCommits.find((o) => o.commits.some((c) => c.subject === subject));
-      ok('work done before a branch was renamed is listed under its new name', () => { const o = by('first part'); assert.equal(o.branch, 'feature/ALPHA-30-fix-thing'); assert.equal(o.ticket, 'ALPHA-30'); assert.equal(o.commitCount, 2); assert.ok(!d.otherCommits.some((x) => x.branch === 'fix-thing')); });
-      ok('a tag is not reported as the branch of work done with nothing checked out', () => { const o = by('ALPHA-40 patch the release'); assert.ok(o); assert.equal(o.branch, null); assert.equal(o.ticket, null); });
-      ok('a commit made after "git rebase main topic" is found on topic', () => assert.equal(by('work on the topic branch').branch, 'feature/ALPHA-31-topic'));
+      ok('work done before a branch was renamed is listed under its new name', () => { const o = by('first part'); assert.equal(o.branch, 'feature/ACME-30-fix-thing'); assert.equal(o.ticket, 'ACME-30'); assert.equal(o.commitCount, 2); assert.ok(!d.otherCommits.some((x) => x.branch === 'fix-thing')); });
+      ok('a tag is not reported as the branch of work done with nothing checked out', () => { const o = by('ACME-40 patch the release'); assert.ok(o); assert.equal(o.branch, null); assert.equal(o.ticket, null); });
+      ok('a commit made after "git rebase main topic" is found on topic', () => assert.equal(by('work on the topic branch').branch, 'feature/ACME-31-topic'));
     }
     {
       // A checkout that never recorded a branch, with a session in it today.
@@ -547,22 +547,22 @@ try {
   {
     // Repository A: a session on one branch, and work by hand on others. Repository B: its only session was yesterday.
     const a = makeRepo('outside-a');
-    const withSession = 'feature/ALPHA-10-with-session';
+    const withSession = 'feature/ACME-10-with-session';
     sh(a, 'checkout', '-q', '-b', withSession);
-    commit(a, 'ALPHA-10 done in a session');
-    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-11-by-hand', 'main');
-    commit(a, 'ALPHA-11 done by hand token=abcd1234efgh5678');
-    commit(a, 'ALPHA-11 thrown away');
+    commit(a, 'ACME-10 done in a session');
+    sh(a, 'checkout', '-q', '-b', 'feature/ACME-11-by-hand', 'main');
+    commit(a, 'ACME-11 done by hand token=abcd1234efgh5678');
+    commit(a, 'ACME-11 thrown away');
     sh(a, 'reset', '-q', '--hard', 'HEAD~1');
-    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-12-merged', 'main');
-    commit(a, 'ALPHA-12 merged and deleted');
+    sh(a, 'checkout', '-q', '-b', 'feature/ACME-12-merged', 'main');
+    commit(a, 'ACME-12 merged and deleted');
     sh(a, 'checkout', '-q', 'main');
-    sh(a, 'merge', '-q', '--ff-only', 'feature/ALPHA-12-merged');
-    sh(a, 'branch', '-q', '-D', 'feature/ALPHA-12-merged');
-    sh(a, 'checkout', '-q', '-b', 'feature/ALPHA-13-dropped', 'main');
-    commit(a, 'ALPHA-13 dropped with its branch');
+    sh(a, 'merge', '-q', '--ff-only', 'feature/ACME-12-merged');
+    sh(a, 'branch', '-q', '-D', 'feature/ACME-12-merged');
+    sh(a, 'checkout', '-q', '-b', 'feature/ACME-13-dropped', 'main');
+    commit(a, 'ACME-13 dropped with its branch');
     sh(a, 'checkout', '-q', 'main');
-    sh(a, 'branch', '-q', '-D', 'feature/ALPHA-13-dropped');
+    sh(a, 'branch', '-q', '-D', 'feature/ACME-13-dropped');
     const elsewhere = makeRepo('outside-elsewhere');
     commit(elsewhere, 'written by someone else');
     sh(a, 'checkout', '-q', '-b', 'only-merged-into', 'main');
@@ -578,11 +578,11 @@ try {
     const other = (repo, branch) => d.otherCommits.find((o) => o.repo === repo && o.branch === branch);
     const titles = (o) => o.commits.map((c) => c.subject);
     ok('a branch with a session is not repeated', () => { assert.equal(group(d, 'outside-a', withSession).evidence, 'committed'); assert.equal(other('outside-a', withSession), undefined); });
-    ok('work committed by hand on another branch is found', () => { const o = other('outside-a', 'feature/ALPHA-11-by-hand'); assert.ok(o); assert.equal(o.ticket, 'ALPHA-11'); assert.equal(o.evidence, 'committed'); assert.equal(o.commitCount, 1); assert.ok(titles(o)[0].startsWith('ALPHA-11 done by hand')); });
+    ok('work committed by hand on another branch is found', () => { const o = other('outside-a', 'feature/ACME-11-by-hand'); assert.ok(o); assert.equal(o.ticket, 'ACME-11'); assert.equal(o.evidence, 'committed'); assert.equal(o.commitCount, 1); assert.ok(titles(o)[0].startsWith('ACME-11 done by hand')); });
     ok('a commit that was reset away is not', () => assert.ok(!JSON.stringify(d.otherCommits).includes('thrown away')));
     ok('secrets in its commit subjects are redacted', () => assert.ok(!JSON.stringify(d.otherCommits).includes('abcd1234efgh5678')));
-    ok('a branch merged and deleted the same day is found', () => { const o = other('outside-a', 'feature/ALPHA-12-merged'); assert.ok(o); assert.equal(o.branchExists, false); assert.deepEqual(titles(o), ['ALPHA-12 merged and deleted']); });
-    ok('work deleted with its branch is not', () => assert.ok(!JSON.stringify(d.otherCommits).includes('ALPHA-13')));
+    ok('a branch merged and deleted the same day is found', () => { const o = other('outside-a', 'feature/ACME-12-merged'); assert.ok(o); assert.equal(o.branchExists, false); assert.deepEqual(titles(o), ['ACME-12 merged and deleted']); });
+    ok('work deleted with its branch is not', () => assert.ok(!JSON.stringify(d.otherCommits).includes('ACME-13')));
     ok('commits that arrived through a merge are not', () => { assert.equal(other('outside-a', 'only-merged-into'), undefined); assert.ok(!JSON.stringify(d.otherCommits).includes('someone else')); });
     ok('a repository with no session today, but one this month, is looked at', () => { const o = other('outside-b', 'main'); assert.ok(o); assert.ok(titles(o).includes('hotfix by hand')); });
     ok('a repository never opened in a session is not', () => assert.ok(!d.otherCommits.some((o) => o.repo === 'outside-elsewhere')));
@@ -620,8 +620,8 @@ try {
   {
     // The project is the repository's name on GitHub or GitLab, whatever the folder it was cloned into is called.
     const project = (folder, url) => { const r = makeRepo(folder); if (url) sh(r, 'remote', 'add', 'origin', url); commit(r, 'work in ' + folder); return r; };
-    const web = project('projects/web', 'https://deploy:ghp_notarealtoken123@github.com/acme/AutoZulu.git');
-    const api = project('projects/api', 'git@gitlab.com:group/sub/DryTripping.git');
+    const web = project('projects/web', 'https://deploy:ghp_notarealtoken123@github.com/acme/Kestrel.git');
+    const api = project('projects/api', 'git@gitlab.com:group/sub/Juniper.git');
     const ssh = project('projects/billing', 'ssh://git@gitlab.example:2222/team/billing-api/');
     const local = project('projects/plain', null);
     const odd = project('projects/odd', 'https://code.example/team/name with spaces');
@@ -638,13 +638,13 @@ try {
     });
     const d = digest(root);
     const repos = d.groups.map((g) => g.repo).sort();
-    ok('a repository is named as its host names it, not after its folder', () => assert.deepEqual(repos, ['AutoZulu', 'DryTripping', 'billing-api', 'odd', 'plain', 'two']));
+    ok('a repository is named as its host names it, not after its folder', () => assert.deepEqual(repos, ['Juniper', 'Kestrel', 'billing-api', 'odd', 'plain', 'two']));
     ok('the remote address, and anything in it, is never printed', () => { const out = JSON.stringify(d); assert.ok(!out.includes('ghp_notarealtoken123')); assert.ok(!out.includes('github.com/acme')); assert.ok(!out.includes('gitlab.com:group')); });
     ok('with git checks off, the folder name is used', () => assert.ok(digest(root, '--no-git').groups.some((g) => g.repo === 'web')));
     const byHand = project('projects/byhand', 'https://github.com/acme/Shiplog-Site.git');
     const later = digest(sessions('projects-later', { '-7/a.jsonl': [user(yesterday(15, 0), byHand, 'main', 'old')] }));
     ok('commits made outside a session carry the same name', () => assert.ok(later.otherCommits.some((o) => o.repo === 'Shiplog-Site')));
-    ok('an entry has no client field any more', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: 'StarLabs', repo: 'r' }); assert.equal(e.client, undefined); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'title', 'type']); });
+    ok('an entry has no client field any more', () => { const e = cleanEntry({ date: '2026-01-05', title: 't', client: 'Example Ltd', repo: 'r' }); assert.equal(e.client, undefined); assert.deepEqual(Object.keys(e), ['date', 'ticket', 'repo', 'title', 'type']); });
     ok('the --client setting is gone', () => assert.throws(() => node(['--data-dir', path.join(tmp, 'no-clients'), '--client', web + '=Acme'])));
   }
   {
@@ -667,18 +667,18 @@ try {
     const draft = path.join(data, 'note-draft.txt');
     const notesFile = path.join(data, 'notes.jsonl');
     const web = makeRepo('notes/web');
-    sh(web, 'remote', 'add', 'origin', 'https://github.com/acme/AutoZulu.git');
+    sh(web, 'remote', 'add', 'origin', 'https://github.com/acme/Kestrel.git');
     const plain = path.join(tmp, 'notes-plain'); fs.mkdirSync(plain);
     const add = (cwd, text) => { fs.writeFileSync(draft, text); return JSON.parse(node(['--data-dir', data, '--add-note', draft], { cwd })); };
     const label = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const today = label(now);
     const yday = label(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
 
-    const first = add(web, 'Call with the AutoZulu team\nabout the launch date');
+    const first = add(web, 'Call with the Kestrel team\nabout the launch date');
     ok('a note is saved with the day, the time and the project of the folder it was written in', () => {
-      assert.equal(first.ok, true); assert.equal(first.date, today); assert.equal(first.repo, 'AutoZulu'); assert.match(first.time, /^\d\d:\d\d$/);
+      assert.equal(first.ok, true); assert.equal(first.date, today); assert.equal(first.repo, 'Kestrel'); assert.match(first.time, /^\d\d:\d\d$/);
     });
-    ok('the note is kept on one line, as written', () => assert.equal(JSON.parse(fs.readFileSync(notesFile, 'utf8').trim()).text, 'Call with the AutoZulu team about the launch date'));
+    ok('the note is kept on one line, as written', () => assert.equal(JSON.parse(fs.readFileSync(notesFile, 'utf8').trim()).text, 'Call with the Kestrel team about the launch date'));
     ok('the draft file is removed once the note is saved', () => assert.ok(!fs.existsSync(draft)));
     const outside = add(plain, 'Reviewed the pull request for the export');
     ok('a note written outside a repository has no project', () => assert.equal(outside.repo, null));
@@ -693,7 +693,7 @@ try {
     ok('adding a note needs the data folder', () => assert.throws(() => node(['--add-note', draft], { cwd: web })));
 
     // A note left from yesterday, and a line that cannot be read.
-    fs.appendFileSync(notesFile, JSON.stringify({ date: yday, time: '17:30', text: 'Deployed the hotfix by hand', repo: 'AutoZulu' }) + '\n');
+    fs.appendFileSync(notesFile, JSON.stringify({ date: yday, time: '17:30', text: 'Deployed the hotfix by hand', repo: 'Kestrel' }) + '\n');
     fs.appendFileSync(notesFile, '{"date":"' + today + '","text":"cut off while be\n');
     const d = digest(path.join(tmp, 'none'), '--data-dir', data);
     ok('the day\'s digest offers that day\'s notes, in the order they were written', () => {
@@ -703,7 +703,7 @@ try {
     ok('notes left on other days are counted, so they are not forgotten', () => assert.deepEqual(d.notesOtherDays, [{ date: yday, count: 1 }]));
     ok('a damaged line in the notes is reported', () => assert.ok(d.warnings.some((w) => w.includes('notes.jsonl'))));
     ok('notes written today are not called left over when another day is read', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').notesOtherDays, []));
-    ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes, [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'AutoZulu' }]));
+    ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes, [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'Kestrel' }]));
     const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
     ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
     const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today']));
@@ -743,7 +743,7 @@ try {
     fs.writeFileSync(path.join(full, 'note-draft.txt'), 'one too many');
     ok('a day holds at most 30 notes', () => assert.throws(() => node(['--data-dir', full, '--add-note', path.join(full, 'note-draft.txt')], { cwd: plain })));
 
-    const busy = { date: today, warnings: [], pending: [], userNotes: Array.from({ length: 30 }, () => ({ time: '09:00', text: 'n'.repeat(500), repo: 'AutoZulu' })), groups: [], otherCommits: [] };
+    const busy = { date: today, warnings: [], pending: [], userNotes: Array.from({ length: 30 }, () => ({ time: '09:00', text: 'n'.repeat(500), repo: 'Kestrel' })), groups: [], otherCommits: [] };
     for (let i = 0; i < 40; i++) busy.groups.push({ repo: 'g' + i, branch: 'b', evidence: 'committed', prompts: Array.from({ length: 10 }, () => 'p'.repeat(240)), closingNotes: ['n'.repeat(500)], filesEdited: [], gitCommands: [], git: { commits: [] } });
     const fitted = fitToBudget(busy);
     ok('a day full of long notes still fits the output limit, and says the notes were shortened', () => { assert.ok(JSON.stringify(fitted).length <= 24000); assert.equal(fitted.userNotes.length, 30); assert.ok(fitted.userNotes.every((n) => n.text.length <= 120)); assert.ok(fitted.userNotesNote); });
@@ -756,11 +756,11 @@ try {
     const label = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const ago = (n) => label(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
     const lines = [
-      { date: ago(10), ticket: 'ALPHA-1', repo: 'AutoZulu', title: 'Old work', type: 'bug' },
-      { date: ago(3), ticket: 'ALPHA-7', repo: 'AutoZulu', title: 'First wording', type: 'bug', fix: 'Changed the join.' },
+      { date: ago(10), ticket: 'ACME-1', repo: 'Kestrel', title: 'Old work', type: 'bug' },
+      { date: ago(3), ticket: 'ACME-7', repo: 'Kestrel', title: 'First wording', type: 'bug', fix: 'Changed the join.' },
       { date: ago(3), ticket: 'BETA-2', title: 'Billing export', type: 'feature', problem: 'p', fix: 'Added the CSV export.', why: 'w', hours: 2 },
-      { date: ago(3), ticket: 'ALPHA-7', repo: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' },
-      { date: ago(0), ticket: 'ALPHA-9', repo: 'AutoZulu', title: 'Done this morning', type: 'chore' }
+      { date: ago(3), ticket: 'ACME-7', repo: 'Kestrel', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' },
+      { date: ago(0), ticket: 'ACME-9', repo: 'Kestrel', title: 'Done this morning', type: 'chore' }
     ].map(pageLine);
     const pageWith = (extra) => fs.readFileSync(template, 'utf8').replace('#APPEND-NEW-ENTRIES-ABOVE', () => [...extra, '#APPEND-NEW-ENTRIES-ABOVE'].join('\n'));
     const page = path.join(tmp, 'standup-page.html');
@@ -768,15 +768,15 @@ try {
     const s = JSON.parse(node(['--standup', page]));
     ok('it reports the last day before today that has entries, so Monday shows Friday', () => { assert.equal(s.today, ago(0)); assert.equal(s.lastDay, ago(3)); });
     ok('only that day\'s entries, with the later wording of the same ticket', () => assert.deepEqual(s.entries.map((e) => e.title), ['Corrected wording', 'Billing export']));
-    ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { date: ago(3), ticket: 'ALPHA-7', project: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
+    ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { date: ago(3), ticket: 'ACME-7', project: 'Kestrel', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
     ok('with no standup days set, the range is that one day', () => { assert.equal(s.from, ago(3)); assert.equal(s.to, ago(3)); assert.equal(s.basis, 'last-logged-day'); });
     ok('an entry with no repository is filed under its ticket\'s letters, as on the page', () => assert.equal(s.entries[1].project, 'BETA'));
     ok('a line that cannot be read is counted', () => assert.equal(s.unreadableLines, 1));
-    const zulu = JSON.parse(node(['--standup', page, '--project', 'autozulu']));
-    ok('one project can be picked, whatever its letter case', () => { assert.equal(zulu.lastDay, ago(3)); assert.deepEqual(zulu.entries.map((e) => e.ticket), ['ALPHA-7']); });
+    const picked = JSON.parse(node(['--standup', page, '--project', 'kestrel']));
+    ok('one project can be picked, whatever its letter case', () => { assert.equal(picked.lastDay, ago(3)); assert.deepEqual(picked.entries.map((e) => e.ticket), ['ACME-7']); });
     const none = JSON.parse(node(['--standup', page, '--project', 'Nothing']));
     ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
-    ok('a name that is no project on the page is said to be unknown, with the projects there are', () => { assert.equal(none.unknownProject, true); assert.deepEqual(none.projects, ['AutoZulu', 'BETA']); assert.equal(zulu.unknownProject, undefined); assert.equal(zulu.projects, undefined); });
+    ok('a name that is no project on the page is said to be unknown, with the projects there are', () => { assert.equal(none.unknownProject, true); assert.deepEqual(none.projects, ['Kestrel', 'BETA']); assert.equal(picked.unknownProject, undefined); assert.equal(picked.projects, undefined); });
     ok('a page with no Work Log data is refused', () => { const bad = path.join(tmp, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => node(['--standup', bad])); });
     const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(fs.readFileSync(page, 'utf8'))[0];
     const blockFile = path.join(tmp, 'standup-block.html');
@@ -786,7 +786,7 @@ try {
       // Standups on Monday, Wednesday and Friday: each covers the days since the one before. 2026-12-07 is a Monday.
       const sd = path.join(tmp, 'standup-days'); fs.mkdirSync(sd);
       const week = path.join(tmp, 'standup-week.html');
-      const on = (date, ticket) => pageLine({ date, ticket, repo: 'AutoZulu', title: 'Work on ' + ticket, type: 'feature' });
+      const on = (date, ticket) => pageLine({ date, ticket, repo: 'Kestrel', title: 'Work on ' + ticket, type: 'feature' });
       fs.writeFileSync(week, pageWith([on('2026-12-03', 'A-3'), on('2026-12-04', 'A-4'), on('2026-12-05', 'A-5'), on('2026-12-08', 'A-8'), on('2026-12-07', 'A-7'), on('2026-12-09', 'A-9'), on('2026-12-10', 'A-10')]));
       const run = (...args) => JSON.parse(node(['--standup', week, '--data-dir', sd, ...args]));
       const tickets = (r) => r.entries.map((e) => e.ticket);
@@ -810,7 +810,7 @@ try {
       ok('clearing the days goes back to the last logged day', () => { assert.equal(off.config.standupDays, undefined); const r = run('--date', '2026-12-09'); assert.equal(r.basis, 'last-logged-day'); assert.deepEqual(tickets(r), ['A-8']); });
     }
     const busy = path.join(tmp, 'standup-busy.html');
-    fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ALPHA-' + (100 + i), repo: 'AutoZulu', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
+    fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ACME-' + (100 + i), repo: 'Kestrel', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
     const many = node(['--standup', busy]);
     ok('a very busy day still fits the output limit, and says what was left out', () => { const b = JSON.parse(many); assert.ok(many.length <= 24000, String(many.length)); assert.equal(b.entries.length, 40); assert.equal(b.entryCount, 100); assert.ok(b.entries.every((e) => e.fix.length <= 200)); });
   }
@@ -833,9 +833,9 @@ try {
     for (let r = 0; r < 14; r++) {
       const dir = path.join(tmp, 'busy' + r); fs.mkdirSync(dir);
       for (let i = 0; i < 40; i++) {
-        lines.push(user(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', 'Please look at this in detail. '.repeat(12) + i));
-        lines.push(say(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', 'Here is a long explanation of what I found. '.repeat(14) + i));
-        lines.push(asst(at(9, i), dir, 'feature/ALPHA-' + (100 + r) + '-work', [{ type: 'tool_use', id: 'x', name: 'Write', input: { file_path: path.join(dir, 'src/components/some/deep/folder/File' + i + '.tsx') } }]));
+        lines.push(user(at(9, i), dir, 'feature/ACME-' + (100 + r) + '-work', 'Please look at this in detail. '.repeat(12) + i));
+        lines.push(say(at(9, i), dir, 'feature/ACME-' + (100 + r) + '-work', 'Here is a long explanation of what I found. '.repeat(14) + i));
+        lines.push(asst(at(9, i), dir, 'feature/ACME-' + (100 + r) + '-work', [{ type: 'tool_use', id: 'x', name: 'Write', input: { file_path: path.join(dir, 'src/components/some/deep/folder/File' + i + '.tsx') } }]));
       }
     }
     const root = sessions('busy', { '-b/a.jsonl': lines });
@@ -844,9 +844,9 @@ try {
     ok('a very busy day still fits what Claude Code can read', () => { assert.ok(raw.length <= 25000, 'length ' + raw.length); assert.equal(d.truncated, true); assert.ok(d.warnings[0].includes('too large')); });
     ok('every group is either printed or named as left out', () => assert.equal(d.groups.length + (d.omittedGroups || []).length, 14));
     // A long queue, many warnings and many groups at once.
-    const mk = (i, evidence) => ({ repo: 'repo' + i, path: '/x/repo' + i, branch: 'feature/ALPHA-' + i + '-work', evidence, prompts: ['p'.repeat(200)], closingNotes: ['n'.repeat(400)], filesEdited: ['a/b/c.ts'], gitCommands: ['git commit -m x'], git: evidence === 'committed' ? { commits: [{ hash: 'abc', time: '10:00', subject: 's'.repeat(100) }] } : null });
+    const mk = (i, evidence) => ({ repo: 'repo' + i, path: '/x/repo' + i, branch: 'feature/ACME-' + i + '-work', evidence, prompts: ['p'.repeat(200)], closingNotes: ['n'.repeat(400)], filesEdited: ['a/b/c.ts'], gitCommands: ['git commit -m x'], git: evidence === 'committed' ? { commits: [{ hash: 'abc', time: '10:00', subject: 's'.repeat(100) }] } : null });
     const big = { date: '2026-12-03', warnings: Array.from({ length: 150 }, (_, i) => 'warning number ' + i + ' ' + 'w'.repeat(200)), truncated: undefined, omittedGroups: undefined,
-      pending: Array.from({ length: 40 }, (_, i) => ({ date: '2026-12-0' + (1 + i % 3), ticket: 'ALPHA-' + i, title: 't'.repeat(150), type: 'bug', problem: 'p'.repeat(900), fix: 'f'.repeat(900) })),
+      pending: Array.from({ length: 40 }, (_, i) => ({ date: '2026-12-0' + (1 + i % 3), ticket: 'ACME-' + i, title: 't'.repeat(150), type: 'bug', problem: 'p'.repeat(900), fix: 'f'.repeat(900) })),
       pendingCount: undefined, pendingNote: undefined, groups: [...Array.from({ length: 5 }, (_, i) => mk(i, 'committed')), ...Array.from({ length: 400 }, (_, i) => mk(100 + i, 'no-commits'))] };
     const fitted = fitToBudget(big);
     const text = JSON.stringify(fitted);
@@ -880,14 +880,14 @@ try {
   /* ============================================================ entries and the page */
   section('entries and the page');
   {
-    const hostile = { date: '2026-12-03', ticket: 'ALPHA-1', title: 'Removed the stray </script> tag & <!-- <script> comment', type: 'bug', fix: '</script><img src=x onerror=alert(1)>\u2028line', why: 'a "quoted" reason\nwith a newline' };
+    const hostile = { date: '2026-12-03', ticket: 'ACME-1', title: 'Removed the stray </script> tag & <!-- <script> comment', type: 'bug', fix: '</script><img src=x onerror=alert(1)>\u2028line', why: 'a "quoted" reason\nwith a newline' };
     const line = pageLine(hostile);
     ok('a page line contains no markup characters', () => { assert.ok(!/[<>&\u2028\u2029\n]/.test(line)); });
     ok('a page line reads back as the same entry', () => { const back = JSON.parse(line); assert.equal(back.title, hostile.title); assert.equal(back.fix, '</script><img src=x onerror=alert(1)> line'); });
     ok('an entry needs a real date and a title', () => { assert.throws(() => cleanEntry({ date: '2026-13-45', title: 'x' })); assert.throws(() => cleanEntry({ date: '2026-12-03' })); });
     ok('hours of zero are left out, not an error', () => assert.ok(!('hours' in cleanEntry({ date: '2026-12-03', title: 'x', hours: 0 }))));
     ok('two no-ticket entries on one day are different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '', title: 'Review PRs' }), entryKey({ date: '2026-12-03', ticket: '', title: 'Fix CI' })));
-    ok('the same ticket on the same day is the same work', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'alpha-1', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', title: 'b' })));
+    ok('the same ticket on the same day is the same work', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'acme-1', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ACME-1', title: 'b' })));
 
     // Insert lines into the real template the way the command does, then read the block the way the page does.
     const page = fs.readFileSync(template, 'utf8');
@@ -924,7 +924,7 @@ try {
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--rebuild-page', oldFile, '--out', oldFile])));
     }
-    const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ALPHA-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
+    const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
     {
@@ -935,26 +935,26 @@ try {
       ok('a rebuild says which entries it had to shorten', () => assert.deepEqual(rebuildPage(long, page).changed, [3]));
     }
     ok('text is never cut through a character', () => { const t = cleanEntry({ date: '2026-12-03', title: 't'.repeat(199) + '\ud83d\ude00' }).title; assert.equal(t.length, 199); });
-    ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', ticket: 'ALPHA-1\u200b', repo: 'x\u202e' }); assert.equal(e.ticket, 'ALPHA-1'); assert.equal(e.repo, 'x'); });
+    ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', ticket: 'ACME-1\u200b', repo: 'x\u202e' }); assert.equal(e.ticket, 'ACME-1'); assert.equal(e.repo, 'x'); });
 
     // Entry text with comment-like characters must survive a rebuild untouched.
     const globs = [
-      { date: '2026-12-01', ticket: 'ALPHA-1', title: 'Route /api/* through the gateway' },
-      { date: '2026-12-01', ticket: 'ALPHA-2', title: 'Second entry between the two' },
-      { date: '2026-12-01', ticket: 'ALPHA-3', title: 'Third entry between the two' },
-      { date: '2026-12-01', ticket: 'ALPHA-4', title: 'Lint src/**/*.ts and send Accept: */*' },
-      { date: '2026-12-01', ticket: 'ALPHA-5', title: 'Last' }
+      { date: '2026-12-01', ticket: 'ACME-1', title: 'Route /api/* through the gateway' },
+      { date: '2026-12-01', ticket: 'ACME-2', title: 'Second entry between the two' },
+      { date: '2026-12-01', ticket: 'ACME-3', title: 'Third entry between the two' },
+      { date: '2026-12-01', ticket: 'ACME-4', title: 'Lint src/**/*.ts and send Accept: */*' },
+      { date: '2026-12-01', ticket: 'ACME-5', title: 'Last' }
     ];
     const withGlobs = page.replace(marker, [...globs.map(pageLine), marker].join('\n'));
     const rg = rebuildPage(withGlobs, page);
     ok('rebuilding keeps entries that contain /* and */', () => { assert.equal(rg.linesIn, 5); assert.equal(rg.entries, 5); assert.equal(rg.unreadable.length, 0); assert.ok(rg.html.includes('src/**/*.ts and send Accept: */*')); });
     const legacyGlobs = '<script id="worklog-data">\n/*\n  notes that mention src/**\n  and more notes\n*/\nwindow.WORKLOG = [\n' + globs.map((g) => JSON.stringify(g) + ',').join('\n') + '\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('and so does a page in the first data format', () => { const r = rebuildPage(legacyGlobs, page); assert.equal(r.entries, 5); assert.equal(r.unreadable.length, 0); });
-    const twice = page.replace(marker, [pageLine({ date: '2026-12-01', ticket: 'ALPHA-1', title: 'first wording' }), pageLine({ date: '2026-12-01', ticket: 'ALPHA-1', title: 'corrected wording' }), marker].join('\n'));
+    const twice = page.replace(marker, [pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'first wording' }), pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'corrected wording' }), marker].join('\n'));
     ok('rebuilding keeps both lines of a corrected entry', () => { const r = rebuildPage(twice, page); assert.equal(r.entries, 2); assert.ok(r.html.includes('corrected wording')); });
 
     ok('the same issue number in two repositories is different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' })));
-    ok('a ticket with a project key is the same work in any repository', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ALPHA-1', repo: 'api', title: 'b' })));
+    ok('a ticket with a project key is the same work in any repository', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'api', title: 'b' })));
 
     const quoting = pageLine({ date: '2026-12-03', ticket: '', title: 'Document the #APPEND-NEW-ENTRIES-ABOVE marker' });
     ok('an entry that quotes the marker does not add a second marker', () => { assert.ok(!quoting.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(quoting).title, 'Document the #APPEND-NEW-ENTRIES-ABOVE marker'); assert.equal(page.replace(marker, quoting + '\n' + marker).split(marker).length - 1, 1); });
@@ -963,27 +963,27 @@ try {
     const data = path.join(tmp, 'data');
     const file = path.join(tmp, 'approved.json');
     fs.writeFileSync(file, JSON.stringify([
-      { date: '2026-12-03', ticket: 'ALPHA-7244', title: "It's a fix with 'quotes'", type: 'bug', fix: 'Left join.' },
+      { date: '2026-12-03', ticket: 'ACME-7244', title: "It's a fix with 'quotes'", type: 'bug', fix: 'Left join.' },
       { date: '2026-12-03', ticket: '', title: 'Review PRs', type: 'review' },
       { date: '2026-12-03', ticket: '', title: 'Fix CI', type: 'chore' }
     ]));
     const lines = node(['--format-entries', file]).trim().split('\n');
-    ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ALPHA-7244'); });
+    ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ACME-7244'); });
     {
       // What the commands print is what gets pasted into the page, so it must be the escaped form.
       const hostileFile = path.join(tmp, 'hostile.json'), hostileData = path.join(tmp, 'hostile-data');
-      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ALPHA-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
       const printed = node(['--format-entries', hostileFile]);
       node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
       const queued = node(['--data-dir', hostileData, '--format-pending']);
       ok('format-entries and format-pending print escaped lines', () => { for (const out of [printed, queued]) { assert.ok(!/[<>&]/.test(out)); assert.ok(!out.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(out).title, 'Removed </script> & <!-- <script>'); } });
-      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'alpha-9', title: 'Corrected wording', type: 'bug' }]));
+      fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'acme-9', title: 'Corrected wording', type: 'bug' }]));
       const after = JSON.parse(node(['--data-dir', hostileData, '--queue-entries', hostileFile]));
       {
         // A queue whose last line was cut off while being written.
         const cutData = path.join(tmp, 'cut-queue');
         fs.mkdirSync(cutData);
-        fs.writeFileSync(path.join(cutData, 'pending.jsonl'), '{"date":"2026-12-01","ticket":"ALPHA-1","title":"cut off while being wri');
+        fs.writeFileSync(path.join(cutData, 'pending.jsonl'), '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off while being wri');
         const warned = digest(path.join(tmp, 'none'), '--data-dir', cutData).warnings.some((w) => w.includes('could not be read'));
         const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', hostileFile]));
         ok('a cut line in the queue is reported, set aside, and does not swallow the next entry', () => { assert.ok(warned); assert.equal(r.pendingCount, 1); assert.equal(r.unreadableQueueLines, 1); assert.equal(node(['--data-dir', cutData, '--format-pending']).trim().split('\n').length, 1); assert.ok(fs.readFileSync(path.join(cutData, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
@@ -1012,8 +1012,8 @@ try {
   /* ============================================================ ticket ids and branch names */
   section('ticket ids and branch names');
   const t = (b, want, p) => ok(`${b || '(empty)'} -> ${want}`, () => assert.equal(ticketFrom(b, p), want));
-  t('feature/ALPHA-7244-vat-export', 'ALPHA-7244');
-  t('alpha-7244', 'ALPHA-7244');
+  t('feature/ACME-7244-vat-export', 'ACME-7244');
+  t('acme-7244', 'ACME-7244');
   t('bugfix/ops-12_fix-cron', 'OPS-12');
   t('feature/fix-3-for-BETA-88', 'BETA-88');
   t('PROJ2-15', 'PROJ2-15');
@@ -1025,7 +1025,7 @@ try {
   t('fix-123', '#123');
   for (const b of ['release-2026', 'hotfix/v2-1', 'main', '', 'dependabot/npm_and_yarn/lodash-4.17.21', 'chore/bump-lodash-4.17.21', 'feature/oauth2-1-login', 'log4j-2-upgrade', 'py3-11-support', 'gpt-4-prompts', 'feature/2026-12-migration', '2026-12-03-cleanup', 'release/1.2', 'feat/d486-part-page', 'feature/v2']) t(b, null);
   const guess = (b, ticket, isGuess) => ok(`${b} is ${isGuess ? 'a guess' : 'certain'}`, () => assert.deepEqual(ticketInfo(b), { ticket, guess: isGuess }));
-  guess('feature/ALPHA-7244-vat-export', 'ALPHA-7244', false);
+  guess('feature/ACME-7244-vat-export', 'ACME-7244', false);
   guess('issue-486', '#486', false);
   guess('gh-12', '#12', false);
   guess('feature/#77-thing', '#77', false);
@@ -1033,9 +1033,9 @@ try {
   guess('fix/404-page', '#404', true);
   guess('feature/2-column-layout', '#2', true);
   guess('tailwind-4-upgrade', 'TAILWIND-4', true);
-  guess('alpha-7244', 'ALPHA-7244', true);
+  guess('acme-7244', 'ACME-7244', true);
   ok('only plain branch names are passed to git', () => {
-    for (const good of ['main', 'feature/ALPHA-7244-vat-export', 'user/kh/fix_1.2']) assert.ok(safeBranch(good), good);
+    for (const good of ['main', 'feature/ACME-7244-vat-export', 'user/kh/fix_1.2']) assert.ok(safeBranch(good), good);
     for (const badName of ['--upload-pack=x', '-x', 'a..b', 'a b', 'main^{/x}', 'x@{upstream}', 'a:b', 'HEAD', '', 'a\nb', '.hidden', 'x.lock']) assert.ok(!safeBranch(badName), badName);
   });
 
@@ -1079,9 +1079,9 @@ try {
   keeps('the token: it expires after 15 minutes');
   keeps('bypass=enabled for the compass: north setting');
   keeps('tokens: 12000 used by the tokenizer');
-  keeps('Fix the VAT export for ALPHA-7244 in export.js');
+  keeps('Fix the VAT export for ACME-7244 in export.js');
   keeps('app/Http/Controllers/Api/V2/InvoiceExportController.php');
-  keeps('git push -u origin feature/ALPHA-7244-vat-export-for-customers-without-vat-id');
+  keeps('git push -u origin feature/ACME-7244-vat-export-for-customers-without-vat-id');
   keeps('set max_tokens=4096 and temperature=0');
   keeps('secretary: none');
   keeps('the pk_customer_invoice_id column is the primary key');

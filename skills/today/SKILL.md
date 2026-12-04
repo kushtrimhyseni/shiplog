@@ -84,7 +84,7 @@ Commits the user made on another machine are not listed. Commits made on this
 machine outside these branches are in `otherCommits`. If a group has a `note`,
 pass it on to the user.
 
-Several groups can share one ticket with a project key, such as `ALPHA-7244`
+Several groups can share one ticket with a project key, such as `ACME-7244`
 in a front end and a back end repository. Combine those into one entry. Do not
 combine issue numbers such as `#12` across repositories: each repository
 numbers its own issues, so they are different work.
@@ -408,7 +408,7 @@ Saved with `--set key=value`. Offer these only when the user asks:
 
 - `artifact`: address of the Work Log artifact
 - `ticketPattern`: a regular expression for ticket ids in branch names, for
-  teams whose ids do not look like `ALPHA-1234`
+  teams whose ids do not look like `ACME-1234`
 - `recordSessionTime`: `true` to fill `hours` from session activity
 - `standupDays`: the days of the week the user has standups, such as
   `mon,wed,fri`, used by `/shiplog:standup`
