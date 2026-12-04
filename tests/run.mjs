@@ -672,6 +672,39 @@ try {
     ok('a day full of long notes still fits the output limit, and says the notes were shortened', () => { assert.ok(JSON.stringify(fitted).length <= 24000); assert.equal(fitted.userNotes.length, 30); assert.ok(fitted.userNotes.every((n) => n.text.length <= 120)); assert.ok(fitted.userNotesNote); });
   }
 
+  /* ============================================================ standup */
+  section('standup');
+  {
+    // The standup reads the Work Log page: what was logged on the last day before today that has entries.
+    const label = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const ago = (n) => label(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
+    const lines = [
+      { date: ago(10), ticket: 'ALPHA-1', repo: 'AutoZulu', title: 'Old work', type: 'bug' },
+      { date: ago(3), ticket: 'ALPHA-7', repo: 'AutoZulu', title: 'First wording', type: 'bug', fix: 'Changed the join.' },
+      { date: ago(3), ticket: 'BETA-2', title: 'Billing export', type: 'feature', problem: 'p', fix: 'Added the CSV export.', why: 'w', hours: 2 },
+      { date: ago(3), ticket: 'ALPHA-7', repo: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' },
+      { date: ago(0), ticket: 'ALPHA-9', repo: 'AutoZulu', title: 'Done this morning', type: 'chore' }
+    ].map(pageLine);
+    const pageWith = (extra) => fs.readFileSync(template, 'utf8').replace('#APPEND-NEW-ENTRIES-ABOVE', () => [...extra, '#APPEND-NEW-ENTRIES-ABOVE'].join('\n'));
+    const page = path.join(tmp, 'standup-page.html');
+    fs.writeFileSync(page, pageWith([...lines, '{"date":"' + ago(3) + '","title":"cut off']));
+    const s = JSON.parse(node(['--standup', page]));
+    ok('it reports the last day before today that has entries, so Monday shows Friday', () => { assert.equal(s.today, ago(0)); assert.equal(s.lastDay, ago(3)); });
+    ok('only that day\'s entries, with the later wording of the same ticket', () => assert.deepEqual(s.entries.map((e) => e.title), ['Corrected wording', 'Billing export']));
+    ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { ticket: 'ALPHA-7', project: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
+    ok('an entry with no repository is filed under its ticket\'s letters, as on the page', () => assert.equal(s.entries[1].project, 'BETA'));
+    ok('a line that cannot be read is counted', () => assert.equal(s.unreadableLines, 1));
+    const zulu = JSON.parse(node(['--standup', page, '--project', 'autozulu']));
+    ok('one project can be picked, whatever its letter case', () => { assert.equal(zulu.lastDay, ago(3)); assert.deepEqual(zulu.entries.map((e) => e.ticket), ['ALPHA-7']); });
+    const none = JSON.parse(node(['--standup', page, '--project', 'Nothing']));
+    ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
+    ok('a page with no Work Log data is refused', () => { const bad = path.join(tmp, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => node(['--standup', bad])); });
+    const busy = path.join(tmp, 'standup-busy.html');
+    fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ALPHA-' + (100 + i), repo: 'AutoZulu', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
+    const many = node(['--standup', busy]);
+    ok('a very busy day still fits the output limit, and says what was left out', () => { const b = JSON.parse(many); assert.ok(many.length <= 24000, String(many.length)); assert.equal(b.entries.length, 40); assert.equal(b.entryCount, 100); assert.ok(b.entries.every((e) => e.fix.length <= 200)); });
+  }
+
   /* ============================================================ order, size, format */
   section('order, size and format');
   {
