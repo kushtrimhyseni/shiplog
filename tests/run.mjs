@@ -758,7 +758,8 @@ try {
     const s = JSON.parse(node(['--standup', page]));
     ok('it reports the last day before today that has entries, so Monday shows Friday', () => { assert.equal(s.today, ago(0)); assert.equal(s.lastDay, ago(3)); });
     ok('only that day\'s entries, with the later wording of the same ticket', () => assert.deepEqual(s.entries.map((e) => e.title), ['Corrected wording', 'Billing export']));
-    ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { ticket: 'ALPHA-7', project: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
+    ok('each entry is short: ticket, project, title, type and the fix', () => assert.deepEqual(s.entries[0], { date: ago(3), ticket: 'ALPHA-7', project: 'AutoZulu', title: 'Corrected wording', type: 'bug', fix: 'Fixed the join in the export query.' }));
+    ok('with no standup days set, the range is that one day', () => { assert.equal(s.from, ago(3)); assert.equal(s.to, ago(3)); assert.equal(s.basis, 'last-logged-day'); });
     ok('an entry with no repository is filed under its ticket\'s letters, as on the page', () => assert.equal(s.entries[1].project, 'BETA'));
     ok('a line that cannot be read is counted', () => assert.equal(s.unreadableLines, 1));
     const zulu = JSON.parse(node(['--standup', page, '--project', 'autozulu']));
@@ -770,6 +771,33 @@ try {
     const blockFile = path.join(tmp, 'standup-block.html');
     fs.writeFileSync(blockFile, block);
     ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(node(['--standup', blockFile])), s); });
+    {
+      // Standups on Monday, Wednesday and Friday: each covers the days since the one before. 2026-12-07 is a Monday.
+      const sd = path.join(tmp, 'standup-days'); fs.mkdirSync(sd);
+      const week = path.join(tmp, 'standup-week.html');
+      const on = (date, ticket) => pageLine({ date, ticket, repo: 'AutoZulu', title: 'Work on ' + ticket, type: 'feature' });
+      fs.writeFileSync(week, pageWith([on('2026-12-03', 'A-3'), on('2026-12-04', 'A-4'), on('2026-12-05', 'A-5'), on('2026-12-08', 'A-8'), on('2026-12-07', 'A-7'), on('2026-12-09', 'A-9'), on('2026-12-10', 'A-10')]));
+      const run = (...args) => JSON.parse(node(['--standup', week, '--data-dir', sd, ...args]));
+      const tickets = (r) => r.entries.map((e) => e.ticket);
+      const saved = JSON.parse(node(['--data-dir', sd, '--set', 'standupDays=Friday, mon WED']));
+      ok('standup days are saved in week order, however they were typed', () => assert.equal(saved.config.standupDays, 'mon,wed,fri'));
+      ok('a word that is not a day is refused', () => { assert.throws(() => node(['--data-dir', sd, '--set', 'standupDays=mon,funday'])); assert.throws(() => node(['--data-dir', sd, '--set', 'standupDays=m'])); });
+      const mon = run('--date', '2026-12-07');
+      ok('on Monday it covers Friday and the weekend', () => { assert.equal(mon.from, '2026-12-04'); assert.equal(mon.to, '2026-12-06'); assert.equal(mon.basis, 'standup-days'); assert.deepEqual(tickets(mon), ['A-4', 'A-5']); });
+      const wed = run('--date', '2026-12-09');
+      ok('on Wednesday it covers Monday and Tuesday, in date order', () => { assert.equal(wed.from, '2026-12-07'); assert.equal(wed.to, '2026-12-08'); assert.deepEqual(tickets(wed), ['A-7', 'A-8']); assert.deepEqual(wed.entries.map((e) => e.date), ['2026-12-07', '2026-12-08']); });
+      ok('on Friday it covers Wednesday and Thursday', () => assert.deepEqual(tickets(run('--date', '2026-12-11')), ['A-9', 'A-10']));
+      ok('on a day with no standup it covers the days since the last one', () => { const tue = run('--date', '2026-12-08'); assert.equal(tue.from, '2026-12-07'); assert.deepEqual(tickets(tue), ['A-7']); });
+      const quiet = run('--date', '2026-12-16');
+      ok('a range with nothing logged says so, and still names the last logged day', () => { assert.equal(quiet.from, '2026-12-14'); assert.equal(quiet.to, '2026-12-15'); assert.deepEqual(quiet.entries, []); assert.equal(quiet.lastDay, '2026-12-10'); });
+      const since = run('--date', '2026-12-09', '--since', '2026-12-04');
+      ok('a start date given for one run wins over the saved days', () => { assert.equal(since.basis, 'since'); assert.equal(since.from, '2026-12-04'); assert.deepEqual(tickets(since), ['A-4', 'A-5', 'A-7', 'A-8']); });
+      ok('the start date must be a real day before today', () => { assert.throws(() => run('--date', '2026-12-09', '--since', '2026-12-09')); assert.throws(() => run('--date', '2026-12-09', '--since', 'monday')); });
+      node(['--data-dir', sd, '--set', 'standupDays=mon,tue,wed,thu,fri']);
+      ok('with a standup every weekday, Monday still reaches back to Friday', () => assert.equal(run('--date', '2026-12-07').from, '2026-12-04'));
+      const off = JSON.parse(node(['--data-dir', sd, '--set', 'standupDays=']));
+      ok('clearing the days goes back to the last logged day', () => { assert.equal(off.config.standupDays, undefined); const r = run('--date', '2026-12-09'); assert.equal(r.basis, 'last-logged-day'); assert.deepEqual(tickets(r), ['A-8']); });
+    }
     const busy = path.join(tmp, 'standup-busy.html');
     fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ALPHA-' + (100 + i), repo: 'AutoZulu', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
     const many = node(['--standup', busy]);
