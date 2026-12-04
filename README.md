@@ -10,7 +10,8 @@ private Work Log artifact on claude.ai with a day-by-day log and charts.
 /shiplog:today                 draft and post today's entries
 /shiplog:today yesterday       or another day: yesterday, 2026-12-03
 /shiplog:note <what you did>   note work that leaves no commit: a call, a review, a deploy
-/shiplog:standup [project]     a standup update from the log, ready to paste
+/shiplog:standup [project]     a standup update since your last standup, ready to paste
+/shiplog:standup days mon wed fri   say once which days you have standups
 ```
 
 Each finished ticket becomes one entry:
