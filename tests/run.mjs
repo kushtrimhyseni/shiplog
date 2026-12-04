@@ -177,6 +177,15 @@ try {
       const g2 = digest(own, '--no-git').groups[0];
       ok('replies to the plugin\'s own commands are not kept as notes about the work', () => assert.deepEqual(g2.closingNotes.map((n) => n.slice(0, 7)), ['Fixed: ', 'Renamed']));
       ok('the text of a skill is not counted as something the user asked', () => assert.deepEqual(g2.prompts, ['fix the export join', 'now rename the helper']));
+      ok('time spent in the plugin\'s own commands is not session activity', () => assert.equal(g2.activeMinutes, 10));
+      const elsewhere2 = path.join(tmp, 'own-only'); fs.mkdirSync(elsewhere2);
+      const onlyOwn = sessions('own-only', { '-e/a.jsonl': [
+        user(at(9, 0), elsewhere2, '', '<command-message>shiplog:standup</command-message>\n<command-name>/shiplog:standup</command-name>\n<command-args></command-args>'),
+        ...Array.from({ length: 12 }, (_, i) => say(at(9, 1 + i), elsewhere2, '', 'Yesterday: fixed the export. Today: nothing is open. Blockers: none. Line ' + i))
+      ] });
+      const quietDay = digest(onlyOwn, '--no-git');
+      ok('a folder where only the plugin\'s own command ran is not listed as work', () => assert.deepEqual(quietDay.groups, []));
+      ok('and such a day is not mistaken for a change in the session file format', () => assert.ok(!quietDay.warnings.some((w) => w.includes('do not look as expected'))));
       const quoted = sessions('own-quoted', { '-q/a.jsonl': [
         user(at(9, 0), dir, '', 'This session is being continued from a previous conversation. Earlier the user ran <command-name>/shiplog:today</command-name> and approved two entries.', { isCompactSummary: true }),
         user(at(9, 1), dir, '', 'Earlier I ran <command-name>/shiplog:today</command-name>, now fix the importer'),
@@ -693,6 +702,7 @@ try {
     });
     ok('notes left on other days are counted, so they are not forgotten', () => assert.deepEqual(d.notesOtherDays, [{ date: yday, count: 1 }]));
     ok('a damaged line in the notes is reported', () => assert.ok(d.warnings.some((w) => w.includes('notes.jsonl'))));
+    ok('notes written today are not called left over when another day is read', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').notesOtherDays, []));
     ok('yesterday\'s digest offers yesterday\'s note', () => assert.deepEqual(digest(path.join(tmp, 'none'), '--data-dir', data, '--date', 'yesterday').userNotes, [{ time: '17:30', text: 'Deployed the hotfix by hand', repo: 'AutoZulu' }]));
     const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
     ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
@@ -766,6 +776,7 @@ try {
     ok('one project can be picked, whatever its letter case', () => { assert.equal(zulu.lastDay, ago(3)); assert.deepEqual(zulu.entries.map((e) => e.ticket), ['ALPHA-7']); });
     const none = JSON.parse(node(['--standup', page, '--project', 'Nothing']));
     ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
+    ok('a name that is no project on the page is said to be unknown, with the projects there are', () => { assert.equal(none.unknownProject, true); assert.deepEqual(none.projects, ['AutoZulu', 'BETA']); assert.equal(zulu.unknownProject, undefined); assert.equal(zulu.projects, undefined); });
     ok('a page with no Work Log data is refused', () => { const bad = path.join(tmp, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => node(['--standup', bad])); });
     const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(fs.readFileSync(page, 'utf8'))[0];
     const blockFile = path.join(tmp, 'standup-block.html');
