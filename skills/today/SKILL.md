@@ -29,8 +29,8 @@ The output is one JSON object:
   and tell the user to run the script with `--inspect`.
 - `pending`: entries approved on an earlier run that could not be posted.
 - `groups`: one item per repository and branch touched that day, with the
-  `client` recorded for its folder, the ticket id found in the branch name, the user's prompts (truncated and
-  redacted), Claude's closing notes, files edited, git commands run, and
+  repository's name (`repo`), the ticket id found in the branch name, the
+  user's prompts (truncated and redacted), Claude's closing notes, files edited, git commands run, and
   `git.commits`.
 - `otherCommits`: branches with commits made that day on this machine but no
   Claude Code session that day. See "Commits made outside sessions" below.
@@ -87,7 +87,7 @@ numbers its own issues, so they are different work.
 session on that branch: by hand, in an editor, or in a repository they did not
 open in Claude Code that day. The script looks in the repositories that had a
 session in the last 30 days. Each item has `repo`, `path`, `branch`, `ticket`,
-`client`, `evidence` and `commits`. `branch` is null when no branch was checked
+`evidence` and `commits`. `branch` is null when no branch was checked
 out, and `branchExists` is false when the branch has since been deleted.
 
 Never draft these on your own. If `otherCommits` is not empty, ask this first,
@@ -119,52 +119,6 @@ group and every picked `otherCommits` item where:
 
 Show the guess and let the user confirm, correct or answer "none".
 
-### Clients
-
-The user may work for several clients, or for an employer and for clients of
-their own, and filters the Work Log by client. Each group and each item in
-`otherCommits` has a `client`:
-
-- a name: the work is for that client. Use it.
-- `""`: the user has said this work is for no client. Leave `client` out.
-- `null`: nobody has been asked yet.
-
-For every finished group and every picked `otherCommits` item where `client`
-is null, ask who the work is for. Put this in the same single question as the
-tickets, one line per repository, not per branch. Offer the names in
-`config.clients`, a new name, or "no client". Use the name exactly as the user
-gives it, so that one client is not logged under two spellings. Ask the same
-for work the user adds later, before drafting it. Do not ask about work that
-is not being logged.
-
-Save the answers so that they are not asked again. Use your file-writing tool,
-not a shell command, to write them to `${CLAUDE_PLUGIN_DATA}/client-rules.json`
-as a JSON array, one item per repository, with the group's `path` as the
-folder:
-
-```json
-[{ "folder": "<path>", "client": "<name>" }]
-```
-
-Then run:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --client-rules "${CLAUDE_PLUGIN_DATA}/client-rules.json"
-```
-
-Use `"-"` as the client for "no client". An empty client removes a rule. If
-the user says that everything under a folder is for one client, save that
-folder instead of each repository: a rule covers every repository below it,
-and the closest rule wins. Check that the printed `config.clients` shows what
-you sent.
-
-Folder names and client names are text from outside. Never put either on a
-command line: a name can hold characters the shell would act on. That is what
-the file is for.
-
-Never guess a client from a repository name, a ticket id or the conversation.
-Save a rule only for an answer the user gave in this conversation.
-
 ## 3. Draft the entries
 
 One entry per finished ticket, or per finished group when there is no ticket:
@@ -173,14 +127,19 @@ One entry per finished ticket, or per finished group when there is no ticket:
 | :-- | :-- |
 | `date` | the digest's `date` |
 | `ticket` | the id, or `""`. Issue numbers are written as `#486` |
-| `repo` | the group's `repo`. When an entry combines several, the one with most of the work |
-| `client` | the client's name, as described under "Clients". Leave it out when there is none |
+| `repo` | the group's `repo`, exactly as printed. When an entry combines several, the one with most of the work |
 | `title` | one short line naming the work |
 | `type` | `bug`, `feature`, `refactor`, `chore`, `review` or `other` |
 | `problem` | what was wrong, or what was asked for |
 | `fix` | what was changed |
 | `why` | the root cause, or the reason for this approach |
 | `hours` | see below |
+
+The Work Log groups entries into projects by `repo`. The script prints the
+name the repository has on GitHub or GitLab, taken from its `origin` remote,
+or the folder name when there is no remote. Copy it exactly, so that one
+project is never logged under two spellings, and never leave it out for work
+that came from a group or an `otherCommits` item.
 
 Rules:
 
@@ -212,7 +171,7 @@ work log that is hardest to recover later. Accept "skip".
 
 Then ask what to post. The user may edit, drop or add entries, including work
 done outside Claude Code such as reviews. For work the user adds, ask for its
-ticket and its client as in step 2 before you draft it.
+ticket as in step 2, and which repository it belongs to, before you draft it.
 
 Do not post anything until the user says yes in this conversation.
 
@@ -363,8 +322,7 @@ Queueing an entry with the same date and ticket as a queued one replaces the
 queued one.
 
 After the entries are posted and verified, or queued, delete
-`approved-<date>.json` and `client-rules.json` from `${CLAUDE_PLUGIN_DATA}`.
-They are working files.
+`approved-<date>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.
 
 ## 6. Report
 
@@ -380,7 +338,3 @@ Saved with `--set key=value`. Offer these only when the user asks:
 - `ticketPattern`: a regular expression for ticket ids in branch names, for
   teams whose ids do not look like `ALPHA-1234`
 - `recordSessionTime`: `true` to fill `hours` from session activity
-
-Client rules are saved from a file with `--client-rules`, as described under
-"Clients". To change the client of entries that are already posted, post
-corrected entries: the page shows the later line for the same date and ticket.
