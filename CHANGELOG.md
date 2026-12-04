@@ -35,6 +35,26 @@ that version changes, so you can read what changed here, and in the code
   picture; you can set one from the Share menu.
 - Page template 11. `/shiplog:today` offers the update on your next post.
 
+Fixed before the release, from an audit and a code review:
+
+- Saving settings writes only the keys you changed. Two tabs no longer erase
+  each other's edits, and the first save never replaces settings another tab
+  saved first.
+- The settings form applies the page's limits (100 ticket links, 200 issue
+  links, 200 project names) and shows every saved name, including names for
+  repositories with no entries left.
+- If the page stops getting settings updates, it hides the Settings button
+  instead of saving on stale data. A refused save no longer says you are not
+  the owner.
+- US dates keep their comma in week labels ("Week of Dec 3, 2026"). Screen
+  readers get correct ticket-link row labels after a row is removed.
+- `/shiplog:standup` accepts any project name, such as `Research & Design`: it
+  reads the name from a file instead of the command line. It says once when
+  the page's project names cannot be read.
+- `/shiplog:today` turns settings on only for up-to-date pages, declares only
+  the database, and tightens an existing rule on `config/settings` to
+  owner-only writes if it is looser. PRIVACY.md says what the settings touch.
+
 ## 1.1.2
 
 From a second independent audit, of 1.1.1.
