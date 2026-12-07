@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 4 December 2026 (version 1.2.0)
+Last updated: 7 December 2026 (version 1.2.1)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -70,7 +70,11 @@ When you run `/shiplog:standup`, Claude also reads your Work Log's settings
 
 Prompts, notes, commands, commit subjects and file names are passed through
 automatic redaction of common secret formats before they are printed.
-Redaction is best effort and can miss a secret or a piece of personal data.
+The title, problem, fix and why of an entry you approved are passed through
+it once more before the entry is posted or queued, and you are shown any
+entry it changed. An entry queued by version 1.2.0 or earlier is posted as
+you approved it then. Redaction is best effort and can miss a secret or a piece
+of personal data.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.

@@ -19,7 +19,11 @@ Run the digest script. It only reads local files and runs read-only git commands
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --date <day> --data-dir "${CLAUDE_PLUGIN_DATA}"
 ```
 
-Use `today` when no day was given. If `node` is missing, tell the user this
+Use `today` when no day was given. Pass only `today`, `yesterday` or a date as
+`YYYY-MM-DD` as `<day>`, and nothing else from the arguments. A day given in
+other words, such as `last friday`, is worked out as a date first. If the
+arguments name no day you can work out, ask which day is meant and run
+nothing yet. If `node` is missing, tell the user this
 plugin needs Node.js 18 or later and stop.
 
 The output is one JSON object:
@@ -272,6 +276,15 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 It prints one line per entry, escaped so that the text cannot break the page.
 Use those lines exactly as printed. Never write or re-escape a line yourself.
 
+The command passes the title, problem, fix and why of each entry through
+secret redaction once more. If it also prints a line that starts with
+`shiplog: redaction changed entry`, a text the user approved was changed, and
+`[redacted]` now stands in it. The number in that line counts the entries in
+the file from 1. Show the user each of those entries as its
+line now reads, and wait for a yes before you post. If an entry lost its
+meaning, the user can word it again: write the file again and run the command
+again. Never post the wording from before the redaction.
+
 If the user also wants the queued entries posted, insert the lines you got in
 step 1 under "Queued entries", exactly as they were printed then. Do not fetch
 the queue again: the user approved those lines, and the queue may have changed
@@ -388,7 +401,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 ```
 
 Tell the user the entries are queued on this machine and why. The next run
-will offer them again. If the command reports `unreadableQueueLines`, say that
+will offer them again. If the command reports `redactedEntries`, secret
+redaction changed those entries on the way into the queue: say which ones. If the command reports `unreadableQueueLines`, say that
 this many damaged lines of the queue were moved to `pending-unreadable.txt` in
 the plugin's data folder, where the user can still read them.
 

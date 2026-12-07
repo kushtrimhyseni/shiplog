@@ -6,7 +6,7 @@
  * compact, redacted JSON summary grouped by repository and branch. It has no
  * network code and never changes a repository: the only git commands it runs
  * are read-only (rev-parse, log, rev-list, for-each-ref, merge-base,
- * symbolic-ref, config --get, config --get-regexp).
+ * symbolic-ref, diff-tree, config --get, config --get-regexp).
  *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
@@ -400,11 +400,25 @@ const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
 const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
 const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
 
+/**
+ * Where the data block of a Work Log page starts: just after the opening tag of the script element with the id
+ * worklog-data, or -1. Each part of the page is looked at once, so no page, however odd, makes this slow.
+ */
+function dataBlockStart(html) {
+  for (let from = 0; ;) {
+    const tag = html.indexOf('<script', from);
+    const close = tag < 0 ? -1 : html.indexOf('>', tag);
+    if (close < 0) return -1;
+    if (/\bid="worklog-data"/.test(html.slice(tag, close))) return close + 1;
+    // A later tag that opens before this one closes ends at the same place, and holds less.
+    from = close + 1;
+  }
+}
+
 /** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
 function dataLines(html) {
-  const open = /<script[^>]*\bid="worklog-data"[^>]*>/.exec(html);
-  if (!open) return null;
-  const start = open.index + open[0].length;
+  const start = dataBlockStart(html);
+  if (start < 0) return null;
   const end = html.indexOf('</script>', start);
   if (end < 0) return null;
   const before = html.slice(0, start).split('\n').length;
@@ -574,7 +588,30 @@ export function rebuildPage(oldHtml, templateHtml) {
   return { html, linesIn: lines.length - notes, entries, unreadable, changed, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
 }
 
-function readEntriesFile(file) {
+/**
+ * An approved entry as it is posted or queued. Claude writes it with the whole session in view, so the texts
+ * it wrote pass through redaction once more: this is the last step before they leave the machine. The project
+ * and the ticket are left as they are, since entries are matched by them. Returns the entry and the names of
+ * the texts redaction changed, so that the person can be shown what will be posted.
+ */
+const ENTRY_PROSE = ['title', 'problem', 'fix', 'why'];
+export function redactEntry(obj) {
+  cleanEntry(obj);   // refuses what is not an entry, in its own words
+  const copy = { ...obj }, changed = [];
+  for (const f of ENTRY_PROSE) {
+    if (obj[f] === undefined || obj[f] === null) continue;
+    // Before the text is cut to its length, so that a cut never leaves half a secret no rule knows.
+    const text = tidy(obj[f]).slice(0, REDACT_INPUT_CHARS), safe = redact(text);
+    if (safe !== text) { copy[f] = safe; changed.push(f); }
+  }
+  return { entry: cleanEntry(copy), changed };
+}
+
+/**
+ * The entries of a file. With `hide`, as they are posted or queued: redacted, with `redacted` naming what was
+ * changed, [{entry, fields}]. Without it, as they were written: to find queued entries exactly as they were shown.
+ */
+function readEntriesFile(file, hide = false) {
   let data;
   // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
   let text;
@@ -582,9 +619,17 @@ function readEntriesFile(file) {
   try { data = JSON.parse(text); } catch { fail(`${file} is not valid JSON. It must hold a JSON array of entries.`); }
   const list = Array.isArray(data) ? data : [data];
   if (!list.length) fail(`${file} holds no entries`);
-  return list.map((e, i) => {
-    try { return cleanEntry(e); } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
+  const redacted = [];
+  const out = list.map((e, i) => {
+    try {
+      if (!hide) return cleanEntry(e);
+      const r = redactEntry(e);
+      if (r.changed.length) redacted.push({ entry: i + 1, fields: r.changed });
+      return r.entry;
+    } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
   });
+  out.redacted = redacted;
+  return out;
 }
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
@@ -662,6 +707,9 @@ function isTrivialValue(value) {
   return TRIVIAL_VALUE.test(core) || (!quoted && core.length < 4);
 }
 const looksLikeToken = (v) => /\d/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v)) || v.length >= 24;
+/** A value as it was written after a key, without its quotes and the punctuation that ends a sentence. */
+const bareValue = (v) => v.replace(/^["']|["',;.:)\]}]+$/g, '');
+const hideToken = (m, key, value) => { const v = bareValue(value); return (/\d/.test(v) && v.length >= 8) || (v.length >= 24 && !/\s/.test(v)) ? key + '[redacted]' : m; };
 
 // Runs of token-like characters. A run is hidden only when one unbroken piece of it
 // looks random, so file paths and branch names survive.
@@ -672,7 +720,7 @@ function hideIfRandom(run) {
   return run;
 }
 
-const SECRET_WORDS = ['password', 'passwd', 'pass', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
+const SECRET_WORDS = ['password', 'passwd', 'passphrase', 'pass', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
 
 // "accessToken", "DB_PASSWORD" and "token" name a secret. "tokens", "tokenizer" and "secretary" do not:
 // there the word runs on in lower case.
@@ -718,7 +766,7 @@ const SECRET_RULES = [
   [/\b(authorization\s*[:=]\s*)((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
   [/\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, (m, head, value) => (looksLikeToken(value) ? head + '[redacted]' : m)],
   // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass
-  [/(\s--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
+  [/(\s--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
   [/(\bmysql(?:dump|admin|import)?\b[^|;&\n]{0,200}?\s-p)(\S+)/g, '$1[redacted]'],
   [/(\b(?:docker\s+login|sshpass)\b[^|;&\n]{0,200}?\s-p\s*)("[^"]*"|'[^']*'|\S+)/g, '$1[redacted]'],
   // -u user:password, but not -u 1000:1000, which is a user and group id
@@ -726,10 +774,17 @@ const SECRET_RULES = [
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
     (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]')],
+  // A passphrase is often several words, and the rule above hides the first only: the rest of the phrase goes too.
+  [/(passphrase["']?\s*[:=]\s*\[redacted\])[^\n.;,"'`)\]}]+/gi, '$1'],
   // A secret written in a sentence: "the password is hunter22". Only a value that looks like a token is hidden,
   // so "the password is wrong" and "the token was expired" stay readable.
   [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,
     (m, head, quote, value) => (looksLikeToken(value.replace(/[.)\]}]+$/, '')) ? head + quote + '[redacted]' : m)],
+  // "credentials" and names such as ENCRYPTION_KEY are ordinary words as often as they name a secret
+  // ("invalid credentials: check the login", PRIMARY_KEY=order_id), so only a value of 8 characters or more that
+  // holds a digit, or a very long one with no space in it, is hidden. The second rule is for names in capitals only: cache_key=user is not one.
+  [/(credentials?["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, hideToken],
+  [/(\b[A-Z][A-Z0-9_]{0,40}_KEY["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/g, hideToken],
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
   [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
 ];
@@ -738,7 +793,13 @@ export function redact(text) {
   // Characters that cannot be seen are taken out first: one placed inside a token would hide it from every
   // rule here, and is dropped later anyway, which would put the token back together.
   let s = String(text ?? '').slice(0, REDACT_INPUT_CHARS).replace(INVISIBLE, '');
-  for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
+  // Run again until nothing changes: a rule can take the punctuation after a value another rule hid, and a text
+  // that is redacted a second time, as an approved entry can be, must come out as it went in.
+  for (let pass = 0; pass < 3; pass++) {
+    const before = s;
+    for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
+    if (s === before) break;
+  }
   return s;
 }
 
@@ -1396,7 +1457,7 @@ function rewriteOf(root, now, c) {
 
 /** The change a commit makes, without the details a rebase alters: blob ids and line numbers. Null when unknown or empty. */
 function changeOf(root, hash) {
-  const raw = git(root, ['diff-tree', '-p', '--no-color', '--no-commit-id', '--no-ext-diff', hash, '--']);
+  const raw = git(root, ['diff-tree', '-p', '--no-color', '--no-commit-id', '--no-ext-diff', '--no-textconv', hash, '--']);
   if (!raw) return null;
   return raw.split('\n').filter((l) => !l.startsWith('index ')).map((l) => (l.startsWith('@@') ? '@@' : l)).join('\n');
 }
@@ -1836,7 +1897,10 @@ async function main() {
     return;
   }
   if (args.formatEntries) {
-    process.stdout.write(readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries')).map(pageLine).join('\n') + '\n');
+    const entries = readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries'), true);
+    process.stdout.write(entries.map(pageLine).join('\n') + '\n');
+    // Said apart from the lines, which go onto the page as they are, and without the text that was hidden.
+    for (const r of entries.redacted) process.stderr.write(`shiplog: redaction changed entry ${r.entry} (${r.fields.join(', ')}). Show the user that line as printed and wait for a yes before posting it.\n`);
     return;
   }
   if (args.standup) {
@@ -1894,10 +1958,15 @@ async function main() {
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
-    let aside = 0;
+    let aside = 0, redacted = [];
     if (args.queueClear) { aside += clearQueue(args.dataDir); queued = 0; }
-    if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'))); queued = r.count; aside += r.aside; }
+    if (args.queueEntries) {
+      const entries = readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'), true);
+      const r = queueEntries(args.dataDir, entries); queued = r.count; aside += r.aside; redacted = entries.redacted;
+    }
     const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
+    // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
+    if (redacted.length) out.redactedEntries = redacted;
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');

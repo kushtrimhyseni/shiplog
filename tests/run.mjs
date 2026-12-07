@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
 
@@ -458,6 +458,84 @@ try {
       sh(repo, 'config', 'core.worktree', other);
       const d = run('redirected', repo, ['main']);
       ok('a repository pointed at another folder is not read in its name', () => { assert.ok(!JSON.stringify(d).includes('not this project')); assert.ok(d.warnings.some((w) => w.includes('another folder'))); assert.equal(d.groups.length, 1); assert.notEqual(d.groups[0].evidence, 'committed'); });
+    }
+    // A program that leaves a mark when a repository's config makes git run it. Each case first shows, with git
+    // run plainly, that the config does run it on this machine: a case that cannot be set up here is skipped.
+    const trap = (name) => {
+      const mark = path.join(tmp, name + '-fired');
+      const prog = path.join(tmp, name + '.sh').split(path.sep).join('/');
+      fs.writeFileSync(prog, '#!/bin/sh\necho fired >> "' + mark.split(path.sep).join('/') + '"\nexit 1\n', { mode: 0o755 });
+      // `prog` is started as it is, `cmd` goes through a shell. `fired` reads the mark and wipes it.
+      return { name, prog, cmd: '"' + prog + '"', fired: () => { const f = fs.existsSync(mark); if (f) fs.rmSync(mark); return f; } };
+    };
+    const plain = (repo, ...args) => { try { execFileSync('git', ['-C', repo, ...args], { stdio: 'ignore', timeout: 20000 }); } catch { /* the trap makes git fail */ } };
+    const safeFrom = (t, armed, what) => {
+      if (armed) ok(what, () => assert.ok(!t.fired(), t.name + ' ran'));
+      else console.log('  --  skipped: ' + t.name + ' cannot be set up with this git');
+    };
+    {
+      // Config that names a program for git to run: to watch files, to check a signature, to compare a change,
+      // to turn a file into text. The branch holds a commit that was made again under a new message, with no
+      // record of it, so that the script has to compare the two changes: the one place it runs a diff.
+      const repo = makeRepo('config-traps');
+      const signed = sh(repo, 'cat-file', 'commit', 'HEAD').replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n made up\n -----END PGP SIGNATURE-----\n\n');
+      sh(repo, 'reset', '-q', '--hard', execFileSync('git', ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim());
+      const B = 'feature/ACME-31-traps';
+      sh(repo, 'checkout', '-q', '-b', B);
+      const change = () => { fs.writeFileSync(path.join(repo, 'change.txt'), 'the same change\n'); sh(repo, 'add', '-A'); };
+      change(); gitAt(repo, at(8, 0), 'commit', '-q', '-m', 'ACME-31 first wording');
+      sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+      // Written today, by its author time, but recorded as made yesterday: only the first wording is today's work.
+      change(); execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ACME-31 second wording'], { stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: at(8, 0), GIT_COMMITTER_DATE: yesterday(12, 0) } });
+      const watch = trap('fsmonitor'), gpg = trap('gpg'), ext = trap('ext-diff'), conv = trap('textconv');
+      sh(repo, 'config', 'core.fsmonitor', watch.cmd);
+      sh(repo, 'config', 'log.showSignature', 'true'); sh(repo, 'config', 'gpg.program', gpg.prog);
+      sh(repo, 'config', 'diff.external', ext.cmd);
+      fs.mkdirSync(path.join(repo, '.git', 'info'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.txt diff=trap\n');
+      sh(repo, 'config', 'diff.trap.textconv', conv.cmd);
+      plain(repo, 'status'); const watchArmed = watch.fired();
+      plain(repo, 'log', '-1', '--format=%H', 'main'); const gpgArmed = gpg.fired();
+      plain(repo, 'diff', 'HEAD~1', 'HEAD'); const extArmed = ext.fired();
+      plain(repo, 'diff', '--no-ext-diff', 'HEAD~1', 'HEAD'); const convArmed = conv.fired();
+      for (const t of [watch, gpg, ext, conv]) t.fired();
+      const g = group(run('config-traps', repo, [B]), 'config-traps', B);
+      ok('the two changes were compared: the commit is found under its new message', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ACME-31 second wording']); });
+      safeFrom(watch, watchArmed, 'a hostile repository config cannot run a program as a file watcher');
+      safeFrom(gpg, gpgArmed, 'nor as the program that checks a signature');
+      safeFrom(ext, extArmed, 'nor as the program that compares a change');
+      safeFrom(conv, convArmed, 'nor as the program that turns a file into text');
+    }
+    {
+      // A folder inside a checkout that is laid out like a repository of its own, config and all. Its files
+      // can come with a clone, which a repository's own .git/config cannot.
+      const outer = makeRepo('outer');
+      const inner = path.join(outer, 'vendor', 'thing');
+      fs.mkdirSync(inner, { recursive: true });
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', inner], { stdio: 'ignore' });
+      const within = (...args) => execFileSync('git', ['--git-dir=' + inner, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      within('config', 'user.email', 'dev@mail.example'); within('config', 'user.name', 'Dev'); within('config', 'commit.gpgsign', 'false');
+      within('config', 'core.bare', 'false'); within('config', 'core.worktree', inner); within('config', 'core.logAllRefUpdates', 'true');
+      within('--work-tree=' + inner, 'commit', '-q', '--allow-empty', '-m', 'planted commit');
+      let adopted = false;
+      try { adopted = !!execFileSync('git', ['-C', inner, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* this git does not take the folder for a repository */ }
+      const d = run('bare-inside', inner, ['main']);
+      if (adopted) ok('a folder that only looks like a repository inside a checkout is not read as one', () => { assert.ok(!JSON.stringify(d).includes('planted commit')); assert.notEqual(group(d, 'thing').evidence, 'committed'); });
+      else console.log('  --  skipped: this git does not take a bare folder inside a checkout for a repository');
+    }
+    if (!windows) {
+      // The repository's config names a mailmap that never ends: a pipe nobody writes to.
+      const repo = makeRepo('endless-mailmap');
+      const B = 'feature/ACME-32-mailmap';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ACME-32 a commit to find');
+      const pipe = path.join(tmp, 'endless-mailmap.pipe');
+      execFileSync('mkfifo', [pipe]);
+      sh(repo, 'config', 'mailmap.file', pipe);
+      let hangs = false;
+      try { execFileSync('git', ['-C', repo, 'log', '-1', '--format=%H'], { stdio: 'ignore', timeout: 2000 }); } catch (e) { hangs = e.code === 'ETIMEDOUT'; }
+      const d = run('endless-mailmap', repo, [B]);
+      if (hangs) ok('a mailmap that never ends does not stall the run or hide the commits', () => { assert.equal(group(d, 'endless-mailmap', B).evidence, 'committed'); assert.ok(!d.warnings.some((w) => w.includes('timed out'))); });
+      else console.log('  --  skipped: this git does not read the mailmap for a plain log');
     }
     {
       // Merged into main and deleted, with a session on both branches.
@@ -1331,6 +1409,18 @@ try {
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
+    ok('a page of opening tags that never close is refused quickly', () => {
+      const start = Date.now();
+      assert.throws(() => rebuildPage('<script '.repeat(60000), page));
+      assert.throws(() => rebuildPage('<script>'.repeat(60000) + 'id="worklog-data"', page));
+      assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`);
+    });
+    ok('the data block is found whatever else its tag and the page hold', () => {
+      const line = '{"date":"2026-03-02","ticket":"ACME-1","title":"One"}';
+      const r = rebuildPage(`<p>id="worklog-data"</p><script>var a;</script>\n<script data-x="1" id="worklog-data" type="application/x-ndjson">\n${line}\n</script>`, page);
+      assert.equal(r.entries, 1);
+      assert.throws(() => rebuildPage(`<script>\n</script><div id="worklog-data">\n${line}\n</div>`, page));
+    });
     {
       const commented = '<script id="worklog-data">\nwindow.WORKLOG = [\n{"date":"2026-11-01","ticket":"A-1","title":"one"},\n/* corrected on the 3rd */ {"date":"2026-11-02","ticket":"A-2","title":"two"},\n{"date":"2026-11-03","ticket":"A-3","title":"three"},\n/* a note\n   over two lines */\n{"date":"2026-11-04","ticket":"A-4","title":"four"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
       const r = rebuildPage(commented, page);
@@ -1373,6 +1463,29 @@ try {
     ]));
     const lines = node(['--data-dir', data, '--format-entries', file]).trim().split('\n');
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ACME-7244'); });
+    {
+      // Claude writes an entry with the whole session in view, so its texts pass through redaction once more on
+      // the way to the page and to the queue.
+      const rd = path.join(tmp, 'redact-data'); fs.mkdirSync(rd);
+      const rf = path.join(rd, 'approved.json');
+      const hex = '9f86d081884c7d659a2feaa0c55ad015';
+      fs.writeFileSync(rf, JSON.stringify([
+        { date: '2026-12-03', ticket: 'ACME-1', repo: hex, title: 'Rotate the database login', type: 'chore', fix: 'Set DB_PASSWORD=hunter2secret in the vault', why: 'The old one leaked' },
+        { date: '2026-12-03', ticket: 'ACME-2', repo: 'api', title: 'Plain work', type: 'bug' }
+      ]));
+      const r = spawnSync(process.execPath, [script, '--data-dir', rd, '--format-entries', rf], { encoding: 'utf8' });
+      const out = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      ok('a secret in an approved entry is hidden in the line for the page', () => { assert.equal(r.status, 0); assert.ok(!r.stdout.includes('hunter2secret')); assert.equal(out[0].fix, 'Set DB_PASSWORD=[redacted] in the vault'); assert.equal(out[1].title, 'Plain work'); });
+      ok('the project and the ticket are never changed: entries are matched by them', () => { assert.equal(out[0].repo, hex); assert.equal(out[0].ticket, 'ACME-1'); });
+      ok('the run says which entry and which text changed, without quoting it', () => { assert.match(r.stderr, /redaction changed entry 1 \(fix\)/); assert.ok(!r.stderr.includes('hunter2secret')); assert.ok(!/entry 2/.test(r.stderr)); });
+      const q = JSON.parse(node(['--data-dir', rd, '--queue-entries', rf]));
+      ok('the queue holds the hidden form too, and says so', () => { assert.deepEqual(q.redactedEntries, [{ entry: 1, fields: ['fix'] }]); assert.ok(!fs.readFileSync(path.join(rd, 'pending.jsonl'), 'utf8').includes('hunter2secret')); });
+      const done = path.join(rd, 'done.json');
+      fs.writeFileSync(done, JSON.stringify(node(['--data-dir', rd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l))));
+      ok('a queued entry is still removed exactly as it was shown', () => assert.equal(JSON.parse(node(['--data-dir', rd, '--queue-drop', done])).pendingCount, 0));
+      fs.writeFileSync(rf, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-2', repo: 'api', title: 'Plain work', type: 'bug' }]));
+      ok('an entry redaction leaves alone is not reported', () => { assert.ok(!spawnSync(process.execPath, [script, '--data-dir', rd, '--format-entries', rf], { encoding: 'utf8' }).stderr.includes('redaction changed')); assert.equal(JSON.parse(node(['--data-dir', rd, '--queue-entries', rf])).redactedEntries, undefined); });
+    }
     {
       // What the commands print is what gets pasted into the page, so it must be the escaped form.
       const hostileData = path.join(tmp, 'hostile-data'); fs.mkdirSync(hostileData);
@@ -1554,6 +1667,15 @@ try {
     ok('the page declares only its database, which only the owner can write', () => assert.deepEqual(blocks[1], { db: { rules: [{ path: '', read: 'view', write: 'owner' }] } }));
     ok('a page that already declares its database gets its rules for the settings checked, and only that rule put right', () => { assert.deepEqual(blocks[0], { path: 'config/settings', read: 'view', write: 'owner' }); assert.match(settingsStep, /`config\/settings`, else `config`, else `""`/); assert.match(settingsStep, /leave every other rule as\s+it is/); assert.ok(!/declares `db`, change nothing and go on/.test(settingsStep)); });
     ok('the settings are turned on only after the post and its tidying, and only on an up-to-date page', () => { const at = today.indexOf('### Page settings'); assert.ok(at > today.indexOf('### Clear the day\'s notes')); assert.ok(at < today.indexOf('## 6. Report')); assert.match(today.slice(at), /`worklog-template` number now equals the bundled one/); });
+    ok('the day given to /shiplog:today reaches the command only as today, yesterday or a date', () => assert.match(today, /Pass only `today`, `yesterday` or a date as\s+`YYYY-MM-DD`/));
+    // Every git command the script runs is named where the script and the README say what it runs.
+    const gitCalls = new Set([...parser.matchAll(/\bgit(?:Ok)?\(\w+, \['([a-z-]+)'/g)].map((m) => m[1]));
+    const readme = fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8');
+    ok('the script and the README name every git command the script runs', () => {
+      assert.ok(gitCalls.size >= 7, [...gitCalls].join());
+      for (const cmd of gitCalls) { assert.ok(parser.slice(0, parser.indexOf('*/')).includes(cmd), 'script header: ' + cmd); assert.ok(readme.includes('`' + cmd), 'README: ' + cmd); }
+    });
+    ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project\.txt`\. They are working/); });
@@ -1592,7 +1714,8 @@ try {
 
   /* ============================================================ redaction */
   section('redaction');
-  const hides = (text, secret) => ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text)));
+  const texts = [];
+  const hides = (text, secret) => { texts.push(text); ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text))); };
   hides('AWS key ' + S.aws + ' here', '' + S.aws + '');
   hides('postgres://admin:hunter2pass@db.example:5432/app', 'hunter2pass');
   hides('mysql://root:p@ss@word@db.example/shop', 'p@ss@word');
@@ -1623,7 +1746,13 @@ try {
   hides('docker login -u deploy -p Tr0ub4dor registry.example', 'Tr0ub4dor');
   hides('sshpass -p Tr0ub4dor ssh deploy@host', 'Tr0ub4dor');
   hides('dbPass=Tr0ub4dor9', 'Tr0ub4dor9');
-  const keeps = (text) => ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text));
+  hides('passphrase: correct-horse-battery', 'correct-horse-battery');
+  hides('{"passphrase": "correct horse"}', 'correct horse');
+  hides('gpg --passphrase hunter2secret --decrypt key.gpg', 'hunter2secret');
+  hides('SSH_PASSPHRASE=hunter2secret ssh-add', 'hunter2secret');
+  hides('passphrase: correct horse battery staple', 'horse battery staple');
+  hides('the passphrase = "correct horse" battery, as before', 'battery');
+  const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
   keeps('The Authorization: header is missing on the retry');
   keeps('docker run -u 1000:1000 node:22 npm test');
@@ -1641,8 +1770,26 @@ try {
   keeps('git push -u origin feature/ACME-7244-vat-export-for-customers-without-vat-id');
   keeps('set max_tokens=4096 and temperature=0');
   keeps('secretary: none');
+  keeps('passphrase: none set on this key');
+  keeps('passphrases: three random words each');
   keeps('the pk_customer_invoice_id column is the primary key');
   keeps('count the tokens in the tokenizer output');
+  hides('credentials: hunter2secret', 'hunter2secret');
+  hides('AWS_CREDENTIALS="Tr0ub4dor9 and more"', 'Tr0ub4dor9');
+  hides('ENCRYPTION_KEY=hunter2secretvalue', 'hunter2secretvalue');
+  hides('export SIGNING_KEY="Xk92mLq0vB"', 'Xk92mLq0vB');
+  keeps('could not read ~/.aws/credentials: permission denied');
+  keeps('invalid credentials: check the login');
+  keeps('PRIMARY_KEY=order_id');
+  keeps('cache_key=user');
+  keeps('credentials: "stored in the vault, see the wiki page"');
+  keeps('SORT_KEY=createdAt was missing from the index');
+  keeps('PRIMARY_KEY=1');
+  keeps('MAX_KEY: 100 per page');
+  keeps('credentials: 2 of 3 rotated');
+  keeps('CACHE_KEY=user:42 collided across tenants');
+  // What was approved once is shown again when redaction changes it, so a text already redacted must stay as it is.
+  ok('redacting a second time changes nothing', () => { for (const t of texts) assert.equal(redact(redact(t)), redact(t), t); });
   ok('a huge line of junk is handled quickly', () => {
     const junk = 'abcdefghij-'.repeat(300000);   // 3.3 MB with no digit or capital
     const start = Date.now(); redact(junk); redact('a'.repeat(3000000));

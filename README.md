@@ -211,7 +211,7 @@ The plugin has three commands and no hooks, MCP servers or background processes.
 When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
-`merge-base`, `symbolic-ref`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
+`merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
 to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See
@@ -245,7 +245,12 @@ tool printed. The script passes Claude a reduced summary only:
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form, on
 command lines and in sentences such as "the password is hunter22", credentials
-in URLs, private keys, and long random strings.
+in URLs, private keys, and long random strings. Names such as `credentials`
+and `ENCRYPTION_KEY` are hidden when their value is at least 8
+characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
+more before it is posted or queued; if that changes an entry, you are shown
+the new wording and asked again. Entries queued by version 1.2.0 or earlier
+are posted as you approved them then.
 Branch names, folder paths and repository names are passed as they are. The whole
 summary is capped at about 24,000 characters.
 
