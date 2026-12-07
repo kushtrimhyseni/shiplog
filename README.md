@@ -170,6 +170,10 @@ only.
 - Node.js 18 or later.
 - git, for the commit checks.
 
+shiplog works in Claude Code only. It reads Claude Code's session files and
+posts to a claude.ai artifact, so it does not work in other coding agents such
+as Codex, even where they can install a Claude Code plugin.
+
 If artifacts are unavailable in a session, approved entries are queued on the
 machine and offered again on the next run.
 
