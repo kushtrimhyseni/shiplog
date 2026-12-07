@@ -245,7 +245,11 @@ tool printed. The script passes Claude a reduced summary only:
 The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form, on
 command lines and in sentences such as "the password is hunter22", credentials
-in URLs, private keys, and long random strings.
+in URLs, private keys, and long random strings. Names such as `credentials`
+and `ENCRYPTION_KEY` are hidden when their value is at least 8
+characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
+more before it is posted or queued; if that changes an entry, you are shown
+the new wording and asked again.
 Branch names, folder paths and repository names are passed as they are. The whole
 summary is capped at about 24,000 characters.
 

@@ -15,6 +15,16 @@ Fixed, from a security review:
 - A page with opening `<script` tags that never close no longer makes
   `/shiplog:standup` or a page update hang: the data block is found with a
   plain search. Such a page is refused in under a second.
+- An entry you approved passes through redaction once more before it is
+  posted or queued: its title, problem, fix and why. Claude writes entries
+  with the whole session in view, so a secret could reach one without ever
+  being in the digest. When redaction changes an entry, `/shiplog:today`
+  shows you the new wording and waits for a yes. The project and the ticket
+  are never changed. Entries queued by an earlier version stay as approved.
+- Redaction also hides the value after `credentials` and after names in
+  capitals that end in `_KEY`, such as `ENCRYPTION_KEY=...`, when the value
+  is at least 8 characters with a digit in it, or very long. This applies everywhere redaction runs:
+  prompts, notes, commands and commit subjects too.
 - `git diff-tree` is run with `--no-textconv`, so a repository's own config can
   never name a program to run while a change is compared.
 - `/shiplog:today` passes only `today`, `yesterday` or a date as `YYYY-MM-DD`

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
 
@@ -1465,6 +1465,29 @@ try {
     const lines = node(['--data-dir', data, '--format-entries', file]).trim().split('\n');
     ok('format-entries prints one line per entry', () => { assert.equal(lines.length, 3); assert.equal(JSON.parse(lines[0]).ticket, 'ACME-7244'); });
     {
+      // Claude writes an entry with the whole session in view, so its texts pass through redaction once more on
+      // the way to the page and to the queue.
+      const rd = path.join(tmp, 'redact-data'); fs.mkdirSync(rd);
+      const rf = path.join(rd, 'approved.json');
+      const hex = '9f86d081884c7d659a2feaa0c55ad015';
+      fs.writeFileSync(rf, JSON.stringify([
+        { date: '2026-12-03', ticket: 'ACME-1', repo: hex, title: 'Rotate the database login', type: 'chore', fix: 'Set DB_PASSWORD=hunter2secret in the vault', why: 'The old one leaked' },
+        { date: '2026-12-03', ticket: 'ACME-2', repo: 'api', title: 'Plain work', type: 'bug' }
+      ]));
+      const r = spawnSync(process.execPath, [script, '--data-dir', rd, '--format-entries', rf], { encoding: 'utf8' });
+      const out = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+      ok('a secret in an approved entry is hidden in the line for the page', () => { assert.equal(r.status, 0); assert.ok(!r.stdout.includes('hunter2secret')); assert.equal(out[0].fix, 'Set DB_PASSWORD=[redacted] in the vault'); assert.equal(out[1].title, 'Plain work'); });
+      ok('the project and the ticket are never changed: entries are matched by them', () => { assert.equal(out[0].repo, hex); assert.equal(out[0].ticket, 'ACME-1'); });
+      ok('the run says which entry and which text changed, without quoting it', () => { assert.match(r.stderr, /redaction changed entry 1 \(fix\)/); assert.ok(!r.stderr.includes('hunter2secret')); assert.ok(!/entry 2/.test(r.stderr)); });
+      const q = JSON.parse(node(['--data-dir', rd, '--queue-entries', rf]));
+      ok('the queue holds the hidden form too, and says so', () => { assert.deepEqual(q.redactedEntries, [{ entry: 1, fields: ['fix'] }]); assert.ok(!fs.readFileSync(path.join(rd, 'pending.jsonl'), 'utf8').includes('hunter2secret')); });
+      const done = path.join(rd, 'done.json');
+      fs.writeFileSync(done, JSON.stringify(node(['--data-dir', rd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l))));
+      ok('a queued entry is still removed exactly as it was shown', () => assert.equal(JSON.parse(node(['--data-dir', rd, '--queue-drop', done])).pendingCount, 0));
+      fs.writeFileSync(rf, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-2', repo: 'api', title: 'Plain work', type: 'bug' }]));
+      ok('an entry redaction leaves alone is not reported', () => { assert.ok(!spawnSync(process.execPath, [script, '--data-dir', rd, '--format-entries', rf], { encoding: 'utf8' }).stderr.includes('redaction changed')); assert.equal(JSON.parse(node(['--data-dir', rd, '--queue-entries', rf])).redactedEntries, undefined); });
+    }
+    {
       // What the commands print is what gets pasted into the page, so it must be the escaped form.
       const hostileData = path.join(tmp, 'hostile-data'); fs.mkdirSync(hostileData);
       const hostileFile = path.join(hostileData, 'hostile.json');
@@ -1653,6 +1676,7 @@ try {
       assert.ok(gitCalls.size >= 7, [...gitCalls].join());
       for (const cmd of gitCalls) { assert.ok(parser.slice(0, parser.indexOf('*/')).includes(cmd), 'script header: ' + cmd); assert.ok(readme.includes('`' + cmd), 'README: ' + cmd); }
     });
+    ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project\.txt`\. They are working/); });
@@ -1691,7 +1715,8 @@ try {
 
   /* ============================================================ redaction */
   section('redaction');
-  const hides = (text, secret) => ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text)));
+  const texts = [];
+  const hides = (text, secret) => { texts.push(text); ok(`hides ${secret.slice(0, 22)}`, () => assert.ok(!redact(text).includes(secret), redact(text))); };
   hides('AWS key ' + S.aws + ' here', '' + S.aws + '');
   hides('postgres://admin:hunter2pass@db.example:5432/app', 'hunter2pass');
   hides('mysql://root:p@ss@word@db.example/shop', 'p@ss@word');
@@ -1726,7 +1751,7 @@ try {
   hides('{"passphrase": "correct horse"}', 'correct horse');
   hides('gpg --passphrase hunter2secret --decrypt key.gpg', 'hunter2secret');
   hides('SSH_PASSPHRASE=hunter2secret ssh-add', 'hunter2secret');
-  const keeps = (text) => ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text));
+  const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
   keeps('The Authorization: header is missing on the retry');
   keeps('docker run -u 1000:1000 node:22 npm test');
@@ -1747,6 +1772,21 @@ try {
   keeps('passphrases: three random words each');
   keeps('the pk_customer_invoice_id column is the primary key');
   keeps('count the tokens in the tokenizer output');
+  hides('credentials: hunter2secret', 'hunter2secret');
+  hides('AWS_CREDENTIALS="Tr0ub4dor9 and more"', 'Tr0ub4dor9');
+  hides('ENCRYPTION_KEY=hunter2secretvalue', 'hunter2secretvalue');
+  hides('export SIGNING_KEY="Xk92mLq0vB"', 'Xk92mLq0vB');
+  keeps('could not read ~/.aws/credentials: permission denied');
+  keeps('invalid credentials: check the login');
+  keeps('PRIMARY_KEY=order_id');
+  keeps('cache_key=user');
+  keeps('SORT_KEY=createdAt was missing from the index');
+  keeps('PRIMARY_KEY=1');
+  keeps('MAX_KEY: 100 per page');
+  keeps('credentials: 2 of 3 rotated');
+  keeps('CACHE_KEY=user:42 collided across tenants');
+  // What was approved once is shown again when redaction changes it, so a text already redacted must stay as it is.
+  ok('redacting a second time changes nothing', () => { for (const t of texts) assert.equal(redact(redact(t)), redact(t), t); });
   ok('a huge line of junk is handled quickly', () => {
     const junk = 'abcdefghij-'.repeat(300000);   // 3.3 MB with no digit or capital
     const start = Date.now(); redact(junk); redact('a'.repeat(3000000));

@@ -588,7 +588,30 @@ export function rebuildPage(oldHtml, templateHtml) {
   return { html, linesIn: lines.length - notes, entries, unreadable, changed, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
 }
 
-function readEntriesFile(file) {
+/**
+ * An approved entry as it is posted or queued. Claude writes it with the whole session in view, so the texts
+ * it wrote pass through redaction once more: this is the last step before they leave the machine. The project
+ * and the ticket are left as they are, since entries are matched by them. Returns the entry and the names of
+ * the texts redaction changed, so that the person can be shown what will be posted.
+ */
+const ENTRY_PROSE = ['title', 'problem', 'fix', 'why'];
+export function redactEntry(obj) {
+  cleanEntry(obj);   // refuses what is not an entry, in its own words
+  const copy = { ...obj }, changed = [];
+  for (const f of ENTRY_PROSE) {
+    if (obj[f] === undefined || obj[f] === null) continue;
+    // Before the text is cut to its length, so that a cut never leaves half a secret no rule knows.
+    const text = tidy(obj[f]).slice(0, REDACT_INPUT_CHARS), safe = redact(text);
+    if (safe !== text) { copy[f] = safe; changed.push(f); }
+  }
+  return { entry: cleanEntry(copy), changed };
+}
+
+/**
+ * The entries of a file. With `hide`, as they are posted or queued: redacted, with `redacted` naming what was
+ * changed, [{entry, fields}]. Without it, as they were written: to find queued entries exactly as they were shown.
+ */
+function readEntriesFile(file, hide = false) {
   let data;
   // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
   let text;
@@ -596,9 +619,17 @@ function readEntriesFile(file) {
   try { data = JSON.parse(text); } catch { fail(`${file} is not valid JSON. It must hold a JSON array of entries.`); }
   const list = Array.isArray(data) ? data : [data];
   if (!list.length) fail(`${file} holds no entries`);
-  return list.map((e, i) => {
-    try { return cleanEntry(e); } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
+  const redacted = [];
+  const out = list.map((e, i) => {
+    try {
+      if (!hide) return cleanEntry(e);
+      const r = redactEntry(e);
+      if (r.changed.length) redacted.push({ entry: i + 1, fields: r.changed });
+      return r.entry;
+    } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
   });
+  out.redacted = redacted;
+  return out;
 }
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
@@ -676,6 +707,9 @@ function isTrivialValue(value) {
   return TRIVIAL_VALUE.test(core) || (!quoted && core.length < 4);
 }
 const looksLikeToken = (v) => /\d/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v)) || v.length >= 24;
+/** A value as it was written after a key, without its quotes and the punctuation that ends a sentence. */
+const bareValue = (v) => v.replace(/^["']|["',;.:)\]}]+$/g, '');
+const hideToken = (m, key, value) => { const v = bareValue(value); return (/\d/.test(v) && v.length >= 8) || v.length >= 24 ? key + '[redacted]' : m; };
 
 // Runs of token-like characters. A run is hidden only when one unbroken piece of it
 // looks random, so file paths and branch names survive.
@@ -744,6 +778,11 @@ const SECRET_RULES = [
   // so "the password is wrong" and "the token was expired" stay readable.
   [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,
     (m, head, quote, value) => (looksLikeToken(value.replace(/[.)\]}]+$/, '')) ? head + quote + '[redacted]' : m)],
+  // "credentials" and names such as ENCRYPTION_KEY are ordinary words as often as they name a secret
+  // ("invalid credentials: check the login", PRIMARY_KEY=order_id), so only a value of 8 characters or more that
+  // holds a digit, or a very long one, is hidden. The second rule is for names in capitals only: cache_key=user is not one.
+  [/(credentials?["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, hideToken],
+  [/(\b[A-Z][A-Z0-9_]{0,40}_KEY["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/g, hideToken],
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
   [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
 ];
@@ -752,7 +791,13 @@ export function redact(text) {
   // Characters that cannot be seen are taken out first: one placed inside a token would hide it from every
   // rule here, and is dropped later anyway, which would put the token back together.
   let s = String(text ?? '').slice(0, REDACT_INPUT_CHARS).replace(INVISIBLE, '');
-  for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
+  // Run again until nothing changes: a rule can take the punctuation after a value another rule hid, and a text
+  // that is redacted a second time, as an approved entry can be, must come out as it went in.
+  for (let pass = 0; pass < 3; pass++) {
+    const before = s;
+    for (const [re, to] of SECRET_RULES) s = s.replace(re, to);
+    if (s === before) break;
+  }
   return s;
 }
 
@@ -1850,7 +1895,10 @@ async function main() {
     return;
   }
   if (args.formatEntries) {
-    process.stdout.write(readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries')).map(pageLine).join('\n') + '\n');
+    const entries = readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries'), true);
+    process.stdout.write(entries.map(pageLine).join('\n') + '\n');
+    // Said apart from the lines, which go onto the page as they are, and without the text that was hidden.
+    for (const r of entries.redacted) process.stderr.write(`shiplog: redaction changed entry ${r.entry} (${r.fields.join(', ')}). Show the user that line as printed and wait for a yes before posting it.\n`);
     return;
   }
   if (args.standup) {
@@ -1908,10 +1956,15 @@ async function main() {
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
-    let aside = 0;
+    let aside = 0, redacted = [];
     if (args.queueClear) { aside += clearQueue(args.dataDir); queued = 0; }
-    if (args.queueEntries) { const r = queueEntries(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'))); queued = r.count; aside += r.aside; }
+    if (args.queueEntries) {
+      const entries = readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'), true);
+      const r = queueEntries(args.dataDir, entries); queued = r.count; aside += r.aside; redacted = entries.redacted;
+    }
     const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
+    // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
+    if (redacted.length) out.redactedEntries = redacted;
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
