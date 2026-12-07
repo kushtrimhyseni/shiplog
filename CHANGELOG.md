@@ -11,7 +11,8 @@ Fixed, from a security review:
 
 - Redaction now hides a passphrase written in lower case: `passphrase: ...`,
   `"passphrase": "..."` and the `--passphrase` flag. Before, only
-  `SSH_PASSPHRASE=...` and the like were hidden.
+  `SSH_PASSPHRASE=...` and the like were hidden. A passphrase of several
+  words is hidden to the end of the phrase.
 - A page with opening `<script` tags that never close no longer makes
   `/shiplog:standup` or a page update hang: the data block is found with a
   plain search. Such a page is refused in under a second.
@@ -25,8 +26,12 @@ Fixed, from a security review:
   capitals that end in `_KEY`, such as `ENCRYPTION_KEY=...`, when the value
   is at least 8 characters with a digit in it, or very long. This applies everywhere redaction runs:
   prompts, notes, commands and commit subjects too.
-- `git diff-tree` is run with `--no-textconv`, so a repository's own config can
-  never name a program to run while a change is compared.
+- Redaction is repeated until nothing changes, so a text that is redacted
+  twice comes out the same. Punctuation right after a hidden value can go
+  with it: `= [redacted];` becomes `= [redacted]`.
+- `git diff-tree` is run with `--no-textconv`. git does not run a
+  repository's text-conversion program for this command as it is, so this is
+  a second safeguard, not a fix for something that could happen.
 - `/shiplog:today` passes only `today`, `yesterday` or a date as `YYYY-MM-DD`
   to the script. For anything else it asks which day is meant.
 - The README and the script's header name `diff-tree` among the read-only git

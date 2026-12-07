@@ -72,7 +72,8 @@ Prompts, notes, commands, commit subjects and file names are passed through
 automatic redaction of common secret formats before they are printed.
 The title, problem, fix and why of an entry you approved are passed through
 it once more before the entry is posted or queued, and you are shown any
-entry it changed. Redaction is best effort and can miss a secret or a piece
+entry it changed. An entry queued by version 1.2.0 or earlier is posted as
+you approved it then. Redaction is best effort and can miss a secret or a piece
 of personal data.
 
 How Anthropic handles the content of your conversations is governed by your

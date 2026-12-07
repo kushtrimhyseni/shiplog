@@ -279,7 +279,8 @@ Use those lines exactly as printed. Never write or re-escape a line yourself.
 The command passes the title, problem, fix and why of each entry through
 secret redaction once more. If it also prints a line that starts with
 `shiplog: redaction changed entry`, a text the user approved was changed, and
-`[redacted]` now stands in it. Show the user each of those entries as its
+`[redacted]` now stands in it. The number in that line counts the entries in
+the file from 1. Show the user each of those entries as its
 line now reads, and wait for a yes before you post. If an entry lost its
 meaning, the user can word it again: write the file again and run the command
 again. Never post the wording from before the redaction.

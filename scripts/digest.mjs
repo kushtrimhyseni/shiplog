@@ -709,7 +709,7 @@ function isTrivialValue(value) {
 const looksLikeToken = (v) => /\d/.test(v) || (/[a-z]/.test(v) && /[A-Z]/.test(v)) || v.length >= 24;
 /** A value as it was written after a key, without its quotes and the punctuation that ends a sentence. */
 const bareValue = (v) => v.replace(/^["']|["',;.:)\]}]+$/g, '');
-const hideToken = (m, key, value) => { const v = bareValue(value); return (/\d/.test(v) && v.length >= 8) || v.length >= 24 ? key + '[redacted]' : m; };
+const hideToken = (m, key, value) => { const v = bareValue(value); return (/\d/.test(v) && v.length >= 8) || (v.length >= 24 && !/\s/.test(v)) ? key + '[redacted]' : m; };
 
 // Runs of token-like characters. A run is hidden only when one unbroken piece of it
 // looks random, so file paths and branch names survive.
@@ -774,13 +774,15 @@ const SECRET_RULES = [
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
     (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]')],
+  // A passphrase is often several words, and the rule above hides the first only: the rest of the phrase goes too.
+  [/(passphrase["']?\s*[:=]\s*\[redacted\])[^\n.;,"'`)\]}]+/gi, '$1'],
   // A secret written in a sentence: "the password is hunter22". Only a value that looks like a token is hidden,
   // so "the password is wrong" and "the token was expired" stay readable.
   [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,
     (m, head, quote, value) => (looksLikeToken(value.replace(/[.)\]}]+$/, '')) ? head + quote + '[redacted]' : m)],
   // "credentials" and names such as ENCRYPTION_KEY are ordinary words as often as they name a secret
   // ("invalid credentials: check the login", PRIMARY_KEY=order_id), so only a value of 8 characters or more that
-  // holds a digit, or a very long one, is hidden. The second rule is for names in capitals only: cache_key=user is not one.
+  // holds a digit, or a very long one with no space in it, is hidden. The second rule is for names in capitals only: cache_key=user is not one.
   [/(credentials?["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi, hideToken],
   [/(\b[A-Z][A-Z0-9_]{0,40}_KEY["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/g, hideToken],
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
