@@ -211,7 +211,7 @@ The plugin has three commands and no hooks, MCP servers or background processes.
 When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude runs the bundled script
 `scripts/digest.mjs` with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
-`merge-base`, `symbolic-ref`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
+`merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
 to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See

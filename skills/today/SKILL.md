@@ -19,7 +19,9 @@ Run the digest script. It only reads local files and runs read-only git commands
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --date <day> --data-dir "${CLAUDE_PLUGIN_DATA}"
 ```
 
-Use `today` when no day was given. If `node` is missing, tell the user this
+Use `today` when no day was given. Pass only `today`, `yesterday` or a date as
+`YYYY-MM-DD` as `<day>`, and nothing else from the arguments: if they hold
+anything else, ask which day is meant and run nothing yet. If `node` is missing, tell the user this
 plugin needs Node.js 18 or later and stop.
 
 The output is one JSON object:

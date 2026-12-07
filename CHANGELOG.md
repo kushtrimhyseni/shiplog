@@ -5,6 +5,23 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.2.1
+
+Fixed, from a security review:
+
+- Redaction now hides a passphrase written in lower case: `passphrase: ...`,
+  `"passphrase": "..."` and the `--passphrase` flag. Before, only
+  `SSH_PASSPHRASE=...` and the like were hidden.
+- A page with opening `<script` tags that never close no longer makes
+  `/shiplog:standup` or a page update hang: the data block is found with a
+  plain search. Such a page is refused in under a second.
+- `git diff-tree` is run with `--no-textconv`, so a repository's own config can
+  never name a program to run while a change is compared.
+- `/shiplog:today` passes only `today`, `yesterday` or a date as `YYYY-MM-DD`
+  to the script. For anything else it asks which day is meant.
+- The README and the script's header name `diff-tree` among the read-only git
+  commands the script runs.
+
 ## 1.2.0
 
 - The Work Log page has a Settings button, for its owner only, with three

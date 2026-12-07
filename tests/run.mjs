@@ -1331,6 +1331,18 @@ try {
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
+    ok('a page of opening tags that never close is refused quickly', () => {
+      const start = Date.now();
+      assert.throws(() => rebuildPage('<script '.repeat(60000), page));
+      assert.throws(() => rebuildPage('<script>'.repeat(60000) + 'id="worklog-data"', page));
+      assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`);
+    });
+    ok('the data block is found whatever else its tag and the page hold', () => {
+      const line = '{"date":"2026-03-02","ticket":"ACME-1","title":"One"}';
+      const r = rebuildPage(`<p>id="worklog-data"</p><script>var a;</script>\n<script data-x="1" id="worklog-data" type="application/x-ndjson">\n${line}\n</script>`, page);
+      assert.equal(r.entries, 1);
+      assert.throws(() => rebuildPage(`<script>\n</script><div id="worklog-data">\n${line}\n</div>`, page));
+    });
     {
       const commented = '<script id="worklog-data">\nwindow.WORKLOG = [\n{"date":"2026-11-01","ticket":"A-1","title":"one"},\n/* corrected on the 3rd */ {"date":"2026-11-02","ticket":"A-2","title":"two"},\n{"date":"2026-11-03","ticket":"A-3","title":"three"},\n/* a note\n   over two lines */\n{"date":"2026-11-04","ticket":"A-4","title":"four"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
       const r = rebuildPage(commented, page);
@@ -1554,6 +1566,14 @@ try {
     ok('the page declares only its database, which only the owner can write', () => assert.deepEqual(blocks[1], { db: { rules: [{ path: '', read: 'view', write: 'owner' }] } }));
     ok('a page that already declares its database gets its rules for the settings checked, and only that rule put right', () => { assert.deepEqual(blocks[0], { path: 'config/settings', read: 'view', write: 'owner' }); assert.match(settingsStep, /`config\/settings`, else `config`, else `""`/); assert.match(settingsStep, /leave every other rule as\s+it is/); assert.ok(!/declares `db`, change nothing and go on/.test(settingsStep)); });
     ok('the settings are turned on only after the post and its tidying, and only on an up-to-date page', () => { const at = today.indexOf('### Page settings'); assert.ok(at > today.indexOf('### Clear the day\'s notes')); assert.ok(at < today.indexOf('## 6. Report')); assert.match(today.slice(at), /`worklog-template` number now equals the bundled one/); });
+    ok('the day given to /shiplog:today reaches the command only as today, yesterday or a date', () => assert.match(today, /Pass only `today`, `yesterday` or a date as\s+`YYYY-MM-DD`/));
+    // Every git command the script runs is named where the script and the README say what it runs.
+    const gitCalls = new Set([...parser.matchAll(/\bgit(?:Ok)?\(\w+, \['([a-z-]+)'/g)].map((m) => m[1]));
+    const readme = fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8');
+    ok('the script and the README name every git command the script runs', () => {
+      assert.ok(gitCalls.size >= 7, [...gitCalls].join());
+      for (const cmd of gitCalls) { assert.ok(parser.slice(0, parser.indexOf('*/')).includes(cmd), 'script header: ' + cmd); assert.ok(readme.includes('`' + cmd), 'README: ' + cmd); }
+    });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project\.txt`\. They are working/); });

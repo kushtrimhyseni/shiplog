@@ -6,7 +6,7 @@
  * compact, redacted JSON summary grouped by repository and branch. It has no
  * network code and never changes a repository: the only git commands it runs
  * are read-only (rev-parse, log, rev-list, for-each-ref, merge-base,
- * symbolic-ref, config --get, config --get-regexp).
+ * symbolic-ref, diff-tree, config --get, config --get-regexp).
  *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
@@ -400,11 +400,25 @@ const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
 const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
 const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
 
+/**
+ * Where the data block of a Work Log page starts: just after the opening tag of the script element with the id
+ * worklog-data, or -1. Each part of the page is looked at once, so no page, however odd, makes this slow.
+ */
+function dataBlockStart(html) {
+  for (let from = 0; ;) {
+    const tag = html.indexOf('<script', from);
+    const close = tag < 0 ? -1 : html.indexOf('>', tag);
+    if (close < 0) return -1;
+    if (/\bid="worklog-data"/.test(html.slice(tag, close))) return close + 1;
+    // A later tag that opens before this one closes ends at the same place, and holds less.
+    from = close + 1;
+  }
+}
+
 /** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
 function dataLines(html) {
-  const open = /<script[^>]*\bid="worklog-data"[^>]*>/.exec(html);
-  if (!open) return null;
-  const start = open.index + open[0].length;
+  const start = dataBlockStart(html);
+  if (start < 0) return null;
   const end = html.indexOf('</script>', start);
   if (end < 0) return null;
   const before = html.slice(0, start).split('\n').length;
@@ -1396,7 +1410,7 @@ function rewriteOf(root, now, c) {
 
 /** The change a commit makes, without the details a rebase alters: blob ids and line numbers. Null when unknown or empty. */
 function changeOf(root, hash) {
-  const raw = git(root, ['diff-tree', '-p', '--no-color', '--no-commit-id', '--no-ext-diff', hash, '--']);
+  const raw = git(root, ['diff-tree', '-p', '--no-color', '--no-commit-id', '--no-ext-diff', '--no-textconv', hash, '--']);
   if (!raw) return null;
   return raw.split('\n').filter((l) => !l.startsWith('index ')).map((l) => (l.startsWith('@@') ? '@@' : l)).join('\n');
 }
