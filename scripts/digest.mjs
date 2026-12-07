@@ -672,7 +672,7 @@ function hideIfRandom(run) {
   return run;
 }
 
-const SECRET_WORDS = ['password', 'passwd', 'pass', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
+const SECRET_WORDS = ['password', 'passwd', 'passphrase', 'pass', 'pwd', 'secret', 'token', 'apikey', 'api_key', 'api-key', 'accesskey', 'access_key', 'access-key', 'privatekey', 'private_key', 'private-key', 'clientsecret', 'client_secret', 'client-secret'];
 
 // "accessToken", "DB_PASSWORD" and "token" name a secret. "tokens", "tokenizer" and "secretary" do not:
 // there the word runs on in lower case.
@@ -718,7 +718,7 @@ const SECRET_RULES = [
   [/\b(authorization\s*[:=]\s*)((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
   [/\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, (m, head, value) => (looksLikeToken(value) ? head + '[redacted]' : m)],
   // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass
-  [/(\s--?(?:password|passwd|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
+  [/(\s--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]'],
   [/(\bmysql(?:dump|admin|import)?\b[^|;&\n]{0,200}?\s-p)(\S+)/g, '$1[redacted]'],
   [/(\b(?:docker\s+login|sshpass)\b[^|;&\n]{0,200}?\s-p\s*)("[^"]*"|'[^']*'|\S+)/g, '$1[redacted]'],
   // -u user:password, but not -u 1000:1000, which is a user and group id

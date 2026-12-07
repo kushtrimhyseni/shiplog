@@ -1623,6 +1623,10 @@ try {
   hides('docker login -u deploy -p Tr0ub4dor registry.example', 'Tr0ub4dor');
   hides('sshpass -p Tr0ub4dor ssh deploy@host', 'Tr0ub4dor');
   hides('dbPass=Tr0ub4dor9', 'Tr0ub4dor9');
+  hides('passphrase: correct-horse-battery', 'correct-horse-battery');
+  hides('{"passphrase": "correct horse"}', 'correct horse');
+  hides('gpg --passphrase hunter2secret --decrypt key.gpg', 'hunter2secret');
+  hides('SSH_PASSPHRASE=hunter2secret ssh-add', 'hunter2secret');
   const keeps = (text) => ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text));
   keeps('Add bearer authentication to the API client');
   keeps('The Authorization: header is missing on the retry');
@@ -1641,6 +1645,7 @@ try {
   keeps('git push -u origin feature/ACME-7244-vat-export-for-customers-without-vat-id');
   keeps('set max_tokens=4096 and temperature=0');
   keeps('secretary: none');
+  keeps('passphrases: three random words each');
   keeps('the pk_customer_invoice_id column is the primary key');
   keeps('count the tokens in the tokenizer output');
   ok('a huge line of junk is handled quickly', () => {
