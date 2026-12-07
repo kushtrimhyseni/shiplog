@@ -22,6 +22,17 @@ Fixed, from a security review:
 - The README and the script's header name `diff-tree` among the read-only git
   commands the script runs.
 
+Tests added, with no change to what the plugin does:
+
+- A repository whose config names a program for git to run is now tested for
+  every way the script guards against: as a file watcher (`core.fsmonitor`),
+  to check a signature (`gpg.program`), to compare a change (`diff.external`)
+  and to turn a file into text (`textconv`). The program never runs.
+- A folder inside a checkout that is only laid out like a repository is not
+  read as one, and a mailmap that never ends does not stall the run.
+- Each test first shows, with git run plainly, that the config does run the
+  program on that machine, and is skipped where it cannot.
+
 ## 1.2.0
 
 - The Work Log page has a Settings button, for its owner only, with three

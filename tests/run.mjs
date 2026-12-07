@@ -459,6 +459,85 @@ try {
       const d = run('redirected', repo, ['main']);
       ok('a repository pointed at another folder is not read in its name', () => { assert.ok(!JSON.stringify(d).includes('not this project')); assert.ok(d.warnings.some((w) => w.includes('another folder'))); assert.equal(d.groups.length, 1); assert.notEqual(d.groups[0].evidence, 'committed'); });
     }
+    // A program that leaves a mark when a repository's config makes git run it. Each case first shows, with git
+    // run plainly, that the config does run it on this machine: a case that cannot be set up here is skipped.
+    const trap = (name) => {
+      const mark = path.join(tmp, name + '-fired');
+      const prog = path.join(tmp, name + '.sh').split(path.sep).join('/');
+      fs.writeFileSync(prog, '#!/bin/sh\necho fired >> "' + mark.split(path.sep).join('/') + '"\nexit 1\n', { mode: 0o755 });
+      // `prog` is started as it is, `cmd` goes through a shell. `fired` reads the mark and wipes it.
+      return { name, prog, cmd: '"' + prog + '"', fired: () => { const f = fs.existsSync(mark); if (f) fs.rmSync(mark); return f; } };
+    };
+    const plain = (repo, ...args) => { try { execFileSync('git', ['-C', repo, ...args], { stdio: 'ignore', timeout: 20000 }); } catch { /* the trap makes git fail */ } };
+    const safeFrom = (t, armed, what) => {
+      if (armed) ok(what, () => assert.ok(!t.fired(), t.name + ' ran'));
+      else console.log('  --  skipped: ' + t.name + ' cannot be set up with this git');
+    };
+    {
+      // Config that names a program for git to run: to watch files, to check a signature, to compare a change,
+      // to turn a file into text. The branch holds a commit that was made again under a new message, with no
+      // record of it, so that the script has to compare the two changes: the one place it runs a diff.
+      const repo = makeRepo('config-traps');
+      const signed = sh(repo, 'cat-file', 'commit', 'HEAD').replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n made up\n -----END PGP SIGNATURE-----\n\n');
+      sh(repo, 'reset', '-q', '--hard', execFileSync('git', ['-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: signed, encoding: 'utf8' }).trim());
+      const B = 'feature/ACME-31-traps';
+      sh(repo, 'checkout', '-q', '-b', B);
+      const change = () => { fs.writeFileSync(path.join(repo, 'change.txt'), 'the same change\n'); sh(repo, 'add', '-A'); };
+      change(); gitAt(repo, at(8, 0), 'commit', '-q', '-m', 'ACME-31 first wording');
+      sh(repo, 'reset', '-q', '--hard', 'HEAD~1');
+      // Written today, by its author time, but recorded as made yesterday: only the first wording is today's work.
+      change(); execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'ACME-31 second wording'], { stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: at(8, 0), GIT_COMMITTER_DATE: yesterday(12, 0) } });
+      const watch = trap('fsmonitor'), gpg = trap('gpg'), ext = trap('ext-diff'), conv = trap('textconv');
+      sh(repo, 'config', 'core.fsmonitor', watch.cmd);
+      sh(repo, 'config', 'log.showSignature', 'true'); sh(repo, 'config', 'gpg.program', gpg.prog);
+      sh(repo, 'config', 'diff.external', ext.cmd);
+      fs.mkdirSync(path.join(repo, '.git', 'info'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.txt diff=trap\n');
+      sh(repo, 'config', 'diff.trap.textconv', conv.cmd);
+      plain(repo, 'status'); const watchArmed = watch.fired();
+      plain(repo, 'log', '-1', '--format=%H', 'main'); const gpgArmed = gpg.fired();
+      plain(repo, 'diff', 'HEAD~1', 'HEAD'); const extArmed = ext.fired();
+      plain(repo, 'diff', '--no-ext-diff', 'HEAD~1', 'HEAD'); const convArmed = conv.fired();
+      for (const t of [watch, gpg, ext, conv]) t.fired();
+      const g = group(run('config-traps', repo, [B]), 'config-traps', B);
+      ok('the two changes were compared: the commit is found under its new message', () => { assert.equal(g.evidence, 'committed'); assert.deepEqual(g.git.commits.map((c) => c.subject), ['ACME-31 second wording']); });
+      safeFrom(watch, watchArmed, 'a hostile repository config cannot run a program as a file watcher');
+      safeFrom(gpg, gpgArmed, 'nor as the program that checks a signature');
+      safeFrom(ext, extArmed, 'nor as the program that compares a change');
+      safeFrom(conv, convArmed, 'nor as the program that turns a file into text');
+    }
+    {
+      // A folder inside a checkout that is laid out like a repository of its own, config and all. Its files
+      // can come with a clone, which a repository's own .git/config cannot.
+      const outer = makeRepo('outer');
+      const inner = path.join(outer, 'vendor', 'thing');
+      fs.mkdirSync(inner, { recursive: true });
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', inner], { stdio: 'ignore' });
+      const within = (...args) => execFileSync('git', ['--git-dir=' + inner, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      within('config', 'user.email', 'dev@mail.example'); within('config', 'user.name', 'Dev'); within('config', 'commit.gpgsign', 'false');
+      within('config', 'core.bare', 'false'); within('config', 'core.worktree', inner); within('config', 'core.logAllRefUpdates', 'true');
+      within('--work-tree=' + inner, 'commit', '-q', '--allow-empty', '-m', 'planted commit');
+      let adopted = false;
+      try { adopted = !!execFileSync('git', ['-C', inner, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* this git does not take the folder for a repository */ }
+      const d = run('bare-inside', inner, ['main']);
+      if (adopted) ok('a folder that only looks like a repository inside a checkout is not read as one', () => { assert.ok(!JSON.stringify(d).includes('planted commit')); assert.notEqual(group(d, 'thing').evidence, 'committed'); });
+      else console.log('  --  skipped: this git does not take a bare folder inside a checkout for a repository');
+    }
+    if (!windows) {
+      // The repository's config names a mailmap that never ends: a pipe nobody writes to.
+      const repo = makeRepo('endless-mailmap');
+      const B = 'feature/ACME-32-mailmap';
+      sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'ACME-32 a commit to find');
+      const pipe = path.join(tmp, 'endless-mailmap.pipe');
+      execFileSync('mkfifo', [pipe]);
+      sh(repo, 'config', 'mailmap.file', pipe);
+      let hangs = false;
+      try { execFileSync('git', ['-C', repo, 'log', '-1', '--format=%H'], { stdio: 'ignore', timeout: 2000 }); } catch (e) { hangs = e.code === 'ETIMEDOUT'; }
+      const started = Date.now();
+      const d = run('endless-mailmap', repo, [B]);
+      if (hangs) ok('a mailmap that never ends does not stall the run or hide the commits', () => { assert.ok(Date.now() - started < 8000, 'took ' + (Date.now() - started) + ' ms'); assert.equal(group(d, 'endless-mailmap', B).evidence, 'committed'); assert.ok(!d.warnings.some((w) => w.includes('timed out'))); });
+      else console.log('  --  skipped: this git does not read the mailmap for a plain log');
+    }
     {
       // Merged into main and deleted, with a session on both branches.
       // main must have no commit of its own today, or the case is not reached: so its first commit is dated yesterday.
