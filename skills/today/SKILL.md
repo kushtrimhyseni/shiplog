@@ -20,8 +20,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --date <day> --data-dir "${CLAUD
 ```
 
 Use `today` when no day was given. Pass only `today`, `yesterday` or a date as
-`YYYY-MM-DD` as `<day>`, and nothing else from the arguments: if they hold
-anything else, ask which day is meant and run nothing yet. If `node` is missing, tell the user this
+`YYYY-MM-DD` as `<day>`, and nothing else from the arguments. A day given in
+other words, such as `last friday`, is worked out as a date first. If the
+arguments name no day you can work out, ask which day is meant and run
+nothing yet. If `node` is missing, tell the user this
 plugin needs Node.js 18 or later and stop.
 
 The output is one JSON object:
