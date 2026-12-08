@@ -1903,7 +1903,8 @@ try {
       const before = fs.readFileSync(path.join(td, 'config.json'), 'utf8');
       // The file is there, so the name is the only reason to refuse it.
       fs.copyFileSync(approved, path.join(td, 'approved.json'));
-      ok('a refused name changes nothing: no setting is saved and the queue is not cleared', () => { const err = refused(['--data-dir', td, '--set', 'recordSessionTime=false', '--queue-clear', '--queue-entries', path.join(td, 'approved.json')]); assert.ok(err !== null, 'not refused'); assert.match(err, /--queue-entries: the file must be named approved-<run>/); assert.equal(fs.readFileSync(path.join(td, 'config.json'), 'utf8'), before); assert.equal(node(['--data-dir', td, '--format-pending']).trim().split('\n').length, 1); });
+      // An empty queue prints nothing, and ''.split('\n') has one item: the empty lines are taken out before counting.
+      ok('a refused name changes nothing: no setting is saved and the queue is not cleared', () => { const err = refused(['--data-dir', td, '--set', 'recordSessionTime=false', '--queue-clear', '--queue-entries', path.join(td, 'approved.json')]); assert.ok(err !== null, 'not refused'); assert.match(err, /--queue-entries: the file must be named approved-<run>/); assert.equal(fs.readFileSync(path.join(td, 'config.json'), 'utf8'), before); assert.equal(node(['--data-dir', td, '--format-pending']).trim().split('\n').filter(Boolean).length, 1); });
       ok('the queued entry is dropped by the list of its own run', () => assert.equal(JSON.parse(node(['--data-dir', td, '--queue-drop', done])).pendingCount, 0));
     }
 
