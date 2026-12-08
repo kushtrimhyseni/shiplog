@@ -20,7 +20,8 @@
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
  *   node digest.mjs --data-dir DIR --rebuild-page DIR/PAGE.html --out DIR/NEW.html
- *   node digest.mjs --data-dir DIR --add-note DIR/note-draft.txt    save a note for today
+ *   node digest.mjs --data-dir DIR --run-id         an id for the working files of one run
+ *   node digest.mjs --data-dir DIR --add-note DIR/note-draft-RUN.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
  *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME | --project-file DIR/NAME.txt] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
@@ -30,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const IDLE_GAP_MS = 5 * 60 * 1000;      // a gap longer than this is not counted as active time
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     else if (a === '--rebuild-page') out.rebuildPage = next();
     else if (a === '--out') out.out = next();
     else if (a === '--template-version') out.templateVersion = true;
+    else if (a === '--run-id') out.runId = true;
     else if (a === '--add-note') out.addNote = next();
     else if (a === '--list-notes') out.listNotes = true;
     else if (a === '--clear-notes') out.clearNotes = next();
@@ -103,7 +105,9 @@ function printHelp() {
     '  --queue-drop FILE                   remove from the queue the entries in FILE, exactly as they were queued, and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
-    '  --add-note FILE                     save the text in FILE, which must be note-draft.txt in the data folder, as a note for today',
+    '  --run-id                            print an id for the working files of one run and exit: note-draft-RUN.txt,',
+    '                                      standup-page-RUN.html, standup-aliases-RUN.json, standup-project-RUN.txt',
+    '  --add-note FILE                     save the text in FILE, which must be note-draft-RUN.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
     '  --standup PAGE [--project NAME | --project-file NAME.txt] [--since DAY] [--aliases SETTINGS]',
@@ -230,6 +234,54 @@ function dataFile(dataDir, file, flag, write = false) {
   try { parent = fs.statSync(path.dirname(full), { bigint: true }); } catch { parent = null; }
   if (!parent || parent.dev !== folder.dev || parent.ino !== folder.ino) fail(`${flag}: ${file} must be a file directly in the data folder ${dataDir}.`);
   return full;
+}
+
+/* ---------------------------------------------------------------- working files */
+
+// A note's draft, and a standup's page, settings and project name, are written by Claude's file tool before the
+// script reads them. Two windows can run at the same moment, and with one name for all of them a run could read
+// what another wrote. So each run asks for an id first and names its files with it: <kind>-<run><ext>.
+const WORK = {
+  id: /^[0-9a-f]{12}$/,
+  kinds: { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt' },
+  staleMs: 24 * 60 * 60 * 1000,
+};
+const newRunId = () => randomBytes(6).toString('hex');
+
+/** The part of a working file's name between `<kind>-` and its ending: the run id, when it is one. */
+function workIdIn(name, kind) {
+  const ext = WORK.kinds[kind];
+  return name.startsWith(kind + '-') && name.endsWith(ext) ? name.slice(kind.length + 1, name.length - ext.length) : null;
+}
+
+/**
+ * The run id of a working file, which must be named `<kind>-<run><ext>`. Any other name is refused: the names
+ * every run shared before, a name whose id was left empty or not filled in, and, with `run`, a file of another run.
+ */
+function workFileId(file, kind, flag, run) {
+  const id = workIdIn(path.basename(String(file)), kind);
+  if (id === null || !WORK.id.test(id)) fail(`${flag}: the file must be named ${kind}-<run>${WORK.kinds[kind]}, with the <run> that --run-id printed for this run. Nothing was read.`);
+  if (run !== undefined && id !== run) fail(`${flag}: the file is not of the same run as the page. Every working file of one run carries the same <run>. Nothing was read.`);
+  return id;
+}
+
+/**
+ * A run that was killed leaves its working files behind, and a note's draft holds the text before redaction.
+ * A run lasts seconds, so a working file a day old belongs to no run: it is removed, under its run's name or
+ * the name every run shared before. Nothing else in the folder is touched.
+ */
+function sweepWorkFiles(dataDir) {
+  if (!dataDir) return;
+  let items;
+  try { items = fs.readdirSync(dataDir, { withFileTypes: true }); } catch { return; }
+  const now = Date.now();
+  for (const d of items) {
+    if (!d.isFile()) continue;                                    // a link or a folder is never a working file
+    const mine = Object.entries(WORK.kinds).some(([kind, ext]) => d.name === kind + ext || WORK.id.test(workIdIn(d.name, kind) ?? ''));
+    if (!mine) continue;
+    const full = path.join(dataDir, d.name);
+    try { if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) fs.rmSync(full); } catch { /* another run removed it */ }
+  }
 }
 
 /* ---------------------------------------------------------------- config and queue */
@@ -907,7 +959,7 @@ function clip(text, max) {
 
 // Work that leaves no commit, such as a call, a review or a deploy, is noted during the day with /shiplog:note and
 // offered at the end of it. A note is short and a day holds a bounded number of them, so the digest stays small.
-const NOTE = { chars: 500, perDay: 30, otherDays: 14, draft: 'note-draft.txt' };
+const NOTE = { chars: 500, perDay: 30, otherDays: 14 };
 
 function notesFile(dataDir) { return path.join(dataDir, 'notes.jsonl'); }
 
@@ -969,9 +1021,11 @@ function addNote(dataDir, file, useGit) {
     here = fs.statSync(path.dirname(real), { bigint: true });
     there = fs.statSync(dataDir, { bigint: true });
   } catch (e) { fail(`Could not read the note: ${e.message}`); }
-  // The file is read and then removed, so it can only be the draft: never the settings, the queue or the notes.
-  // The folder is compared by identity on disk, as a name can be spelled in more than one way.
-  if (path.basename(real) !== NOTE.draft || here.dev !== there.dev || here.ino !== there.ino) fail(`The note must be the file ${NOTE.draft} in the data folder ${dataDir}. Nothing was saved.`);
+  // The file is read and then removed, so it can only be this run's draft: never the settings, the queue, the
+  // notes or the draft of another run. The folder is compared by identity on disk, as a name can be spelled in
+  // more than one way.
+  if (here.dev !== there.dev || here.ino !== there.ino) fail(`The note must be a draft in the data folder ${dataDir}. Nothing was saved.`);
+  workFileId(real, 'note-draft', '--add-note');
   let raw;
   try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
   // Joined into one line before it is redacted, as it is when it is read back: the id given here is the id listed.
@@ -1963,6 +2017,7 @@ export function fitToBudget(result, budget = OUTPUT_BUDGET) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   tightenDataFolder(args.dataDir);
+  sweepWorkFiles(args.dataDir);
 
   const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
   if (args.templateVersion) {
@@ -2010,21 +2065,34 @@ async function main() {
     if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
     const days = parseDays(loadConfig(args.dataDir).standupDays);
     const page = dataFile(args.dataDir, args.standup, '--standup');
+    // The page, the settings and the project name are one run's files: a file of another run is refused.
+    const run = workFileId(page, 'standup-page', '--standup');
     let aliases;
     if (args.aliases !== undefined) {
       const file = dataFile(args.dataDir, args.aliases, '--aliases');
+      workFileId(file, 'standup-aliases', '--aliases', run);
       // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
       try { aliases = cleanAliases(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
     }
     let project = args.project ? tidy(args.project) : null;
     // A name read from a file never passes through a shell, so it may hold any character: Research & Design.
     if (args.projectFile !== undefined) {
-      project = tidy(fs.readFileSync(dataFile(args.dataDir, args.projectFile, '--project-file'), 'utf8'));
+      const file = dataFile(args.dataDir, args.projectFile, '--project-file');
+      workFileId(file, 'standup-project', '--project-file', run);
+      project = tidy(fs.readFileSync(file, 'utf8'));
       if (!project) fail('--project-file: the file holds no project name.');
     }
     try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
     catch (e) { fail(e.message); }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    return;
+  }
+  if (args.runId) {
+    if (!args.dataDir) fail('--run-id needs --data-dir');
+    // Asked for before a run writes its first working file, so the folder is there, and private, by then.
+    ensureDir(args.dataDir);
+    tightenDataFolder(args.dataDir);
+    process.stdout.write(JSON.stringify({ run: newRunId() }, null, 2) + '\n');
     return;
   }
   if (args.addNote) {

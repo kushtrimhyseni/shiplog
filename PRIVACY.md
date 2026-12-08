@@ -91,8 +91,13 @@ agreement with Anthropic, not by this policy.
   day they belong to is logged, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
   While a standup is being written there is also a copy of the entries in
-  your Work Log page and of its settings, which the command deletes when it
-  is done. While a run is in
+  your Work Log page and of its settings, and the name of the project you
+  asked for, which the command deletes when it is done. While a note is
+  being saved there is its draft, as you typed it, which is deleted once the
+  note is stored. Each run of a note or a standup gives these files a name
+  of its own, so two Claude windows never read each other's. A run that
+  stops early can leave its files behind: the next command that runs a day
+  or more later deletes them. While a run is in
   progress there is also a working file holding the day's approved entries;
   the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind.
   When a run checks who may change the page's settings, there is for that
@@ -101,8 +106,8 @@ agreement with Anthropic, not by this policy.
   these are in the plugin's data folder under `~/.claude/plugins/data/`. On
   macOS and Linux the plugin makes that folder, and the files it writes there,
   readable by your user account only. It does so each time one of its commands
-  runs. Until the first command has run once, a file Claude writes there, such
-  as the draft of your first note, has your system's default permissions. Uninstalling the plugin removes them, as
+  runs. A note and a standup run a command before they write their first file
+  there, so the folder is private by then. Uninstalling the plugin removes them, as
   described under "Your control" below.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to

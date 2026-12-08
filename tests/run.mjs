@@ -45,6 +45,10 @@ const ok = (name, fn) => { fn(); passed++; console.log('  ok  ' + name); };
 const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
+// A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
+const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt' };
+const runOf = (n) => n.toString(16).padStart(12, '0');
+const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
 // child as it does here, and the variables Windows needs to start a program at all.
 const baseEnv = { HOME: os.homedir() };
@@ -891,7 +895,7 @@ try {
     // Work that never reaches git is noted during the day and offered at its end.
     const data = path.join(tmp, 'notes-data');
     fs.mkdirSync(data);
-    const draft = path.join(data, 'note-draft.txt');
+    const draft = work(data, 'note-draft');
     const notesFile = path.join(data, 'notes.jsonl');
     const web = makeRepo('notes/web');
     sh(web, 'remote', 'add', 'origin', 'https://github.com/acme/Kestrel.git');
@@ -945,14 +949,14 @@ try {
 
     {
       const d2 = path.join(tmp, 'notes-review'); fs.mkdirSync(d2);
-      const draft2 = path.join(d2, 'note-draft.txt');
+      const draft2 = work(d2, 'note-draft');
       const add2 = (text) => { fs.writeFileSync(draft2, text); return JSON.parse(node(['--data-dir', d2, '--add-note', draft2, '--no-git'])); };
       const settings = '{\n  "artifact": "https://log.example/my-log"\n}\n';
       fs.writeFileSync(path.join(d2, 'config.json'), settings);
       ok('only the note draft is read as a note: the settings file is refused and kept', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'config.json'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'config.json'), 'utf8'), settings); });
       const away = path.join(tmp, 'notes-away'); fs.mkdirSync(away);
-      fs.writeFileSync(path.join(away, 'note-draft.txt'), 'a draft in some other folder');
-      ok('a draft of the right name in another folder is refused and left where it is', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(away, 'note-draft.txt'), '--no-git'])); assert.ok(fs.existsSync(path.join(away, 'note-draft.txt'))); });
+      fs.writeFileSync(work(away, 'note-draft'), 'a draft in some other folder');
+      ok('a draft of the right name in another folder is refused and left where it is', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', work(away, 'note-draft'), '--no-git'])); assert.ok(fs.existsSync(work(away, 'note-draft'))); });
       const plainNote = add2('Paired with a colleague on the export');
       ok('a note stored as written says nothing about redaction', () => assert.equal(plainNote.redacted, undefined));
       ok('the notes file itself cannot be fed back in as a note', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'notes.jsonl'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'notes.jsonl'), 'utf8').trim().split('\n').length, 1); });
@@ -973,15 +977,15 @@ try {
 
     const full = path.join(tmp, 'notes-full'); fs.mkdirSync(full);
     fs.writeFileSync(path.join(full, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: today, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
-    fs.writeFileSync(path.join(full, 'note-draft.txt'), 'one too many');
-    ok('a day holds at most 30 notes', () => assert.throws(() => node(['--data-dir', full, '--add-note', path.join(full, 'note-draft.txt')], { cwd: plain })));
-    ok('and the draft of a note that was refused is not left behind', () => assert.ok(!fs.existsSync(path.join(full, 'note-draft.txt'))));
+    fs.writeFileSync(work(full, 'note-draft'), 'one too many');
+    ok('a day holds at most 30 notes', () => assert.throws(() => node(['--data-dir', full, '--add-note', work(full, 'note-draft')], { cwd: plain })));
+    ok('and the draft of a note that was refused is not left behind', () => assert.ok(!fs.existsSync(work(full, 'note-draft'))));
     {
       // The notes file ends in half a line, as a write cut short leaves it.
       const torn = path.join(tmp, 'notes-torn'); fs.mkdirSync(torn);
       fs.writeFileSync(path.join(torn, 'notes.jsonl'), '{"date":');
-      fs.writeFileSync(path.join(torn, 'note-draft.txt'), 'Release rehearsal');
-      node(['--data-dir', torn, '--add-note', path.join(torn, 'note-draft.txt'), '--no-git']);
+      fs.writeFileSync(work(torn, 'note-draft'), 'Release rehearsal');
+      node(['--data-dir', torn, '--add-note', work(torn, 'note-draft'), '--no-git']);
       const after = JSON.parse(node(['--data-dir', torn, '--list-notes']));
       ok('a note saved after a torn line is still readable', () => { assert.deepEqual(after.notes.map((n) => n.text), ['Release rehearsal']); assert.equal(after.unreadableNoteLines, 1); });
     }
@@ -1008,7 +1012,7 @@ try {
     const pageWith = (extra) => fs.readFileSync(template, 'utf8').replace('#APPEND-NEW-ENTRIES-ABOVE', () => [...extra, '#APPEND-NEW-ENTRIES-ABOVE'].join('\n'));
     const sdata = path.join(tmp, 'standup-data'); fs.mkdirSync(sdata);
     const up = (file, ...args) => node(['--standup', file, '--data-dir', sdata, ...args]);
-    const page = path.join(sdata, 'standup-page.html');
+    const page = work(sdata, 'standup-page');
     fs.writeFileSync(page, pageWith([...lines, '{"date":"' + ago(3) + '","title":"cut off']));
     const s = JSON.parse(up(page));
     ok('it reports the last day before today that has entries, so Monday shows Friday', () => { assert.equal(s.today, ago(0)); assert.equal(s.lastDay, ago(3)); });
@@ -1022,20 +1026,20 @@ try {
     const none = JSON.parse(up(page, '--project', 'Nothing'));
     ok('a project with no entries gives no day', () => { assert.equal(none.lastDay, null); assert.deepEqual(none.entries, []); });
     ok('a name that is no project on the page is said to be unknown, with the projects there are', () => { assert.equal(none.unknownProject, true); assert.deepEqual(none.projects, ['Kestrel', 'BETA']); assert.equal(picked.unknownProject, undefined); assert.equal(picked.projects, undefined); });
-    ok('a page with no Work Log data is refused', () => { const bad = path.join(sdata, 'standup-bad.html'); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => up(bad)); });
+    ok('a page with no Work Log data is refused', () => { const bad = work(sdata, 'standup-page', 2); fs.writeFileSync(bad, '<html></html>'); assert.throws(() => up(bad)); });
     const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(fs.readFileSync(page, 'utf8'))[0];
-    const blockFile = path.join(sdata, 'standup-block.html');
+    const blockFile = work(sdata, 'standup-page', 3);
     fs.writeFileSync(blockFile, block);
     ok('the data block alone is enough, so the whole page need not be saved', () => { assert.ok(block.length < 3000); assert.deepEqual(JSON.parse(up(blockFile)), s); });
     {
-      const indented = path.join(sdata, 'standup-indented.html');
+      const indented = work(sdata, 'standup-page', 4);
       fs.writeFileSync(indented, '<script type="application/x-ndjson" id="worklog-data">\n  # a note line, indented\n' + lines.join('\n') + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
       ok('an indented note line on the page is a note, not an unreadable line', () => assert.equal(JSON.parse(up(indented)).unreadableLines, undefined));
     }
     {
       // Standups on Monday, Wednesday and Friday: each covers the days since the one before. 2026-12-07 is a Monday.
       const sd = path.join(tmp, 'standup-days'); fs.mkdirSync(sd);
-      const week = path.join(sd, 'standup-week.html');
+      const week = work(sd, 'standup-page', 5);
       const on = (date, ticket) => pageLine({ date, ticket, repo: 'Kestrel', title: 'Work on ' + ticket, type: 'feature' });
       fs.writeFileSync(week, pageWith([on('2026-12-03', 'A-3'), on('2026-12-04', 'A-4'), on('2026-12-05', 'A-5'), on('2026-12-08', 'A-8'), on('2026-12-07', 'A-7'), on('2026-12-09', 'A-9'), on('2026-12-10', 'A-10')]));
       const run = (...args) => JSON.parse(node(['--standup', week, '--data-dir', sd, ...args]));
@@ -1071,14 +1075,14 @@ try {
       const off = JSON.parse(node(['--data-dir', sd, '--set', 'standupDays=']));
       ok('clearing the days goes back to the last logged day', () => { assert.equal(off.config.standupDays, undefined); const r = run('--date', '2026-12-09'); assert.equal(r.basis, 'last-logged-day'); assert.deepEqual(tickets(r), ['A-8']); });
     }
-    const busy = path.join(sdata, 'standup-busy.html');
+    const busy = work(sdata, 'standup-page', 6);
     fs.writeFileSync(busy, pageWith(Array.from({ length: 100 }, (_, i) => pageLine({ date: ago(1), ticket: 'ACME-' + (100 + i), repo: 'Kestrel', title: 't'.repeat(200), type: 'bug', fix: 'f'.repeat(1200) }))));
     const many = up(busy);
     ok('a very busy day still fits the output limit, and says what was left out', () => { const b = JSON.parse(many); assert.ok(many.length <= 24000, String(many.length)); assert.equal(b.entries.length, 40); assert.equal(b.entryCount, 100); assert.ok(b.entries.every((e) => e.fix.length <= 200)); });
     {
       // The page's settings can show several repositories under one name. The standup names projects as the page does.
       const ad = path.join(tmp, 'standup-aliases'); fs.mkdirSync(ad);
-      const apage = path.join(ad, 'standup-page.html');
+      const apage = work(ad, 'standup-page');
       const at = (date, ticket, repo, title) => pageLine({ date, ticket, repo, title, type: 'bug' });
       fs.writeFileSync(apage, pageWith([
         at('2026-12-03', '#12', 'Juniper-web', 'Web issue twelve'),
@@ -1086,7 +1090,7 @@ try {
         at('2026-12-03', 'ACME-1', 'Kestrel', 'Kestrel work'),
         at('2026-12-03', 'BETA-2', undefined, 'Filed by its letters')
       ]));
-      const settings = path.join(ad, 'standup-aliases.json');
+      const settings = work(ad, 'standup-aliases');
       const write = (doc) => fs.writeFileSync(settings, JSON.stringify(doc));
       const run = (...args) => JSON.parse(node(['--standup', apage, '--data-dir', ad, '--date', '2026-12-05', ...args]));
       write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk' }, links: {}, locale: 'en-US' });
@@ -1117,18 +1121,18 @@ try {
       const refusedWith = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
       fs.writeFileSync(settings, 'my-secret-value-123 is not JSON');
       ok('a settings file that is not JSON is refused without quoting it', () => { const err = refusedWith(['--standup', apage, '--data-dir', ad, '--aliases', settings]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
-      const outside = path.join(tmp, 'standup-aliases-outside.json');
+      const outside = work(tmp, 'standup-aliases');
       fs.writeFileSync(outside, JSON.stringify({ aliases: { Kestrel: 'my-secret-value-123' } }));
       ok('--aliases reads no file outside the data folder, and prints nothing of it', () => { const err = refusedWith(['--standup', apage, '--data-dir', ad, '--aliases', outside]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
       // A project name with punctuation the form accepts reaches the script in a file, never through a shell.
       write({ aliases: { 'Juniper-web': 'Research & Design', 'Juniper-api': 'Research & Design' } });
-      const pfile = path.join(ad, 'standup-project.txt');
+      const pfile = work(ad, 'standup-project');
       fs.writeFileSync(pfile, 'Research & Design\n');
       const rd = run('--aliases', settings, '--project-file', pfile);
       ok('a name from --project-file, & and all, gives the work of every repository merged under it', () => { assert.equal(rd.project, 'Research & Design'); assert.deepEqual(rd.entries.map((e) => e.title).sort(), ['Api issue twelve', 'Web issue twelve']); });
       fs.writeFileSync(pfile, ' \n');
       ok('an empty --project-file is refused', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pfile]) !== null));
-      const pout = path.join(tmp, 'standup-project-outside.txt');
+      const pout = work(tmp, 'standup-project');
       fs.writeFileSync(pout, 'Kestrel');
       ok('--project-file reads no file outside the data folder', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pout]) !== null));
     }
@@ -1563,8 +1567,8 @@ try {
       fs.rmSync(lock);
       // A command that stops with an error gives the lock back.
       fs.writeFileSync(path.join(many, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
-      fs.writeFileSync(path.join(many, 'note-draft.txt'), 'one too many');
-      assert.throws(() => node(['--data-dir', many, '--add-note', path.join(many, 'note-draft.txt'), '--no-git']));
+      fs.writeFileSync(work(many, 'note-draft'), 'one too many');
+      assert.throws(() => node(['--data-dir', many, '--add-note', work(many, 'note-draft'), '--no-git']));
       ok('a command that is refused gives the lock back', () => assert.ok(!fs.existsSync(lock)));
     }
     const bad = (...args) => assert.throws(() => node(args));
@@ -1584,7 +1588,7 @@ try {
     const secretEntry = { date: yesterdayLabel, ticket: 'ACME-9', title: 'my-secret-value-123', type: 'bug' };
     const outsideEntries = path.join(tmp, 'sec-entries.json');
     fs.writeFileSync(outsideEntries, JSON.stringify([secretEntry]));
-    const outsidePage = path.join(tmp, 'sec-page.html');
+    const outsidePage = work(tmp, 'standup-page', 9);
     fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
     for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--settings-rule']) {
@@ -1592,7 +1596,7 @@ try {
       const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
       const elsewhere = isPage ? outsidePage : outsideEntries;
       ok(`${flag} reads no file outside the data folder, and prints nothing of it`, () => { const err = refused(['--data-dir', data, flag, elsewhere, ...extra]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
-      const inside = path.join(data, isPage ? 'inside-page.html' : 'inside.json');
+      const inside = isPage ? work(data, 'standup-page', 8) : path.join(data, 'inside.json');
       fs.copyFileSync(elsewhere, inside);
       ok(`${flag} needs the data folder`, () => assert.ok(refused([flag, inside, ...extra]) !== null));
     }
@@ -1620,8 +1624,8 @@ try {
       fs.rmSync(path.join(data, 'config.json'));
       node(['--data-dir', data, '--set', 'artifact=https://log.example/a']);
       const mode = (f) => fs.statSync(path.join(data, f)).mode & 0o777;
-      fs.writeFileSync(path.join(data, 'note-draft.txt'), 'a note');
-      node(['--data-dir', data, '--add-note', path.join(data, 'note-draft.txt'), '--no-git']);
+      fs.writeFileSync(work(data, 'note-draft'), 'a note');
+      node(['--data-dir', data, '--add-note', work(data, 'note-draft'), '--no-git']);
       // Checked before any other run, as every run tightens the files it finds.
       ok('the notes file is created readable by its owner only', () => assert.equal(mode('notes.jsonl').toString(8), '600'));
       fs.writeFileSync(path.join(data, 'approved-q.json'), JSON.stringify([{ date: '2026-12-03', title: 'queued' }]));
@@ -1778,7 +1782,99 @@ try {
     ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
-    ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project\.txt`\. They are working/); });
+    ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project-<run>\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project-<run>\.txt` from `\$\{CLAUDE_PLUGIN_DATA\}`\. They are this\s+run's working files/); });
+  }
+
+  section('working files of one run');
+  {
+    // Two windows can note, or write a standup, at the same moment. Each run names its files with an id of its own.
+    const wd = path.join(tmp, 'work-data');
+    const refused = (args, opts) => { try { node(args, opts); return null; } catch (e) { return String(e.stderr || e.message); } };
+    const first = JSON.parse(node(['--data-dir', wd, '--run-id'])).run;
+    const second = JSON.parse(node(['--data-dir', wd, '--run-id'])).run;
+    ok('--run-id prints twelve hex characters', () => { assert.match(first, /^[0-9a-f]{12}$/); assert.match(second, /^[0-9a-f]{12}$/); });
+    ok('and a new id each time', () => assert.notEqual(first, second));
+    ok('--run-id needs the data folder', () => assert.ok(refused(['--run-id']) !== null));
+    ok('--run-id makes the data folder, so that it is there before the first working file is written', () => assert.ok(fs.statSync(wd).isDirectory()));
+    if (process.platform !== 'win32') ok('and makes it private', () => assert.equal(fs.statSync(wd).mode & 0o777, 0o700));
+
+    const wrongNames = (kind) => {
+      const ext = WORK_EXT[kind];
+      return [`${kind}${ext}`, `${kind}-${ext}`, `${kind}-\${CLAUDE_SESSION_ID}${ext}`, `${kind}-<run>${ext}`, `${kind}-00000000001${ext}`, `${kind}-0000000000001${ext}`, `${kind}-00000000000A${ext}`, `${kind}-00000000000g${ext}`, `x${kind}-000000000001${ext}`, `${kind}-000000000001${ext}.bak`];
+    };
+    const emptyPage = '<script type="application/x-ndjson" id="worklog-data">\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n';
+
+    for (const name of wrongNames('note-draft')) {
+      const f = path.join(wd, name);
+      fs.writeFileSync(f, 'a note under a name that is not this run\'s');
+      ok(`--add-note refuses a draft named ${name}, saves nothing and leaves the file`, () => { const err = refused(['--data-dir', wd, '--add-note', f, '--no-git']); assert.ok(err !== null, 'not refused'); assert.match(err, /note-draft-<run>\.txt/); assert.ok(!fs.existsSync(path.join(wd, 'notes.jsonl'))); assert.ok(fs.existsSync(f)); });
+      fs.rmSync(f);
+    }
+
+    const page = work(wd, 'standup-page', 5), aliases = work(wd, 'standup-aliases', 5), project = work(wd, 'standup-project', 5);
+    fs.writeFileSync(page, emptyPage); fs.writeFileSync(aliases, '{}'); fs.writeFileSync(project, 'Kestrel');
+    const standup = (p, a, pr) => ['--standup', p, '--data-dir', wd, '--date', '2026-12-05', '--aliases', a, '--project-file', pr];
+    ok('a standup whose three files are of one run is read', () => assert.equal(JSON.parse(node(standup(page, aliases, project))).project, 'Kestrel'));
+    for (const [kind, flag, at] of [['standup-page', '--standup', 0], ['standup-aliases', '--aliases', 1], ['standup-project', '--project-file', 2]]) {
+      for (const name of wrongNames(kind)) {
+        const f = path.join(wd, name);
+        fs.copyFileSync([page, aliases, project][at], f);
+        const files = [page, aliases, project]; files[at] = f;
+        ok(`${flag} refuses a file named ${name}`, () => { const err = refused(standup(...files)); assert.ok(err !== null, 'not refused'); assert.ok(err.includes(`${flag}: the file must be named ${kind}-<run>`), err); });
+        fs.rmSync(f);
+      }
+    }
+    {
+      const otherAliases = work(wd, 'standup-aliases', 6), otherProject = work(wd, 'standup-project', 6);
+      fs.writeFileSync(otherAliases, '{}'); fs.writeFileSync(otherProject, 'Juniper');
+      ok('the settings of another run are refused with this run\'s page', () => { const err = refused(standup(page, otherAliases, project)); assert.ok(err !== null, 'not refused'); assert.match(err, /--aliases: the file is not of the same run/); });
+      ok('the project name of another run is refused with this run\'s page', () => { const err = refused(standup(page, aliases, otherProject)); assert.ok(err !== null, 'not refused'); assert.match(err, /--project-file: the file is not of the same run/); assert.ok(!err.includes('Juniper')); });
+    }
+
+    {
+      // Both drafts are on disk before either is saved, as when two windows note at the same moment.
+      const nd = path.join(tmp, 'work-notes'); fs.mkdirSync(nd);
+      const alpha = makeRepo('work/alpha'), beta = makeRepo('work/beta');
+      const draftA = work(nd, 'note-draft', 0xa), draftB = work(nd, 'note-draft', 0xb);
+      fs.writeFileSync(draftA, 'Call with the alpha client about the export');
+      fs.writeFileSync(draftB, 'Reviewed the beta client\'s invoice run');
+      const b = JSON.parse(node(['--data-dir', nd, '--add-note', draftB], { cwd: beta }));
+      ok('saving one window\'s note leaves the other window\'s draft alone', () => { assert.ok(!fs.existsSync(draftB)); assert.equal(fs.readFileSync(draftA, 'utf8'), 'Call with the alpha client about the export'); });
+      const a = JSON.parse(node(['--data-dir', nd, '--add-note', draftA], { cwd: alpha }));
+      ok('each window\'s note is saved with its own text', () => { assert.equal(a.text, 'Call with the alpha client about the export'); assert.equal(b.text, 'Reviewed the beta client\'s invoice run'); });
+      ok('and under its own repository', () => { assert.equal(a.repo, 'alpha'); assert.equal(b.repo, 'beta'); });
+      ok('and both drafts are gone', () => assert.ok(!fs.existsSync(draftA) && !fs.existsSync(draftB)));
+    }
+
+    {
+      // A killed run leaves its working files behind. A day later they belong to no run and are removed.
+      const sd = path.join(tmp, 'work-sweep'); fs.mkdirSync(sd);
+      const dayOld = (f) => { const t = new Date(Date.now() - 25 * 60 * 60 * 1000); fs.lutimesSync(f, t, t); };
+      const make = (name, text = 'left behind') => { const f = path.join(sd, name); fs.writeFileSync(f, text); dayOld(f); return f; };
+      const stale = Object.keys(WORK_EXT).flatMap((kind) => [make(`${kind}${WORK_EXT[kind]}`), make(path.basename(work(sd, kind, 7)))]);
+      const fresh = Object.keys(WORK_EXT).map((kind) => { const f = work(sd, kind, 8); fs.writeFileSync(f, 'of a run that is open'); return f; });
+      const kept = ['config.json', 'notes.jsonl', 'pending.jsonl', 'notes-unreadable.txt', 'pending-unreadable.txt', '.lock', 'approved-2026-12-01-ab12cd.json', 'declaration-ab12cd.json', 'queue-done-ab12cd.json', 'page-old.html', 'page-new.html',
+        'note-draft-backup.txt', 'note-draft-0000000000007.txt', 'note-draft-00000000000G.txt', 'standup-page-000000000007.htm', 'my-note-draft-000000000007.txt'].map((name) => make(name, name === 'config.json' ? '{}' : 'kept'));
+      const folder = path.join(sd, 'note-draft-00000000000c.txt'); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'inner.txt'), 'kept'); dayOld(folder);
+      const target = path.join(tmp, 'work-sweep-target.txt'); fs.writeFileSync(target, 'kept'); dayOld(target);
+      const link = path.join(sd, 'standup-page-00000000000d.html');
+      let linked = true;
+      try { fs.symlinkSync(target, link); dayOld(link); } catch { linked = false; }
+      node(['--data-dir', sd, '--list-notes']);
+      ok('working files older than a day are removed, under their run\'s name and under the names every run shared', () => assert.deepEqual(stale.filter((f) => fs.existsSync(f)), []));
+      ok('the working files of a run that is open are kept', () => assert.deepEqual(fresh.filter((f) => !fs.existsSync(f)), []));
+      ok('nothing else in the data folder is removed, however old', () => assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []));
+      ok('a folder with the name of a working file is kept, with what it holds', () => assert.ok(fs.existsSync(path.join(folder, 'inner.txt'))));
+      if (linked) ok('a link with the name of a working file is kept, and so is the file it points to', () => { assert.ok(fs.lstatSync(link).isSymbolicLink()); assert.equal(fs.readFileSync(target, 'utf8'), 'kept'); });
+    }
+
+    for (const name of ['note', 'standup']) {
+      const text = fs.readFileSync(path.join(here, '..', 'skills', name, 'SKILL.md'), 'utf8');
+      const files = [...text.matchAll(/\$\{CLAUDE_PLUGIN_DATA\}\/([^\s"`]+)/g)].map((m) => m[1]);
+      ok(`every working file the ${name} skill names carries this run's id`, () => { assert.ok(files.length > 0); assert.deepEqual(files.filter((f) => f !== 'config.json' && !/^(note-draft|standup-page|standup-aliases|standup-project)-<run>\.(txt|html|json)$/.test(f)), []); });
+      ok(`the ${name} skill names no working file every run would share`, () => assert.ok(!/(note-draft|standup-page|standup-aliases|standup-project)\.(txt|html|json)/.test(text)));
+      ok(`the ${name} skill asks the script for the id before it names a working file`, () => { const ask = text.indexOf('--run-id'); assert.ok(ask > 0 && ask < text.indexOf('-<run>.')); assert.match(text, /Never make one up/); });
+    }
   }
 
   section('ticket ids and branch names');
@@ -1997,7 +2093,7 @@ try {
     ok('a secret in an entry queued by an earlier version is hidden in its page line', () => { const out = node(['--data-dir', qd, '--format-pending']); clean(out); assert.equal(JSON.parse(out).fix, 'Set password: [redacted] in the vault'); assert.equal(JSON.parse(out).ticket, 'ACME-31'); });
     ok('and in the digest', () => { const d = digest(path.join(tmp, 'none'), '--data-dir', qd); assert.equal(d.pending.length, 1); clean(JSON.stringify(d)); });
     {
-      const page = path.join(qd, 'page.html');
+      const page = work(qd, 'standup-page');
       fs.writeFileSync(page, fs.readFileSync(template, 'utf8'));
       const out = node(['--standup', page, '--data-dir', qd, '--date', '2026-12-02']);
       ok('and in the standup', () => { assert.equal(JSON.parse(out).pending.length, 1); clean(out); });
@@ -2033,7 +2129,7 @@ try {
     const encKey = 'hunter2secretvalue';
     fs.writeFileSync(notesPath, JSON.stringify({ date: day, time: '09:10', text: `Set ENCRYPTION_KEY=${encKey} on staging`, repo: null }) + '\n');
     const list = () => JSON.parse(node(['--data-dir', nd, '--list-notes'])).notes;
-    const add = (text) => { const f = path.join(nd, 'note-draft.txt'); fs.writeFileSync(f, text); return JSON.parse(node(['--data-dir', nd, '--add-note', f, '--no-git'])); };
+    const add = (text) => { const f = work(nd, 'note-draft'); fs.writeFileSync(f, text); return JSON.parse(node(['--data-dir', nd, '--add-note', f, '--no-git'])); };
     const first = list();
     ok('a secret in a note saved by an earlier version is hidden when the notes are listed', () => { assert.equal(first.length, 1); assert.equal(first[0].text, 'Set ENCRYPTION_KEY=[redacted] on staging'); });
     ok('and in the digest', () => assert.ok(!JSON.stringify(digest(path.join(tmp, 'none'), '--data-dir', nd)).includes(encKey)));
@@ -2062,7 +2158,7 @@ try {
       ok('a passphrase in a note saved under the older rules is hidden when the notes are listed', () => assert.equal(firstNote[0].text, 'Backup key, passphrase: [redacted]'));
       ok('that note has the same id on every reading', () => assert.equal(noted()[0].id, firstNote[0].id));
 
-      const draft = path.join(pd, 'note-draft.txt');
+      const draft = work(pd, 'note-draft');
       fs.writeFileSync(draft, `Rotated the backup key. SSH_PASSPHRASE=${said}`);
       const added = JSON.parse(node(['--data-dir', pd, '--add-note', draft, '--no-git']));
       ok('a passphrase in a new note is hidden before the note is saved, and the note says so', () => { assert.equal(added.text, 'Rotated the backup key. SSH_PASSPHRASE=[redacted]'); assert.equal(added.redacted, true); assert.ok(!fs.readFileSync(pNotes, 'utf8').includes(`SSH_PASSPHRASE=${said}`)); });

@@ -28,18 +28,26 @@ could not be read. Then stop.
 
 ## With text: save it
 
-1. Use your file-writing tool, not a shell command, to write the text exactly
-   as given to `${CLAUDE_PLUGIN_DATA}/note-draft.txt`, replacing the file if
-   one is there. The text never goes into a shell command.
-2. Save it, from the folder this session works in: the project is taken from
-   that folder's repository.
+1. Get an id for this run. Another window may be saving a note at the same
+   moment, so this run's draft has a name of its own:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --add-note "${CLAUDE_PLUGIN_DATA}/note-draft.txt"
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --run-id
+   ```
+
+   It prints `run`. Use that value, exactly as printed, wherever `<run>`
+   stands below. Never make one up, and never use the id of an earlier run.
+2. Use your file-writing tool, not a shell command, to write the text exactly
+   as given to `${CLAUDE_PLUGIN_DATA}/note-draft-<run>.txt`. The text never
+   goes into a shell command. Then save it, from the folder this session works
+   in: the project is taken from that folder's repository.
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --add-note "${CLAUDE_PLUGIN_DATA}/note-draft-<run>.txt"
    ```
 
    The script redacts secrets, keeps the note on this machine and removes the
-   draft file.
+   draft file. Never read, write or delete a draft of another run.
 3. Answer in one line: noted for the `date` at the `time`, with the project
    (`repo`). When `repo` is null, say the note has no project yet and that the
    end-of-day run will ask which project it belongs to. If the answer has
