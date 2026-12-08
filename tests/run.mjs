@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule } from '../scripts/digest.mjs';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -1896,6 +1896,115 @@ try {
     for (const word of ['pwd_', 'token-', 'api_key_', 'password_', 'secret.']) redact(word.repeat(1000));
     assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
   });
+  /* ============================================================ stored records */
+  // The queue and the notes hold text saved by earlier versions, before redaction or under older rules. Both
+  // are redacted again when they are read, and what is read must come out the same on every later reading:
+  // a queued entry is removed by matching it as it was shown, and a note is named by a hash of its text.
+  section('stored records');
+  {
+    const multi = 'passphrase: correct horse\nnext line stays';
+    ok('settling a settled text changes nothing, wherever the cut lands', () => {
+      for (const t of [...texts, multi]) for (let max = 1; max <= t.length + 1; max++) {
+        const s = settle(t, max);
+        assert.ok(s.length <= max, `${max}: ${t}`);
+        assert.equal(settle(s, max), s, `${max}: ${t}`);
+      }
+    });
+    ok('an entry read back is the same entry, wherever its title is cut', () => {
+      const limit = 200;
+      for (const t of [...texts, multi]) for (let k = 0; k <= t.length; k++) {
+        // The filler ends in a space, and the title's limit falls k characters into the text.
+        const e1 = redactEntry({ date: '2026-12-03', ticket: 'ACME-1', repo: 'api', title: 'word '.repeat(60).slice(-(limit - k) || 300) + t, type: 'bug' }).entry;
+        const again = redactEntry(e1);
+        assert.deepEqual(again.entry, e1, `${k}: ${t}`);
+        assert.deepEqual(again.changed, [], `${k}: ${t}`);
+        assert.deepEqual(cleanEntry(e1), e1, `${k}: ${t}`);
+      }
+    });
+    ok('a long text with no secret in it is cut, and not reported as redacted', () => {
+      const r = redactEntry({ date: '2026-12-03', title: 'word '.repeat(300), problem: 'word '.repeat(300) });
+      assert.deepEqual(r.changed, []); assert.ok(r.entry.title.length <= 200); assert.ok(r.entry.problem.length <= 1200);
+    });
+    ok('a redacted value that the cut lands in stays as it is', () => {
+      const e1 = redactEntry({ date: '2026-12-03', title: 'word '.repeat(37) + 'password: hunter2secret' }).entry;   // 185 characters, then 20 once redacted
+      assert.ok(!e1.title.includes('hunter2')); assert.ok(e1.title.endsWith('password: [reda'), e1.title.slice(-20));
+      assert.deepEqual(redactEntry(e1).entry, e1);
+    });
+
+    // A queue as an earlier version left it: nothing in it was redacted.
+    const qd = path.join(tmp, 'stored-queue'); fs.mkdirSync(qd);
+    const pendingPath = path.join(qd, 'pending.jsonl');
+    const apiKey = 'sk' + '_live_' + 'abcdefgh12345678', pw = 'hunter2secret';
+    const old = { date: '2026-12-01', ticket: 'ACME-31', repo: 'Kestrel', title: `Rotate the deploy token ${S.gh}`, type: 'chore', problem: `The old key API_KEY=${apiKey} was in the logs`, fix: `Set password: ${pw} in the vault`, why: 'It leaked' };
+    const seed = (...more) => fs.writeFileSync(pendingPath, [JSON.stringify(old), ...more].join('\n') + '\n');
+    const clean = (text) => { for (const secret of [apiKey, pw, S.gh]) assert.ok(!text.includes(secret), secret.slice(0, 6)); };
+    const shown = () => node(['--data-dir', qd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
+    const done = path.join(qd, 'queue-done.json');
+    const drop = (entries) => { fs.writeFileSync(done, JSON.stringify(entries)); return JSON.parse(node(['--data-dir', qd, '--queue-drop', done])); };
+    const queue = (entries) => { const f = path.join(qd, 'approved.json'); fs.writeFileSync(f, JSON.stringify(entries)); return JSON.parse(node(['--data-dir', qd, '--queue-entries', f])); };
+    seed();
+    ok('a secret in an entry queued by an earlier version is hidden in its page line', () => { const out = node(['--data-dir', qd, '--format-pending']); clean(out); assert.equal(JSON.parse(out).fix, 'Set password: [redacted] in the vault'); assert.equal(JSON.parse(out).ticket, 'ACME-31'); });
+    ok('and in the digest', () => { const d = digest(path.join(tmp, 'none'), '--data-dir', qd); assert.equal(d.pending.length, 1); clean(JSON.stringify(d)); });
+    {
+      const page = path.join(qd, 'page.html');
+      fs.writeFileSync(page, fs.readFileSync(template, 'utf8'));
+      const out = node(['--standup', page, '--data-dir', qd, '--date', '2026-12-02']);
+      ok('and in the standup', () => { assert.equal(JSON.parse(out).pending.length, 1); clean(out); });
+    }
+    ok('reading the queue does not write to it', () => assert.equal(fs.readFileSync(pendingPath, 'utf8'), JSON.stringify(old) + '\n'));
+    ok('that entry is removed as it was shown', () => { const r = drop(shown()); assert.equal(r.dropped, 1); assert.equal(r.pendingCount, 0); });
+    {
+      seed();
+      const was = shown();
+      const q = queue([{ date: '2026-12-02', ticket: 'ACME-32', title: 'queued meanwhile' }]);
+      ok('a rewrite of the queue stores the hidden form', () => { assert.equal(q.pendingCount, 2); clean(fs.readFileSync(pendingPath, 'utf8')); });
+      const r = drop(was);
+      ok('and the entry is still removed as it was shown before the rewrite', () => { assert.equal(r.dropped, 1); assert.deepEqual(shown().map((e) => e.title), ['queued meanwhile']); });
+    }
+    {
+      seed();
+      const was = shown();
+      queue([{ date: old.date, ticket: old.ticket, repo: old.repo, title: 'A newer wording' }]);
+      const r = drop(was);
+      ok('a newer wording of it, queued meanwhile, stays', () => { assert.equal(r.dropped, 0); assert.deepEqual(shown().map((e) => e.title), ['A newer wording']); });
+    }
+    {
+      seed('{"date":"2026-12-01","ticket":"ACME-33","title":"cut off while being wri');
+      const warned = digest(path.join(tmp, 'none'), '--data-dir', qd).warnings.some((w) => w.includes('could not be read'));
+      const r = drop(shown());
+      ok('a damaged line in the queue is still reported and set aside', () => { assert.ok(warned); assert.equal(r.dropped, 1); assert.equal(r.unreadableQueueLines, 1); assert.ok(fs.readFileSync(path.join(qd, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
+    }
+
+    // Notes as an earlier version left them.
+    const nd = path.join(tmp, 'stored-notes'); fs.mkdirSync(nd);
+    const notesPath = path.join(nd, 'notes.jsonl');
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const encKey = 'hunter2secretvalue';
+    fs.writeFileSync(notesPath, JSON.stringify({ date: day, time: '09:10', text: `Set ENCRYPTION_KEY=${encKey} on staging`, repo: null }) + '\n');
+    const list = () => JSON.parse(node(['--data-dir', nd, '--list-notes'])).notes;
+    const add = (text) => { const f = path.join(nd, 'note-draft.txt'); fs.writeFileSync(f, text); return JSON.parse(node(['--data-dir', nd, '--add-note', f, '--no-git'])); };
+    const first = list();
+    ok('a secret in a note saved by an earlier version is hidden when the notes are listed', () => { assert.equal(first.length, 1); assert.equal(first[0].text, 'Set ENCRYPTION_KEY=[redacted] on staging'); });
+    ok('and in the digest', () => assert.ok(!JSON.stringify(digest(path.join(tmp, 'none'), '--data-dir', nd)).includes(encKey)));
+    ok('that note has the same id on every reading', () => assert.equal(list()[0].id, first[0].id));
+    ok('reading the notes does not write to them', () => assert.ok(fs.readFileSync(notesPath, 'utf8').includes(encKey)));
+    const several = add(multi);
+    const long = add('word '.repeat(200));
+    ok('a note has the id it was saved with when it is listed', () => { const ids = list().map((n) => n.id); assert.equal(ids[1], several.id); assert.equal(ids[2], long.id); });
+    ok('a note of several lines is joined before it is redacted, so that it reads the same when it is read back', () => { assert.equal(several.text, 'passphrase: [redacted]'); assert.equal(several.redacted, true); assert.equal(long.redacted, undefined); assert.equal(long.shortened, true); });
+    const cleared = JSON.parse(node(['--data-dir', nd, '--clear-notes', 'today', '--ids', first[0].id]));
+    ok('that note is cleared by the id it was shown with, and the notes saved meanwhile stay', () => { assert.equal(cleared.cleared, 1); assert.deepEqual(list().map((n) => n.id), [several.id, long.id]); });
+    ok('after a rewrite the notes on disk no longer hold the secret', () => assert.ok(!fs.readFileSync(notesPath, 'utf8').includes(encKey)));
+
+    // The user approves a queued entry in step 4, so the skill must show all of it there, not the title alone.
+    const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8');
+    const from = skill.indexOf('## 4. Show the draft and wait');
+    const step = skill.slice(from, skill.indexOf('\n## ', from + 4)).replace(/\s+/g, ' ');
+    ok('the skill shows queued entries in full before they are approved, and says what [redacted] in one means', () => {
+      assert.match(step, /queued entries[^.]*\bin full\b[^.]*problem, fix and why/);
+      assert.match(step, /`\[redacted\]` in a queued entry or in a note/);
+    });
+  }
 
   console.log(`\n${passed} checks passed`);
 } finally {

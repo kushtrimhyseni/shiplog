@@ -237,12 +237,20 @@ Rules:
 ## 4. Show the draft and wait
 
 Show the draft entries in full, then the groups that were not logged, then the
-queued entries from earlier runs, read from the lines you got in step 1: date,
-ticket, project and title of each. Under each draft entry, list the commits it
+queued entries from earlier runs in full, read from the lines you got in
+step 1: date, ticket, project, title, problem, fix and why of each, as its
+line reads. The user approves those texts here, so none of them may go unseen.
+Under each draft entry, list the commits it
 rests on, hash and subject, so that the user can see when an entry rests on a
 single unfinished-looking commit such as "wip". Under an entry that uses a
 note, show the note with its time. Then list any notes that were not drafted,
 such as plans.
+
+`[redacted]` in a queued entry or in a note means that this version's
+redaction hid text an earlier version had saved. Say so when you show it. If
+the entry lost its meaning, the user can word it again: add the new wording
+to this run's entries and treat the queued one as dropped. Do not open the
+queue or the notes file to find the text that was hidden.
 
 If `why` or `problem` is missing from any entry, ask for them once, in a single
 question that lists those entries, one line each. The reason is the part of a
