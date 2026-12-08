@@ -2251,7 +2251,8 @@ try {
     const adds = (r) => assert.equal(r.entries + r.unreadable.length + r.superseded.length, r.linesIn);
 
     // The page's own rule for "the same entry", read from the template, so that a change there fails here.
-    const rule = /\n\s*var k = (e\.key \+ '\|' \+ [^\n]*);\n/.exec(page);
+    // A checkout on Windows can end its lines with CRLF.
+    const rule = /\n\s*var k = (e\.key \+ '\|' \+ [^\r\n]*);\r?\n/.exec(page);
     ok('the page still decides in one line which entries are the same work', () => assert.ok(rule));
     const pageKey = new Function('e', `return ${rule[1]};`);
     const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
