@@ -27,6 +27,27 @@ Fixed, from a security audit:
   rules for a rule on `config/settings` with `read: view` and `write: owner`
   that you did not write, and set the read level you want.
 
+- Queued entries and saved notes are redacted again every time they are
+  read. Until now redaction ran only when an entry was queued or a note was
+  saved: an entry queued by 1.2.0 or earlier was never redacted, a note kept
+  the rules of the day it was saved, and both were shown and posted as they
+  were stored. `[redacted]` in an older entry or note means today's rules hid
+  something there; you can word it again.
+- `/shiplog:today` shows queued entries in full (title, problem, fix and
+  why) before you approve them. It showed the date, ticket, project and title
+  only, so the rest was posted unseen.
+- A note has the same id when it is saved and when it is listed. The two
+  differed when the cut at 500 characters landed after a space. A note of
+  several lines is now joined into one line
+  before it is redacted, as it is when it is read back: text on the line
+  after a passphrase is hidden up to the next full stop, comma or semicolon,
+  and `/shiplog:note` tells you when redaction changed a note.
+
+  What this does not do: the files in the plugin's data folder keep the text
+  as it was saved until the next command that rewrites them (queueing,
+  posting or dropping an entry, clearing notes), and entries already on a
+  published page are not changed.
+
 ## 1.2.1
 
 Fixed, from a security review:

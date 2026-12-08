@@ -252,8 +252,9 @@ in URLs, private keys, and long random strings. Names such as `credentials`
 and `ENCRYPTION_KEY` are hidden when their value is at least 8
 characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
 more before it is posted or queued; if that changes an entry, you are shown
-the new wording and asked again. Entries queued by version 1.2.0 or earlier
-are posted as you approved them then.
+the new wording and asked again. Queued entries and saved notes go through it
+again every time they are read, so text saved by an earlier version is hidden
+by today's rules before you see it and before it is posted.
 Branch names, folder paths and repository names are passed as they are. The whole
 summary is capped at about 24,000 characters.
 
