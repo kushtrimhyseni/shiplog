@@ -665,9 +665,10 @@ export function redactEntry(obj) {
   const copy = { ...obj }, changed = [];
   for (const f of ENTRY_PROSE) {
     if (obj[f] === undefined || obj[f] === null) continue;
-    // Before the text is cut to its length, so that a cut never leaves half a secret no rule knows.
-    const text = tidy(obj[f]).slice(0, REDACT_INPUT_CHARS), safe = redact(text);
-    if (safe !== text) { copy[f] = safe; changed.push(f); }
+    // Redacted before the text is cut to its length, so that a cut never leaves half a secret no rule knows.
+    copy[f] = settle(obj[f], TEXT_FIELDS[f]);
+    // Only what redaction changed is reported: a long text that was merely cut is not shown for a second yes.
+    if (copy[f] !== settle(obj[f], TEXT_FIELDS[f], false)) changed.push(f);
   }
   return { entry: cleanEntry(copy), changed };
 }
@@ -699,7 +700,11 @@ function readEntriesFile(file, hide = false) {
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
 
-/** Queued entries. Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen. */
+/**
+ * Queued entries, redacted as they would be today: one queued by an earlier version was saved before redaction,
+ * or under older rules. The file is not written here; every command that rewrites it stores what was read.
+ * Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen.
+ */
 function readPending(dataDir) {
   const out = [];
   out.damaged = [];
@@ -708,7 +713,7 @@ function readPending(dataDir) {
   try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return out; }
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(cleanEntry(JSON.parse(line))); } catch { out.damaged.push(line); }
+    try { out.push(redactEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
   }
   return out;
 }
@@ -868,6 +873,23 @@ export function redact(text) {
   return s;
 }
 
+/**
+ * Text as it is stored and shown: one line, redacted, cut to its length. A cut can leave text that reads
+ * differently the next time (a space at the end, half of a marker, the start of a new match), so the steps are
+ * repeated until the text stops changing. A queued entry is matched, and a note is named, by this text: settling
+ * it again must give it back. With `hide` false the text is only joined and cut, to tell what redaction changed.
+ */
+const SETTLE_PASSES = 8;
+export function settle(text, max, hide = true) {
+  let s = String(text ?? '');
+  for (let pass = 0; pass < SETTLE_PASSES; pass++) {
+    const line = tidy(s), next = tidy(wholeChars(hide ? redact(line) : line, max));
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+}
+
 /** Shorten without touching the text otherwise: names and paths must stay exactly as they are. */
 const cut = (text, max) => (text.length > max ? text.slice(0, max) : text);
 
@@ -886,7 +908,9 @@ function notesFile(dataDir) { return path.join(dataDir, 'notes.jsonl'); }
 
 function cleanNote(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !realDate(obj.date)) throw new Error('not a note');
-  const text = wholeChars(tidy(obj.text ?? ''), NOTE.chars);
+  // Redacted as it would be today, before the id is taken: a note saved by an earlier version was redacted under
+  // older rules, and the id must not be a hash of a secret.
+  const text = settle(obj.text ?? '', NOTE.chars);
   if (!text) throw new Error('not a note');
   const repo = typeof obj.repo === 'string' && tidy(obj.repo) ? wholeChars(tidy(obj.repo), TEXT_FIELDS.repo) : null;
   const note = { date: String(obj.date), time: /^\d\d:\d\d$/.test(obj.time) ? obj.time : '', text, repo };
@@ -945,11 +969,11 @@ function addNote(dataDir, file, useGit) {
   if (path.basename(real) !== NOTE.draft || here.dev !== there.dev || here.ino !== there.ino) fail(`The note must be the file ${NOTE.draft} in the data folder ${dataDir}. Nothing was saved.`);
   let raw;
   try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
-  const written = tidy(raw);
-  const full = tidy(redact(raw));
+  // Joined into one line before it is redacted, as it is when it is read back: the id given here is the id listed.
+  const text = settle(raw, NOTE.chars);
   // A note that is refused is not left behind in its draft either: the draft holds the text before redaction.
   const refuse = (message) => { try { fs.rmSync(real); } catch { /* already gone */ } fail(message); };
-  if (!full) refuse('The note is empty. Nothing was saved.');
+  if (!text) refuse('The note is empty. Nothing was saved.');
   const now = new Date();
   const date = ymd(now);
   let repo = null;
@@ -959,7 +983,7 @@ function addNote(dataDir, file, useGit) {
     const info = cwd ? repoRoot(cwd) : {};
     if (info.root) repo = remoteName(info.root) || projectName(path.basename(info.root));
   }
-  const note = { date, time: hm(now), text: wholeChars(full, NOTE.chars), repo };
+  const note = { date, time: hm(now), text, repo };
   // Counted and added in one step, so that a run clearing the day's notes at the same moment cannot lose it.
   const today = withLock(dataDir, () => {
     const count = readNotes(dataDir).filter((n) => n.date === date).length;
@@ -971,10 +995,10 @@ function addNote(dataDir, file, useGit) {
   });
   try { fs.rmSync(real); } catch { /* the note is saved either way */ }
   const out = { ok: true, id: noteId(note), ...note, notesThatDay: today + 1 };
-  if (full.length > NOTE.chars) out.shortened = true;
+  if (tidy(redact(tidy(raw))).length > NOTE.chars) out.shortened = true;
   // Redaction also catches ordinary words now and then ("password: everyone was locked out"). The person is
   // told, so that a note that lost its meaning can be written again in other words.
-  if (full !== written) out.redacted = true;
+  if (text !== settle(raw, NOTE.chars, false)) out.redacted = true;
   return out;
 }
 
