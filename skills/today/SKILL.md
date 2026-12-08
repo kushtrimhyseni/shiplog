@@ -264,6 +264,20 @@ Do not post anything until the user says yes in this conversation.
 
 ## 5. Post to the Work Log artifact
 
+### This run's id
+
+Before this run writes its first working file, get an id for it. Another run
+may be open in another window, so every working file below has a name of this
+run's own:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --run-id
+```
+
+It prints `run`. Get it once, and use that value, exactly as printed, wherever
+`<run>` stands below. Never make one up, and never use the id of an earlier
+run. Never read, overwrite or delete a working file this run did not write.
+
 ### Write the approved entries to a file
 
 Skip this step when no new entry was approved, for example when only pending
@@ -271,14 +285,10 @@ entries are being posted: the command refuses an empty file.
 
 Use your file-writing tool, not a shell command, to save the newly approved
 entries as a JSON array in a file of this run's own,
-`${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json`, where `<run>` is six
-random lowercase letters and digits that you pick once for this run. Another
-run may be open in another window, so never reuse or overwrite a file this run
-did not write. Use the same name wherever this file is named below. Then get
-the lines to insert:
+`${CLAUDE_PLUGIN_DATA}/approved-<run>.json`. Then get the lines to insert:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-entries "${CLAUDE_PLUGIN_DATA}/approved-<run>.json"
 ```
 
 It prints one line per entry, escaped so that the text cannot break the page.
@@ -371,7 +381,7 @@ To update:
 1. Find the page's data block: the `<script>` element with the id
    `worklog-data`, from its opening tag to its closing `</script>`. Save that
    element alone, with your file-writing tool, to
-   `${CLAUDE_PLUGIN_DATA}/page-old.html`. The rest of the old
+   `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`. The rest of the old
    page is not needed, since the new page comes from the bundled template.
    Copy every line of the block exactly: never retype, reword or leave out
    one. Every page this plugin has made has that element. If a page has none,
@@ -379,7 +389,7 @@ To update:
 2. Rebuild it on the bundled template:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old.html" --out "${CLAUDE_PLUGIN_DATA}/page-new.html"
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html" --out "${CLAUDE_PLUGIN_DATA}/page-new-<run>.html"
    ```
 
    It reports `linesIn`, `entries`, `unreadableLines`, `changedLines` and
@@ -392,9 +402,9 @@ To update:
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
-3. Publish `page-new.html` to the same artifact, then read it back and
-   confirm the entry count. Then delete `page-old.html` and `page-new.html`:
-   they are working files. The script reads and writes only files directly
+3. Publish `page-new-<run>.html` to the same artifact, then read it back and
+   confirm the entry count. Then delete `page-old-<run>.html` and
+   `page-new-<run>.html`: they are this run's working files. The script reads and writes only files directly
    in the plugin's data folder, and refuses any other path.
 
 Never rebuild a page by hand.
@@ -405,7 +415,7 @@ When artifacts are not available in this session, publishing is refused, or
 the verification fails, do not lose the work. Queue what was approved:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<date>-<run>.json"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<run>.json"
 ```
 
 Tell the user the entries are queued on this machine and why. The next run
@@ -437,7 +447,7 @@ Queueing an entry with the same date and ticket as a queued one replaces the
 queued one.
 
 After the entries are posted and verified, or queued, delete
-`approved-<date>-<run>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.
+`approved-<run>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.
 Delete only this run's files, never another run's.
 
 ### Clear the day's notes
@@ -484,8 +494,8 @@ older page has no Settings button: leave it alone until it is updated.
    `capabilities` that `read_declaration` returned, unchanged and as JSON,
    with your file-writing tool to
    `${CLAUDE_PLUGIN_DATA}/declaration-<run>.json`, with the `<run>` of this
-   run (six random lowercase letters and digits, picked once, if this run
-   has none yet). Copy it exactly:
+   run (get it as "This run's id" says, if this run has none yet). Copy it
+   exactly:
    never retype or reword a path or a level. Then run:
 
    ```bash

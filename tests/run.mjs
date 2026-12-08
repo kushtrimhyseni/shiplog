@@ -46,7 +46,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt' };
+const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -1060,7 +1060,7 @@ try {
       ok('the start date must be a real day before today', () => { assert.throws(() => run('--date', '2026-12-09', '--since', '2026-12-09')); assert.throws(() => run('--date', '2026-12-09', '--since', 'monday')); });
       node(['--data-dir', sd, '--set', 'standupDays=mon,tue,wed,thu,fri']);
       ok('with a standup every weekday, Monday still reaches back to Friday', () => assert.equal(run('--date', '2026-12-07').from, '2026-12-04'));
-      const qfile = path.join(sd, 'approved-q1.json');
+      const qfile = work(sd, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([
         { date: '2026-12-05', ticket: 'K-1', repo: 'Kestrel', title: 'Queued for Kestrel' },
         { date: '2026-12-05', ticket: 'J-1', repo: 'Juniper', title: 'Queued work two' },
@@ -1104,7 +1104,7 @@ try {
       const raw = run('--aliases', settings, '--project', 'Juniper-web');
       ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
       ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
-      const qfile = path.join(ad, 'approved-owl.json');
+      const qfile = work(ad, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
       node(['--data-dir', ad, '--queue-entries', qfile]);
       const owl = run('--aliases', settings, '--project', 'Owl');
@@ -1403,7 +1403,7 @@ try {
     ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.ok(again.html.includes('UNREADABLE LINE KEPT')); });
     {
       const rdata = path.join(tmp, 'rebuild-data'); fs.mkdirSync(rdata);
-      const oldFile = path.join(rdata, 'old-page.html'), newFile = path.join(rdata, 'new-page.html');
+      const oldFile = work(rdata, 'page-old'), newFile = work(rdata, 'page-new');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
       ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
@@ -1459,7 +1459,7 @@ try {
   }
   {
     const data = path.join(tmp, 'data'); fs.mkdirSync(data);
-    const file = path.join(data, 'approved.json');
+    const file = work(data, 'approved');
     fs.writeFileSync(file, JSON.stringify([
       { date: '2026-12-03', ticket: 'ACME-7244', title: "It's a fix with 'quotes'", type: 'bug', fix: 'Left join.' },
       { date: '2026-12-03', ticket: '', title: 'Review PRs', type: 'review' },
@@ -1471,7 +1471,7 @@ try {
       // Claude writes an entry with the whole session in view, so its texts pass through redaction once more on
       // the way to the page and to the queue.
       const rd = path.join(tmp, 'redact-data'); fs.mkdirSync(rd);
-      const rf = path.join(rd, 'approved.json');
+      const rf = work(rd, 'approved');
       const hex = '9f86d081884c7d659a2feaa0c55ad015';
       fs.writeFileSync(rf, JSON.stringify([
         { date: '2026-12-03', ticket: 'ACME-1', repo: hex, title: 'Rotate the database login', type: 'chore', fix: 'Set DB_PASSWORD=hunter2secret in the vault', why: 'The old one leaked' },
@@ -1484,7 +1484,7 @@ try {
       ok('the run says which entry and which text changed, without quoting it', () => { assert.match(r.stderr, /redaction changed entry 1 \(fix\)/); assert.ok(!r.stderr.includes('hunter2secret')); assert.ok(!/entry 2/.test(r.stderr)); });
       const q = JSON.parse(node(['--data-dir', rd, '--queue-entries', rf]));
       ok('the queue holds the hidden form too, and says so', () => { assert.deepEqual(q.redactedEntries, [{ entry: 1, fields: ['fix'] }]); assert.ok(!fs.readFileSync(path.join(rd, 'pending.jsonl'), 'utf8').includes('hunter2secret')); });
-      const done = path.join(rd, 'done.json');
+      const done = work(rd, 'queue-done');
       fs.writeFileSync(done, JSON.stringify(node(['--data-dir', rd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l))));
       ok('a queued entry is still removed exactly as it was shown', () => assert.equal(JSON.parse(node(['--data-dir', rd, '--queue-drop', done])).pendingCount, 0));
       fs.writeFileSync(rf, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-2', repo: 'api', title: 'Plain work', type: 'bug' }]));
@@ -1493,7 +1493,7 @@ try {
     {
       // What the commands print is what gets pasted into the page, so it must be the escaped form.
       const hostileData = path.join(tmp, 'hostile-data'); fs.mkdirSync(hostileData);
-      const hostileFile = path.join(hostileData, 'hostile.json');
+      const hostileFile = work(hostileData, 'approved');
       fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
       const printed = node(['--data-dir', hostileData, '--format-entries', hostileFile]);
       node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
@@ -1507,8 +1507,8 @@ try {
         fs.mkdirSync(cutData);
         fs.writeFileSync(path.join(cutData, 'pending.jsonl'), '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off while being wri');
         const warned = digest(path.join(tmp, 'none'), '--data-dir', cutData).warnings.some((w) => w.includes('could not be read'));
-        fs.copyFileSync(hostileFile, path.join(cutData, 'hostile.json'));
-        const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', path.join(cutData, 'hostile.json')]));
+        fs.copyFileSync(hostileFile, work(cutData, 'approved'));
+        const r = JSON.parse(node(['--data-dir', cutData, '--queue-entries', work(cutData, 'approved')]));
         ok('a cut line in the queue is reported, set aside, and does not swallow the next entry', () => { assert.ok(warned); assert.equal(r.pendingCount, 1); assert.equal(r.unreadableQueueLines, 1); assert.equal(node(['--data-dir', cutData, '--format-pending']).trim().split('\n').length, 1); assert.ok(fs.readFileSync(path.join(cutData, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
       }
       ok('queueing the same ticket again keeps the later wording', () => { assert.equal(after.pendingCount, 1); assert.equal(JSON.parse(node(['--data-dir', hostileData, '--format-pending'])).title, 'Corrected wording'); });
@@ -1529,14 +1529,14 @@ try {
       const changed = { ...reviewed[0], title: 'A newer wording' };
       fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-900', title: 'queued meanwhile' }, changed]));
       node(['--data-dir', data, '--queue-entries', file]);
-      const done = path.join(data, 'queue-done-a1b2.json');
+      const done = work(data, 'queue-done');
       fs.writeFileSync(done, JSON.stringify(reviewed));
       const r = JSON.parse(node(['--data-dir', data, '--queue-drop', done]));
       const left = node(['--data-dir', data, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l).title);
       ok('dropping the posted entries keeps what was queued meanwhile, and the newer wording', () => { assert.equal(r.dropped, reviewed.length - 1); assert.deepEqual(left.sort(), ['A newer wording', 'queued meanwhile']); });
       const again = JSON.parse(node(['--data-dir', data, '--queue-drop', done]));
       ok('dropping them a second time drops nothing', () => { assert.equal(again.dropped, 0); assert.equal(again.pendingCount, 2); });
-      ok('the list of posted entries must be in the data folder too', () => assert.throws(() => node(['--data-dir', data, '--queue-drop', path.join(tmp, 'elsewhere.json')])));
+      ok('the list of posted entries must be in the data folder too', () => assert.throws(() => node(['--data-dir', data, '--queue-drop', work(tmp, 'queue-done')])));
     }
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
@@ -1544,7 +1544,7 @@ try {
       // Several runs queue at the same moment, as when posting fails in two windows at once.
       const many = path.join(tmp, 'queue-many'); fs.mkdirSync(many);
       const start = (i) => new Promise((done) => {
-        const f = path.join(many, `approved-${i}.json`);
+        const f = work(many, 'approved', i);
         fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-' + (100 + i), title: 'queued at once ' + i }]));
         const p = spawn(process.execPath, [script, '--data-dir', many, '--queue-entries', f], { stdio: 'ignore' });
         p.on('exit', (code) => done(code));
@@ -1556,12 +1556,13 @@ try {
       // A lock left by a run that was killed is old: it is taken over.
       const lock = path.join(many, '.lock');
       fs.writeFileSync(lock, ''); const old = new Date(Date.now() - 5 * 60 * 1000); fs.utimesSync(lock, old, old);
-      ok('a lock left behind long ago does not block the next run', () => assert.equal(JSON.parse(node(['--data-dir', many, '--queue-entries', path.join(many, 'approved-0.json')])).pendingCount, 8));
+      ok('a lock left behind long ago does not block the next run', () => assert.equal(JSON.parse(node(['--data-dir', many, '--queue-entries', work(many, 'approved', 0)])).pendingCount, 8));
       // A lock held right now makes a run wait, and give up without changing anything if it is not freed.
       fs.writeFileSync(lock, '');
       const t0 = Date.now();
       let held = null;
-      try { node(['--data-dir', many, '--queue-drop', path.join(many, 'approved-0.json')]); } catch (e) { held = String(e.stderr); }
+      const heldDone = work(many, 'queue-done'); fs.copyFileSync(work(many, 'approved', 0), heldDone);
+      try { node(['--data-dir', many, '--queue-drop', heldDone]); } catch (e) { held = String(e.stderr); }
       ok('a run that cannot get the lock waits, then stops and says so, having changed nothing', () => { assert.ok(held && held.includes('Another shiplog command'), held); assert.ok(Date.now() - t0 >= 2000); assert.equal(node(['--data-dir', many, '--format-pending']).trim().split('\n').length, 8); });
       ok('and leaves the other run\'s lock alone', () => assert.ok(fs.existsSync(lock)));
       fs.rmSync(lock);
@@ -1600,7 +1601,7 @@ try {
       fs.copyFileSync(elsewhere, inside);
       ok(`${flag} needs the data folder`, () => assert.ok(refused([flag, inside, ...extra]) !== null));
     }
-    const notJson = path.join(data, 'approved-bad.json');
+    const notJson = work(data, 'approved', 0xbad);
     fs.writeFileSync(notJson, 'my-secret-value-123 is not JSON');
     ok('a file in the data folder that is not JSON is reported without quoting it', () => { const err = refused(['--data-dir', data, '--format-entries', notJson]); assert.ok(err !== null); assert.ok(!err.includes('my-secret')); });
     {
@@ -1610,14 +1611,14 @@ try {
       try { fs.linkSync(outsideEntries, linked); } catch { made = false; }
       if (made) ok('a file with a second name on disk is refused, and nothing of it is printed', () => { const err = refused(['--data-dir', data, '--format-entries', linked]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
     }
-    const block = path.join(data, 'page-old.html');
+    const block = work(data, 'page-old');
     fs.writeFileSync(block, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine({ date: '2026-12-03', ticket: 'ACME-1', title: 'kept' }) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const keep = path.join(tmp, 'sec-keep.txt');
     fs.writeFileSync(keep, 'precious');
     ok('the rebuilt page is never written outside the data folder', () => { assert.ok(refused(['--data-dir', data, '--rebuild-page', block, '--out', keep]) !== null); assert.equal(fs.readFileSync(keep, 'utf8'), 'precious'); });
     ok('nor over a file in it that is not a page', () => { fs.writeFileSync(path.join(data, 'config.json'), '{}\n'); assert.ok(refused(['--data-dir', data, '--rebuild-page', block, '--out', path.join(data, 'config.json')]) !== null); assert.equal(fs.readFileSync(path.join(data, 'config.json'), 'utf8'), '{}\n'); });
-    const built = JSON.parse(node(['--data-dir', data, '--rebuild-page', block, '--out', path.join(data, 'page-new.html')]));
-    ok('a page in the data folder is rebuilt into the data folder', () => { assert.equal(built.entries, 1); assert.ok(fs.readFileSync(path.join(data, 'page-new.html'), 'utf8').includes('"kept"')); });
+    const built = JSON.parse(node(['--data-dir', data, '--rebuild-page', block, '--out', work(data, 'page-new')]));
+    ok('a page in the data folder is rebuilt into the data folder', () => { assert.equal(built.entries, 1); assert.ok(fs.readFileSync(work(data, 'page-new'), 'utf8').includes('"kept"')); });
     if (!windows) {
       fs.symlinkSync(outsideEntries, path.join(data, 'linked.json'));
       ok('a link in the data folder to a file elsewhere is not followed', () => assert.ok(refused(['--data-dir', data, '--format-entries', path.join(data, 'linked.json')]) !== null));
@@ -1628,9 +1629,9 @@ try {
       node(['--data-dir', data, '--add-note', work(data, 'note-draft'), '--no-git']);
       // Checked before any other run, as every run tightens the files it finds.
       ok('the notes file is created readable by its owner only', () => assert.equal(mode('notes.jsonl').toString(8), '600'));
-      fs.writeFileSync(path.join(data, 'approved-q.json'), JSON.stringify([{ date: '2026-12-03', title: 'queued' }]));
-      node(['--data-dir', data, '--queue-entries', path.join(data, 'approved-q.json')]);
-      ok('settings, queue, notes and the rebuilt page are readable by their owner only', () => { for (const f of ['config.json', 'pending.jsonl', 'notes.jsonl', 'page-new.html']) assert.equal(mode(f).toString(8), '600', f); });
+      fs.writeFileSync(work(data, 'approved', 0xa), JSON.stringify([{ date: '2026-12-03', title: 'queued' }]));
+      node(['--data-dir', data, '--queue-entries', work(data, 'approved', 0xa)]);
+      ok('settings, queue, notes and the rebuilt page are readable by their owner only', () => { for (const f of ['config.json', 'pending.jsonl', 'notes.jsonl', path.basename(work(data, 'page-new'))]) assert.equal(mode(f).toString(8), '600', f); });
       fs.chmodSync(path.join(data, 'notes.jsonl'), 0o644);
       fs.chmodSync(path.join(data, 'pending.jsonl'), 0o644);
       digest(path.join(tmp, 'none'), '--data-dir', data);
@@ -1734,7 +1735,7 @@ try {
     });
     const sdir = path.join(tmp, 'settings-rule');
     fs.mkdirSync(sdir);
-    const dfile = path.join(sdir, 'declaration-ab12cd.json');
+    const dfile = work(sdir, 'declaration');
     fs.writeFileSync(dfile, JSON.stringify({ db: { rules: [doc('admin', 'interact')] } }));
     ok('--settings-rule prints the answer for a declaration saved in the data folder', () => assert.deepEqual(JSON.parse(node(['--data-dir', sdir, '--settings-rule', dfile])), { action: 'tighten', was: { read: 'admin', write: 'interact' }, now: { read: 'admin', write: 'owner' }, rules: [doc('admin', 'owner')] }));
     fs.writeFileSync(dfile, 'my-secret-value-123 {');
@@ -1800,7 +1801,7 @@ try {
 
     const wrongNames = (kind) => {
       const ext = WORK_EXT[kind];
-      return [`${kind}${ext}`, `${kind}-${ext}`, `${kind}-\${CLAUDE_SESSION_ID}${ext}`, `${kind}-run${ext}`, `${kind}-00000000001${ext}`, `${kind}-0000000000001${ext}`, `${kind}-00000000000A${ext}`, `${kind}-00000000000g${ext}`, `x${kind}-000000000001${ext}`, `${kind}-000000000001${ext}.bak`];
+      return [`${kind}${ext}`, `${kind}-${ext}`, `${kind}-\${CLAUDE_SESSION_ID}${ext}`, `${kind}-run${ext}`, `${kind}-00000000001${ext}`, `${kind}-0000000000001${ext}`, `${kind}-00000000000A${ext}`, `${kind}-00000000000g${ext}`, `x${kind}-000000000001${ext}`, `${kind}-000000000001${ext}.bak`, path.basename(work('', kind === 'approved' ? 'queue-done' : 'approved'))];
     };
     const emptyPage = '<script type="application/x-ndjson" id="worklog-data">\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n';
 
@@ -1851,10 +1852,14 @@ try {
       const sd = path.join(tmp, 'work-sweep'); fs.mkdirSync(sd);
       const dayOld = (f) => { const t = new Date(Date.now() - 25 * 60 * 60 * 1000); fs.lutimesSync(f, t, t); };
       const make = (name, text = 'left behind') => { const f = path.join(sd, name); fs.writeFileSync(f, text); dayOld(f); return f; };
-      const stale = Object.keys(WORK_EXT).flatMap((kind) => [make(`${kind}${WORK_EXT[kind]}`), make(path.basename(work(sd, kind, 7)))]);
-      const fresh = Object.keys(WORK_EXT).map((kind) => { const f = work(sd, kind, 8); fs.writeFileSync(f, 'of a run that is open'); return f; });
-      const kept = ['config.json', 'notes.jsonl', 'pending.jsonl', 'notes-unreadable.txt', 'pending-unreadable.txt', '.lock', 'approved-2026-12-01-ab12cd.json', 'declaration-ab12cd.json', 'queue-done-ab12cd.json', 'page-old.html', 'page-new.html',
-        'note-draft-backup.txt', 'note-draft-0000000000007.txt', 'note-draft-00000000000G.txt', 'standup-page-000000000007.htm', 'my-note-draft-000000000007.txt'].map((name) => make(name, name === 'config.json' ? '{}' : 'kept'));
+      const oldNames = ['note-draft.txt', 'standup-page.html', 'standup-aliases.json', 'standup-project.txt', 'page-old.html', 'page-new.html', 'approved-2026-12-01-ab12cd.json', 'queue-done-ab12cd.json', 'declaration-ab12cd.json'];
+      const stale = [...oldNames.map((name) => make(name)), ...Object.keys(WORK_EXT).map((kind) => make(path.basename(work(sd, kind, 7))))];
+      const fresh = [...Object.keys(WORK_EXT).map((kind) => work(sd, kind, 8)), ...['approved-2026-12-02-zz99zz.json', 'queue-done-zz99zz.json', 'declaration-zz99zz.json'].map((name) => path.join(sd, name))];
+      for (const f of fresh) fs.writeFileSync(f, 'of a run that is open');
+      const kept = ['config.json', 'notes.jsonl', 'pending.jsonl', 'notes-unreadable.txt', 'pending-unreadable.txt', '.lock',
+        'note-draft-backup.txt', 'note-draft-0000000000007.txt', 'note-draft-00000000000G.txt', 'standup-page-000000000007.htm', 'my-note-draft-000000000007.txt',
+        'approved.json', 'queue-done.json', 'declaration.json', 'approved-2026-12-01-ab12cde.json', 'approved-2026-12-01-XY12ZW.json', 'approved-20261201-ab12cd.json', 'queue-done-ab12c.json', 'declaration-ab12cd.txt', 'page-old.htm', 'page-older.html',
+      ].map((name) => make(name, name === 'config.json' ? '{}' : 'kept'));
       const folder = path.join(sd, 'note-draft-00000000000c.txt'); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'inner.txt'), 'kept'); dayOld(folder);
       const target = path.join(tmp, 'work-sweep-target.txt'); fs.writeFileSync(target, 'kept'); dayOld(target);
       const link = path.join(sd, 'standup-page-00000000000d.html');
@@ -1868,11 +1873,46 @@ try {
       if (linked) ok('a link with the name of a working file is kept, and so is the file it points to', () => { assert.ok(fs.lstatSync(link).isSymbolicLink()); assert.equal(fs.readFileSync(target, 'utf8'), 'kept'); });
     }
 
-    for (const name of ['note', 'standup']) {
+    {
+      // The end-of-day run names its approved entries, its copies of the page and the page's declaration the same way.
+      const td = path.join(tmp, 'work-today'); fs.mkdirSync(td);
+      const entries = JSON.stringify([{ date: '2026-12-03', ticket: 'KES-1', title: 'A queued entry', project: 'Kestrel' }]);
+      const approved = work(td, 'approved', 3), done = work(td, 'queue-done', 3), declaration = work(td, 'declaration', 3), pageOld = work(td, 'page-old', 3), pageNew = work(td, 'page-new', 3);
+      fs.writeFileSync(approved, entries); fs.writeFileSync(done, entries); fs.writeFileSync(declaration, '{}'); fs.writeFileSync(pageOld, emptyPage);
+      const options = [
+        ['approved', '--format-entries', (f) => ['--data-dir', td, '--format-entries', f], approved],
+        ['approved', '--queue-entries', (f) => ['--data-dir', td, '--queue-entries', f], approved],
+        ['queue-done', '--queue-drop', (f) => ['--data-dir', td, '--queue-drop', f], done],
+        ['declaration', '--settings-rule', (f) => ['--data-dir', td, '--settings-rule', f], declaration],
+        ['page-old', '--rebuild-page', (f) => ['--data-dir', td, '--rebuild-page', f, '--out', pageNew], pageOld],
+        ['page-new', '--out', (f) => ['--data-dir', td, '--rebuild-page', pageOld, '--out', f], null],
+      ];
+      for (const [kind, flag, args, source] of options) {
+        for (const name of wrongNames(kind)) {
+          const f = path.join(td, name);
+          if (source) fs.copyFileSync(source, f);
+          ok(`${flag} refuses a file named ${name}`, () => { const err = refused(args(f)); assert.ok(err !== null, 'not refused'); assert.ok(err.includes(`${flag}: the file must be named ${kind}-<run>`), err); assert.ok(!fs.existsSync(path.join(td, 'pending.jsonl'))); assert.ok(!fs.existsSync(pageNew)); if (!source) assert.ok(!fs.existsSync(f)); });
+          fs.rmSync(f, { force: true });
+        }
+      }
+      const otherNew = work(td, 'page-new', 4);
+      ok('a page is not rebuilt into the file of another run', () => { const err = refused(['--data-dir', td, '--rebuild-page', pageOld, '--out', otherNew]); assert.ok(err !== null, 'not refused'); assert.match(err, /--out: the file is not of the same run/); assert.ok(!fs.existsSync(otherNew)); });
+      ok('a page is rebuilt into the file of its own run', () => { node(['--data-dir', td, '--rebuild-page', pageOld, '--out', pageNew]); assert.ok(fs.existsSync(pageNew)); });
+      ok('the approved entries of a run are queued from its own file', () => assert.equal(JSON.parse(node(['--data-dir', td, '--queue-entries', approved])).pendingCount, 1));
+      node(['--data-dir', td, '--set', 'recordSessionTime=true']);
+      const before = fs.readFileSync(path.join(td, 'config.json'), 'utf8');
+      // The file is there, so the name is the only reason to refuse it.
+      fs.copyFileSync(approved, path.join(td, 'approved.json'));
+      ok('a refused name changes nothing: no setting is saved and the queue is not cleared', () => { const err = refused(['--data-dir', td, '--set', 'recordSessionTime=false', '--queue-clear', '--queue-entries', path.join(td, 'approved.json')]); assert.ok(err !== null, 'not refused'); assert.match(err, /--queue-entries: the file must be named approved-<run>/); assert.equal(fs.readFileSync(path.join(td, 'config.json'), 'utf8'), before); assert.equal(node(['--data-dir', td, '--format-pending']).trim().split('\n').length, 1); });
+      ok('the queued entry is dropped by the list of its own run', () => assert.equal(JSON.parse(node(['--data-dir', td, '--queue-drop', done])).pendingCount, 0));
+    }
+
+    for (const name of ['note', 'standup', 'today']) {
       const text = fs.readFileSync(path.join(here, '..', 'skills', name, 'SKILL.md'), 'utf8');
       const files = [...text.matchAll(/\$\{CLAUDE_PLUGIN_DATA\}\/([^\s"`]+)/g)].map((m) => m[1]);
-      ok(`every working file the ${name} skill names carries this run's id`, () => { assert.ok(files.length > 0); assert.deepEqual(files.filter((f) => f !== 'config.json' && !/^(note-draft|standup-page|standup-aliases|standup-project)-<run>\.(txt|html|json)$/.test(f)), []); });
-      ok(`the ${name} skill names no working file every run would share`, () => assert.ok(!/(note-draft|standup-page|standup-aliases|standup-project)\.(txt|html|json)/.test(text)));
+      const named = new RegExp(`^(${Object.keys(WORK_EXT).join('|')})-<run>\\.(txt|html|json)$`);
+      ok(`every working file the ${name} skill names carries this run's id`, () => { assert.ok(files.length > 0); assert.deepEqual(files.filter((f) => f !== 'config.json' && !(named.test(f) && f.endsWith(WORK_EXT[f.slice(0, f.indexOf('-<run>'))]))), []); });
+      ok(`the ${name} skill names no working file every run would share, and none with an id Claude picks`, () => { assert.ok(!new RegExp(`(${Object.keys(WORK_EXT).join('|')})\\.(txt|html|json)`).test(text)); assert.ok(!/<date>-<run>|six random/.test(text)); });
       ok(`the ${name} skill asks the script for the id before it names a working file`, () => { const ask = text.indexOf('--run-id'); assert.ok(ask > 0 && ask < text.indexOf('-<run>.')); assert.match(text, /Never make one up/); });
     }
   }
@@ -2086,9 +2126,9 @@ try {
     const seed = (...more) => fs.writeFileSync(pendingPath, [JSON.stringify(old), ...more].join('\n') + '\n');
     const clean = (text) => { for (const secret of [apiKey, pw, S.gh]) assert.ok(!text.includes(secret), secret.slice(0, 6)); };
     const shown = () => node(['--data-dir', qd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
-    const done = path.join(qd, 'queue-done.json');
+    const done = work(qd, 'queue-done');
     const drop = (entries) => { fs.writeFileSync(done, JSON.stringify(entries)); return JSON.parse(node(['--data-dir', qd, '--queue-drop', done])); };
-    const queue = (entries) => { const f = path.join(qd, 'approved.json'); fs.writeFileSync(f, JSON.stringify(entries)); return JSON.parse(node(['--data-dir', qd, '--queue-entries', f])); };
+    const queue = (entries) => { const f = work(qd, 'approved'); fs.writeFileSync(f, JSON.stringify(entries)); return JSON.parse(node(['--data-dir', qd, '--queue-entries', f])); };
     seed();
     ok('a secret in an entry queued by an earlier version is hidden in its page line', () => { const out = node(['--data-dir', qd, '--format-pending']); clean(out); assert.equal(JSON.parse(out).fix, 'Set password: [redacted] in the vault'); assert.equal(JSON.parse(out).ticket, 'ACME-31'); });
     ok('and in the digest', () => { const d = digest(path.join(tmp, 'none'), '--data-dir', qd); assert.equal(d.pending.length, 1); clean(JSON.stringify(d)); });
@@ -2166,13 +2206,13 @@ try {
       const cleared = JSON.parse(node(['--data-dir', pd, '--clear-notes', 'today', '--ids', firstNote[0].id]));
       ok('the older note is cleared by the id it was shown with, and no passphrase is left in the notes', () => { assert.equal(cleared.cleared, 1); assert.deepEqual(noted().map((n) => n.id), [added.id]); assert.ok(!fs.readFileSync(pNotes, 'utf8').includes('dog barks')); });
 
-      const approved = path.join(pd, 'approved.json');
+      const approved = work(pd, 'approved');
       fs.writeFileSync(approved, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-42', repo: 'api', title: 'Rotate the backup key', type: 'chore', fix: `Set passphrase = ${said}` }]));
       const printed = spawnSync(process.execPath, [script, '--data-dir', pd, '--format-entries', approved], { encoding: 'utf8' });
       ok('a passphrase in an approved entry is hidden in the line for the page, and the run says which text changed', () => { assert.equal(printed.status, 0); assert.equal(JSON.parse(printed.stdout).fix, 'Set passphrase = [redacted]'); assert.match(printed.stderr, /redaction changed entry 1 \(fix\)/); });
       const q = JSON.parse(node(['--data-dir', pd, '--queue-entries', approved]));
       ok('and in the queue, which then holds no passphrase', () => { assert.deepEqual(q.redactedEntries, [{ entry: 1, fields: ['fix'] }]); assert.equal(q.pendingCount, 2); assert.ok(!fs.readFileSync(pQueue, 'utf8').includes('dog barks')); });
-      const done = path.join(pd, 'queue-done.json');
+      const done = work(pd, 'queue-done');
       fs.writeFileSync(done, JSON.stringify(was));
       const dropped = JSON.parse(node(['--data-dir', pd, '--queue-drop', done]));
       ok('the older entry is removed as it was shown before the queue was rewritten', () => { assert.equal(dropped.dropped, 1); assert.deepEqual(queued().map((e) => e.ticket), ['ACME-42']); });

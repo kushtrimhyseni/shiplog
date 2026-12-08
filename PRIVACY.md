@@ -94,25 +94,26 @@ agreement with Anthropic, not by this policy.
   your Work Log page and of its settings, and the name of the project you
   asked for, which the command deletes when it is done. While a note is
   being saved there is its draft, as you typed it, which is deleted once the
-  note is stored. Each run of a note or a standup asks the script for an id
-  and names these files with it, so that two Claude windows do not use the
-  same file. The script refuses a file under any other name; that a run
+  note is stored. While an end-of-day run is in progress there is a working
+  file holding the day's approved entries, deleted when the entries are
+  posted or queued; when the page is moved to a newer template, a copy of
+  its entries and the rebuilt page, deleted once it is published; and when a
+  run checks who may change the page's settings, for that moment a copy of
+  what the page declares (its capabilities and database rules), deleted when
+  the check is done. Each run asks the script for an id and names its
+  working files with it, so that two Claude windows do not use the same
+  file. The script refuses a working file under any other name; that a run
   uses the id it was given is an instruction Claude follows. A run that
-  stops early can leave its files behind: the next command that runs a day
-  or more later deletes them. While a run is in
-  progress there is also a working file holding the day's approved entries;
-  the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind.
-  When a run checks who may change the page's settings, there is for that
-  moment a copy of what the page declares (its capabilities and database
-  rules), deleted when the check is done. All of
+  stops early can leave its working files behind: the next command that
+  runs a day or more later deletes them. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/`. On
   macOS and Linux the plugin makes that folder, and the files it writes there,
   readable by your user account only. It does so each time one of its commands
-  runs. Until the first command has run once, a file Claude writes there has
-  your system's default permissions: that can be the working file of
-  approved entries in your very first `/shiplog:today`. A note and a standup
-  run a command that makes the folder, private, before they write their
-  first file there. Uninstalling the plugin removes them, as
+  runs. A note, a standup and an end-of-day run each ask for their id
+  before they write their first file there, and that command makes the
+  folder, private. That they ask first is an instruction Claude follows: a
+  file written there before any command had run would have your system's
+  default permissions. Uninstalling the plugin removes them, as
   described under "Your control" below.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to

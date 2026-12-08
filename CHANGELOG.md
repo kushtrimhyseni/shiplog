@@ -84,11 +84,27 @@ Fixed, from a security audit:
 
   What this does not do: that a run asks for its id and uses it is an
   instruction to Claude. The script checks the shape of a name and that a
-  standup's files are of one run, not that the id is one it gave out.
-  `/shiplog:today` still uses `page-old.html` and
-  `page-new.html` for every run. Both windows hold the same page there, so
-  no other project's data is involved. A window opened before this update
-  keeps the old file names until it is closed.
+  standup's files are of one run, not that the id is one it gave out. A
+  window opened before this update keeps the old file names until it is
+  closed.
+
+- `/shiplog:today` names its working files the same way. The copy of the
+  page and the rebuilt page were `page-old.html` and `page-new.html` for
+  every run, so two windows updating the page at the same moment could
+  rebuild or publish each other's copy. The approved entries, the list of
+  posted queue entries and the page's declaration carried six characters
+  that Claude picked, which two windows can pick alike. They are now
+  `approved-<run>.json`, `queue-done-<run>.json`, `declaration-<run>.json`,
+  `page-old-<run>.html` and `page-new-<run>.html`, with the id from
+  `--run-id`. `--format-entries`, `--queue-entries`, `--queue-drop`,
+  `--settings-rule`, `--rebuild-page` and `--out` refuse any other name, and
+  a page is rebuilt only into the file of its own run. A refused name
+  changes nothing: no setting is saved and the queue is not cleared.
+
+  Working files of these kinds that a killed run left behind are deleted
+  when they are more than a day old, under the new names and the old ones.
+  That includes approved entries: nothing reads a leftover, and entries that
+  could not be posted are kept in the queue, which is not touched.
 
 ## 1.2.1
 
