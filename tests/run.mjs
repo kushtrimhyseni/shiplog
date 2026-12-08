@@ -2356,6 +2356,15 @@ try {
       }
       const breaks = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"two\\u000alines \\u2028 and \\"quotes\\" and \\u003c/script\\u003e and #APPEND-NEW-\\u0045NTRIES-ABOVE'), page);
       ok('escapes in a line that cannot be read never break the note into two lines, close the block or make a second marker', () => { assert.equal(entriesOf(breaks.html).length, 1); assert.equal(breaks.html.split(marker).length - 1, 1); assert.equal(breaks.html.split('</script>').length, page.split('</script>').length); assert.deepEqual(breaks.redacted, []); const again = rebuildPage(breaks.html, page); assert.equal(again.notes, 1); assert.equal(again.entries, 1); assert.equal(again.html, breaks.html); });
+      // With nothing to hide, the note keeps the line exactly as it stood: its escapes are not written out.
+      const faithful = '{"date":"2026-12-01","title":"path C:\\\\new\\\\table, regex \\\\d+ and \\"said\\" here';
+      const rf = rebuildPage(pageOf(other, faithful), page);
+      ok('a line that cannot be read and holds no secret is kept exactly as it was', () => { assert.ok(rf.html.includes('# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + faithful + '\n')); assert.deepEqual(rf.redacted, []); assert.equal(rebuildPage(rf.html, page).html, rf.html); });
+      const earlier = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + faithful;
+      ok('and so is a note that an earlier version kept', () => { const r = rebuildPage(pageOf(other, earlier), page); assert.ok(r.html.includes(earlier + '\n')); assert.deepEqual(r.redacted, []); });
+      // Redaction reads 4000 characters. What lies beyond them is not kept unread: the note is cut there.
+      const long = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"long ' + 'word '.repeat(900) + `API_KEY=${key}`), page);
+      ok('a line that cannot be read and is longer than redaction reads is cut, so nothing unread is kept', () => { assert.ok(!long.html.includes(key)); assert.equal(long.redacted.length, 1); assert.ok(long.html.includes('long word word')); assert.equal(rebuildPage(long.html, page).html, long.html); assert.deepEqual(rebuildPage(long.html, page).redacted, []); });
       const plainNote = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"just cut off'), page);
       ok('a line that cannot be read and holds no secret is not reported as redacted', () => assert.deepEqual(plainNote.redacted, []));
     }

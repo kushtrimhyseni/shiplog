@@ -712,27 +712,26 @@ export function rebuildPage(oldHtml, templateHtml) {
   const kept = [], unreadable = [], superseded = [];
   const place = new Map();   // the same work (entryKey) -> where its line stands in `kept`
   const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
-  // The text of a line that could not be read, as a note keeps it. It is in the HTML every viewer gets and can
-  // hold what an entry can, so it is redacted as text. The line is JSON text, where a quote is written \" and
-  // a line break \n: the rules would not know `password: \"...\"`, so the escapes are written out first, with
-  // anything that would break the line turned into a space. All of it is repeated until the text stands still:
-  // a second run on the page built here must leave the note as it is. redact() reads the first 4000 characters,
-  // so a longer line is cut.
+  // A line that could not be read is kept as a note. It is in the HTML every viewer gets and can hold what an
+  // entry can, so it passes redaction as text. The line is JSON text, where a quote is written \" and a line
+  // break \n: the rules would not know `password: \"...\"`, so they read a copy with the escapes written out,
+  // and with anything that would break the line turned into a space. When nothing is hidden, the note keeps the
+  // line exactly as it stood. When something is, the note keeps the copy, redacted. That is repeated until
+  // nothing more is hidden, so that a second run on the page built here leaves the note as it is. Redaction
+  // reads the first 4000 characters: a longer line is cut there, so that nothing unread is kept.
   const plainText = (text) => text
     .replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : 'nrtbf'.includes(c) ? ' ' : c))
     .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
-  const noteText = (text, hide = true) => {
-    let out = safe(text);
-    for (let pass = 0; pass < 6; pass++) {
-      const plain = plainText(out).slice(0, REDACT_INPUT_CHARS);
-      const next = safe(hide ? redact(plain) : plain);
-      if (next === out) break;
-      out = next;
+  const note = (l, text) => {
+    let kept = text, redacted = false;
+    for (let pass = 0; pass < 4; pass++) {
+      const plain = plainText(safe(kept));
+      const hidden = settle(plain, REDACT_INPUT_CHARS);
+      if (plain.length <= REDACT_INPUT_CHARS && hidden === settle(plain, REDACT_INPUT_CHARS, false)) break;
+      kept = hidden; redacted = true;
     }
-    return out;
+    return { text: UNREADABLE_NOTE + safe(kept), n: l.n, redacted };
   };
-  // Reported as redacted only when redaction changed it, not when its escapes were merely written out.
-  const note = (l, text) => { const out = noteText(text); return { text: UNREADABLE_NOTE + out, n: l.n, redacted: out !== noteText(text, false) }; };
   let notes = 0;
   for (const l of lines) {
     if (l.note) { kept.push(note(l, l.text.slice(UNREADABLE_NOTE.length))); notes++; continue; }

@@ -263,10 +263,10 @@ summary is capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
 approve it. What you approve is published to your artifact, which is private
-until you share it. When you post a corrected version of an entry, the page is
-rebuilt without the earlier line, which would otherwise stay in the page's
-HTML. Earlier versions of the artifact are kept by Claude and may still hold
-it, so a credential that reached the page has to be changed. The page's settings (ticket link addresses, project names,
+until you share it. When you post a corrected version of an entry, Claude
+offers to rebuild the page without the earlier line, which otherwise stays in
+the page's HTML. Earlier versions of the artifact are kept by Claude and may
+still hold it, so a credential that reached the page has to be changed. The page's settings (ticket link addresses, project names,
 date format) are kept in that artifact's database, readable by whoever the
 page is shared with and changeable only by you. `/shiplog:standup` reads them
 from there, to name projects as the page does. Check that your employer allows ticket details to be kept
