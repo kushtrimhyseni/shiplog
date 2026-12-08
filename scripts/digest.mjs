@@ -849,11 +849,12 @@ const SECRET_RULES = [
     (m, key, value) => (isTrivialValue(value) || HIDDEN_VALUE.test(value) || !isSecretKey(key) ? m : key + '[redacted]')],
   // A passphrase is often several words, and the rule above looks at the first only: it hides that word, or leaves
   // it when it is short or reads like "none". So a phrase of several words after the label is hidden whole here,
-  // whatever its first word is. One word standing alone stays as the rule above left it. Text that is hidden
-  // already counts as one word, and is taken as a whole: its closing bracket does not end the phrase.
-  // "passphrase == x" and "passphrase := x" are code, not a label.
-  [/(passphrase["']?\s*[:=](?![=>])\s*)((?:\[redacted\]|[^\n.;,"'`)\]}])+)/gi,
-    (m, key, value) => (/\s/.test(value.replace(/\[redacted\]/g, 'x').trim()) ? key + '[redacted]' : m)],
+  // whatever its first word is. One word standing alone is kept only when it is trivial, as above. Text that is
+  // hidden already counts as one word, and is taken as a whole: its closing bracket does not end the phrase. Nor
+  // does a quote: "it's" is a word of a phrase, and a quoted value was hidden by the rule above before this one
+  // runs. ":=" and "=>" set a value as "=" does. "passphrase == x" compares two values, and is left alone.
+  [/(passphrase["']?\s*(?::=|=>|[:=](?!=))\s*)((?:\[redacted\]|[^\n.;,)\]}])+)/gi,
+    (m, key, value) => { const v = value.trim(); return /\s/.test(v.replace(/\[redacted\]/g, 'x')) || !isTrivialValue(v) ? key + '[redacted]' : m; }],
   // A secret written in a sentence: "the password is hunter22". Only a value that looks like a token is hidden,
   // so "the password is wrong" and "the token was expired" stay readable.
   [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,

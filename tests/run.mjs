@@ -1861,6 +1861,18 @@ try {
   phrase('passphrase: no way home tonight', 'passphrase: [redacted]');
   phrase('passphrase: 12 angry men', 'passphrase: [redacted]');
   phrase('Use passphrase: my dog barks. Then restart, and check', 'Use passphrase: [redacted]. Then restart, and check');
+  // A quote does not end the phrase: "it's" and "don't" are words, and a phrase can be written in backticks.
+  phrase("passphrase: it's raining again", 'passphrase: [redacted]');
+  phrase("passphrase: don't panic ever", 'passphrase: [redacted]');
+  phrase("passphrase: that's all folks", 'passphrase: [redacted]');
+  phrase('passphrase: `my dog barks`', 'passphrase: [redacted]');
+  phrase('passphrase: say "hi" to me', 'passphrase: [redacted]');
+  // ":=" in a Makefile and "=>" set a value as "=" does.
+  phrase('SSH_PASSPHRASE := my dog barks', 'SSH_PASSPHRASE := [redacted]');
+  phrase('passphrase => my dog barks', 'passphrase => [redacted]');
+  // One word that is not trivial is hidden here as well: the key and value rule does not know ":=", and stops at a quote.
+  phrase('passphrase := hunter2secret', 'passphrase := [redacted]');
+  phrase("passphrase: rock'n'roll", 'passphrase: [redacted]');
   // "none" is kept only when it stands alone (below). With more after it, it can be the start of a phrase, so it is
   // hidden: an ordinary sentence is lost here now and then, and no passphrase is shown.
   phrase('passphrase: none set on this key', 'passphrase: [redacted]');
@@ -1896,7 +1908,8 @@ try {
   keeps('passphrase: no');
   keeps('PASSPHRASE=12');
   keeps('if (passphrase == confirmation value) return ok');
-  keeps('passphrase := readPassphrase(os.Stdin) // asks twice');
+  keeps('if (passphrase === confirmation) return ok');
+  keeps('passphrase := no');
   keeps('passphrases: three random words each');
   keeps('the pk_customer_invoice_id column is the primary key');
   keeps('count the tokens in the tokenizer output');

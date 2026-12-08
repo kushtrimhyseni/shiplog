@@ -58,8 +58,13 @@ Fixed, from a security audit:
   such word standing alone is kept, as in `passphrase: none`. An ordinary
   sentence after the label is hidden too, such as `passphrase: none set on
   this key`; you are shown the entry or note when redaction changed it and
-  can word it again. `passphrase == x` and `passphrase := x`, as in code,
-  are left alone.
+  can word it again. A quote no longer ends the phrase (`passphrase: it's
+  raining again`, a phrase in backticks), and `:=` and `=>` count as `=`.
+  `passphrase == x`, a comparison, is left alone.
+
+  What this does not do: a phrase that itself holds a full stop, comma,
+  semicolon or closing bracket is hidden up to that character only, so
+  `passphrase: no, way home tonight` is still shown.
 - The text after a hidden value stays as it is when the text is redacted
   again. After a passphrase, a second redaction took the full stop or comma
   that ended the phrase and then the words after it, a little more each
