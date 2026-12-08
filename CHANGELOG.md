@@ -128,7 +128,8 @@ Fixed, from a security audit:
   when `/shiplog:standup` reads them. A line posted by 1.2.0 or earlier was
   never redacted. The rebuild reports the lines it changed. A line that could
   not be read is kept in the page as a note, as before, and its text is
-  redacted too; a line longer than 4,000 characters is cut there. The ticket
+  redacted too, with its JSON escapes written out so that a quoted value is
+  seen; a line longer than 4,000 characters is cut there. The ticket
   id and the repository name of an entry are not redacted, here as when an
   entry is posted: entries are matched by them. Two entries with
   no ticket whose titles differ only by a secret have the same title once it

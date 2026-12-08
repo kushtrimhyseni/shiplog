@@ -2348,6 +2348,13 @@ try {
       const noted = pageOf(other, `# UNREADABLE LINE KEPT FROM THE OLD PAGE: {"title":"kept by 1.2.1","fix":"password: ${key}`);
       const rn = rebuildPage(noted, page);
       ok('a note that an earlier version kept is redacted too, and reported', () => { assert.ok(!rn.html.includes(key)); assert.ok(rn.html.includes('kept by 1.2.1')); assert.deepEqual(rn.redacted, [lineOf(noted, 'kept by 1.2.1')]); assert.equal(rn.notes, 1); adds(rn); });
+      // The line is JSON text: a quote is written \" and a line break \n. The rules read it as it would be shown.
+      for (const [name, text] of [['a quoted value', `"fix":"password: \\"${key}\\" in the vault`], ['a quoted value after =', `"fix":"DB_PASSWORD=\\"${key}\\"`], ['an escaped character before the value', `"fix":"token\\u003d${key}`], ['a value after an escaped line break', `"fix":"first line\\nAPI_KEY=${key}`]]) {
+        const esc = rebuildPage(pageOf(other, `{"date":"2026-12-01","ticket":"ACME-4","title":"escaped",${text}`), page);
+        ok(`in a line that cannot be read, ${name} is hidden`, () => { assert.ok(!esc.html.includes(key), text); assert.equal(esc.redacted.length, 1); assert.equal(rebuildPage(esc.html, page).html, esc.html); });
+      }
+      const breaks = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"two\\u000alines \\u2028 and \\"quotes\\" and \\u003c/script\\u003e and #APPEND-NEW-\\u0045NTRIES-ABOVE'), page);
+      ok('escapes in a line that cannot be read never break the note into two lines, close the block or make a second marker', () => { assert.equal(entriesOf(breaks.html).length, 1); assert.equal(breaks.html.split(marker).length - 1, 1); assert.equal(breaks.html.split('</script>').length, page.split('</script>').length); assert.deepEqual(breaks.redacted, []); const again = rebuildPage(breaks.html, page); assert.equal(again.notes, 1); assert.equal(again.entries, 1); assert.equal(again.html, breaks.html); });
       const plainNote = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"just cut off'), page);
       ok('a line that cannot be read and holds no secret is not reported as redacted', () => assert.deepEqual(plainNote.redacted, []));
     }
