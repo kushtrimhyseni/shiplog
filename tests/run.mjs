@@ -1860,7 +1860,15 @@ try {
   phrase('SSH_PASSPHRASE=my dog barks', 'SSH_PASSPHRASE=[redacted]');
   phrase('passphrase: no way home tonight', 'passphrase: [redacted]');
   phrase('passphrase: 12 angry men', 'passphrase: [redacted]');
-  phrase('Use passphrase: my dog barks. Then restart, and check', 'Use passphrase: [redacted]. Then restart, and check');
+  // The phrase runs to the end of the line. A full stop, a comma or a bracket can be part of it, and nothing says
+  // where it ends, so the words after it on that line are hidden with it. The next line stays.
+  phrase('Use passphrase: my dog barks. Then restart, and check', 'Use passphrase: [redacted]');
+  phrase('passphrase: no, way home tonight', 'passphrase: [redacted]');
+  phrase('passphrase: 3.5 stars rating', 'passphrase: [redacted]');
+  phrase('passphrase: my dog (the old one) barks', 'passphrase: [redacted]');
+  phrase('passphrase := Tr0ub4dor.x7Kq!', 'passphrase := [redacted]');
+  phrase('\'passphrase\' => "correct horse, battery staple"', '\'passphrase\' => [redacted]');
+  phrase('passphrase: my dog barks\nthe next line stays, as it is', 'passphrase: [redacted]\nthe next line stays, as it is');
   // A quote does not end the phrase: "it's" and "don't" are words, and a phrase can be written in backticks.
   phrase("passphrase: it's raining again", 'passphrase: [redacted]');
   phrase("passphrase: don't panic ever", 'passphrase: [redacted]');
@@ -1880,11 +1888,9 @@ try {
   phrase('passphrase: my ' + S.gh + ' dog', 'passphrase: [redacted]');
   phrase('passphrase: correct ' + S.gh + ' horse', 'passphrase: [redacted]');
   phrase('passphrase: [redacted]', 'passphrase: [redacted]');
-  // The text after the phrase stays, however often it is redacted. The key and value rule used to take the full stop
-  // or the comma after a value that was hidden already, and then the next words were taken as more of the phrase.
-  phrase('passphrase: correct horse. More, text; and. more, still; on. and, on', 'passphrase: [redacted]. More, text; and. more, still; on. and, on');
-  phrase('{"passphrase": "my dog"}', '{"passphrase": [redacted]}');
-  // Only a value that is hidden and nothing else is left alone: what follows a hidden token without a space is hidden.
+  // Redacting it once hides all of it. It used to take a little more of the text after the phrase each time.
+  phrase('passphrase: correct horse. More, text; and. more, still; on. and, on', 'passphrase: [redacted]');
+  // What follows a hidden token without a space is hidden with it.
   hides('token=' + 'sk' + '_live_' + 'abcdefgh12345678-moresecret', 'moresecret');
   const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
