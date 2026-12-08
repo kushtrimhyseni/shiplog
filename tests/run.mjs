@@ -1800,7 +1800,7 @@ try {
 
     const wrongNames = (kind) => {
       const ext = WORK_EXT[kind];
-      return [`${kind}${ext}`, `${kind}-${ext}`, `${kind}-\${CLAUDE_SESSION_ID}${ext}`, `${kind}-<run>${ext}`, `${kind}-00000000001${ext}`, `${kind}-0000000000001${ext}`, `${kind}-00000000000A${ext}`, `${kind}-00000000000g${ext}`, `x${kind}-000000000001${ext}`, `${kind}-000000000001${ext}.bak`];
+      return [`${kind}${ext}`, `${kind}-${ext}`, `${kind}-\${CLAUDE_SESSION_ID}${ext}`, `${kind}-run${ext}`, `${kind}-00000000001${ext}`, `${kind}-0000000000001${ext}`, `${kind}-00000000000A${ext}`, `${kind}-00000000000g${ext}`, `x${kind}-000000000001${ext}`, `${kind}-000000000001${ext}.bak`];
     };
     const emptyPage = '<script type="application/x-ndjson" id="worklog-data">\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n';
 

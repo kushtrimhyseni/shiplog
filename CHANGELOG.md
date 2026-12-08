@@ -65,8 +65,8 @@ Fixed, from a security audit:
   after the label. You are shown the entry or note when redaction changed
   it and can word it again.
 
-- Two Claude windows no longer share the working files of a note or a
-  standup. `/shiplog:note` wrote every note to `note-draft.txt` first, and
+- A note and a standup name their working files per run, so that two Claude
+  windows do not use the same ones. `/shiplog:note` wrote every note to `note-draft.txt` first, and
   `/shiplog:standup` kept the page, its settings and the project you asked
   for in `standup-page.html`, `standup-aliases.json` and
   `standup-project.txt`. Two windows running at the same moment could read
@@ -82,7 +82,10 @@ Fixed, from a security audit:
   these four kinds, under the new names and the old ones, that are more than
   a day old. Nothing else in the data folder is deleted.
 
-  What this does not do: `/shiplog:today` still uses `page-old.html` and
+  What this does not do: that a run asks for its id and uses it is an
+  instruction to Claude. The script checks the shape of a name and that a
+  standup's files are of one run, not that the id is one it gave out.
+  `/shiplog:today` still uses `page-old.html` and
   `page-new.html` for every run. Both windows hold the same page there, so
   no other project's data is involved. A window opened before this update
   keeps the old file names until it is closed.
