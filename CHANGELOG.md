@@ -48,6 +48,24 @@ Fixed, from a security audit:
   posting or dropping an entry, clearing notes), and entries already on a
   published page are not changed.
 
+- A passphrase after its label is hidden whole, whatever its first word is.
+  `passphrase: my dog barks at night`, `SSH_PASSPHRASE=my dog barks` and
+  `passphrase: 12 angry men` were shown in full: redaction looked at the
+  first word only, took a word of up to three letters, a number or a word
+  such as "no" for an ordinary value, and then left the rest of the phrase
+  as well. Now a value of several words after `passphrase:` or
+  `passphrase=` is hidden up to the next full stop, comma or semicolon. One
+  such word standing alone is kept, as in `passphrase: none`. An ordinary
+  sentence after the label is hidden too, such as `passphrase: none set on
+  this key`; you are shown the entry or note when redaction changed it and
+  can word it again. `passphrase == x` and `passphrase := x`, as in code,
+  are left alone.
+- The text after a hidden value stays as it is when the text is redacted
+  again. After a passphrase, a second redaction took the full stop or comma
+  that ended the phrase and then the words after it, a little more each
+  time. The closing bracket or comma after a value that is hidden already
+  is now kept, so `{"passphrase": "..."}` keeps its closing brace.
+
 ## 1.2.1
 
 Fixed, from a security review:
