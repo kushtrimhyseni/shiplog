@@ -40,13 +40,30 @@ Fixed, from a security audit:
   differed when the cut at 500 characters landed after a space. A note of
   several lines is now joined into one line
   before it is redacted, as it is when it is read back: text on the line
-  after a passphrase is hidden up to the next full stop, comma or semicolon,
-  and `/shiplog:note` tells you when redaction changed a note.
+  after a passphrase label is hidden with it, and `/shiplog:note` tells you
+  when redaction changed a note.
 
   What this does not do: the files in the plugin's data folder keep the text
   as it was saved until the next command that rewrites them (queueing,
   posting or dropping an entry, clearing notes), and entries already on a
   published page are not changed.
+
+- What follows a passphrase label is hidden to the end of the line,
+  whatever its first word is. `passphrase: my dog barks at night`,
+  `SSH_PASSPHRASE=my dog barks`, `passphrase: 12 angry men` and
+  `passphrase: it's raining again` were shown in full: redaction looked at
+  the first word only, took a word of up to three letters, a number or a
+  word such as "no" for an ordinary value, and then left the rest of the
+  phrase as well. A full stop, a comma, a quote or a bracket no longer ends
+  the phrase, because it can be part of one: `passphrase: no, way home
+  tonight` is hidden whole. `:=` and `=>` count as `=`. One trivial word
+  standing alone is kept, as in `passphrase: none`; `passphrase == x`, a
+  comparison, is left alone.
+
+  The cost: ordinary words after the label on that line are hidden too. In
+  a note or in a text of an entry, which is one line, that is everything
+  after the label. You are shown the entry or note when redaction changed
+  it and can word it again.
 
 ## 1.2.1
 

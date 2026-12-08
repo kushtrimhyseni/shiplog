@@ -1852,6 +1852,46 @@ try {
   hides('SSH_PASSPHRASE=hunter2secret ssh-add', 'hunter2secret');
   hides('passphrase: correct horse battery staple', 'horse battery staple');
   hides('the passphrase = "correct horse" battery, as before', 'battery');
+  // A labelled passphrase of several words is hidden whole, whatever its first word is. A short word or a number
+  // in front used to count as "not a secret", and then the rest of the phrase was left as well.
+  const phrase = (text, out) => { texts.push(text); ok(`hides the whole phrase in ${text.slice(0, 40)}`, () => assert.equal(redact(text), out)); };
+  phrase('passphrase: my dog barks at night', 'passphrase: [redacted]');
+  phrase('passphrase = it is raining again', 'passphrase = [redacted]');
+  phrase('SSH_PASSPHRASE=my dog barks', 'SSH_PASSPHRASE=[redacted]');
+  phrase('passphrase: no way home tonight', 'passphrase: [redacted]');
+  phrase('passphrase: 12 angry men', 'passphrase: [redacted]');
+  // The phrase runs to the end of the line. A full stop, a comma or a bracket can be part of it, and nothing says
+  // where it ends, so the words after it on that line are hidden with it. The next line stays.
+  phrase('Use passphrase: my dog barks. Then restart, and check', 'Use passphrase: [redacted]');
+  phrase('passphrase: no, way home tonight', 'passphrase: [redacted]');
+  phrase('passphrase: 3.5 stars rating', 'passphrase: [redacted]');
+  phrase('passphrase: my dog (the old one) barks', 'passphrase: [redacted]');
+  phrase('passphrase := Tr0ub4dor.x7Kq!', 'passphrase := [redacted]');
+  phrase('\'passphrase\' => "correct horse, battery staple"', '\'passphrase\' => [redacted]');
+  phrase('passphrase: my dog barks\nthe next line stays, as it is', 'passphrase: [redacted]\nthe next line stays, as it is');
+  // A quote does not end the phrase: "it's" and "don't" are words, and a phrase can be written in backticks.
+  phrase("passphrase: it's raining again", 'passphrase: [redacted]');
+  phrase("passphrase: don't panic ever", 'passphrase: [redacted]');
+  phrase("passphrase: that's all folks", 'passphrase: [redacted]');
+  phrase('passphrase: `my dog barks`', 'passphrase: [redacted]');
+  phrase('passphrase: say "hi" to me', 'passphrase: [redacted]');
+  // ":=" in a Makefile and "=>" set a value as "=" does.
+  phrase('SSH_PASSPHRASE := my dog barks', 'SSH_PASSPHRASE := [redacted]');
+  phrase('passphrase => my dog barks', 'passphrase => [redacted]');
+  // One word that is not trivial is hidden here as well: the key and value rule does not know ":=", and stops at a quote.
+  phrase('passphrase := hunter2secret', 'passphrase := [redacted]');
+  phrase("passphrase: rock'n'roll", 'passphrase: [redacted]');
+  // "none" is kept only when it stands alone (below). With more after it, it can be the start of a phrase, so it is
+  // hidden: an ordinary sentence is lost here now and then, and no passphrase is shown.
+  phrase('passphrase: none set on this key', 'passphrase: [redacted]');
+  // What another rule already hid is part of the phrase, and a phrase that is hidden already stays as it is.
+  phrase('passphrase: my ' + S.gh + ' dog', 'passphrase: [redacted]');
+  phrase('passphrase: correct ' + S.gh + ' horse', 'passphrase: [redacted]');
+  phrase('passphrase: [redacted]', 'passphrase: [redacted]');
+  // Redacting it once hides all of it. It used to take a little more of the text after the phrase each time.
+  phrase('passphrase: correct horse. More, text; and. more, still; on. and, on', 'passphrase: [redacted]');
+  // What follows a hidden token without a space is hidden with it.
+  hides('token=' + 'sk' + '_live_' + 'abcdefgh12345678-moresecret', 'moresecret');
   const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
   keeps('The Authorization: header is missing on the retry');
@@ -1870,7 +1910,12 @@ try {
   keeps('git push -u origin feature/ACME-7244-vat-export-for-customers-without-vat-id');
   keeps('set max_tokens=4096 and temperature=0');
   keeps('secretary: none');
-  keeps('passphrase: none set on this key');
+  keeps('passphrase: none');
+  keeps('passphrase: no');
+  keeps('PASSPHRASE=12');
+  keeps('if (passphrase == confirmation value) return ok');
+  keeps('if (passphrase === confirmation) return ok');
+  keeps('passphrase := no');
   keeps('passphrases: three random words each');
   keeps('the pk_customer_invoice_id column is the primary key');
   keeps('count the tokens in the tokenizer output');
@@ -1894,6 +1939,12 @@ try {
     const junk = 'abcdefghij-'.repeat(300000);   // 3.3 MB with no digit or capital
     const start = Date.now(); redact(junk); redact('a'.repeat(3000000));
     for (const word of ['pwd_', 'token-', 'api_key_', 'password_', 'secret.']) redact(word.repeat(1000));
+    assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
+  });
+  ok('a very long phrase after a passphrase label is hidden whole, quickly, and stays hidden', () => {
+    const start = Date.now(), out = redact('passphrase: ' + 'ab '.repeat(100000));
+    for (const shape of ['passphrase: ', 'passphrase: [redacted] x ', 'passphrase' + ' '.repeat(50), 'passphrase: [']) redact(shape.repeat(4000));
+    assert.equal(out, 'passphrase: [redacted]'); assert.equal(redact(out), out);
     assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
   });
   /* ============================================================ stored records */
@@ -1995,6 +2046,49 @@ try {
     const cleared = JSON.parse(node(['--data-dir', nd, '--clear-notes', 'today', '--ids', first[0].id]));
     ok('that note is cleared by the id it was shown with, and the notes saved meanwhile stay', () => { assert.equal(cleared.cleared, 1); assert.deepEqual(list().map((n) => n.id), [several.id, long.id]); });
     ok('after a rewrite the notes on disk no longer hold the secret', () => assert.ok(!fs.readFileSync(notesPath, 'utf8').includes(encKey)));
+
+    // A labelled passphrase that begins with a short word, on each way it can reach the page: stored by 1.2.2, whose
+    // rules let it through, said in a session, written in a new note, and written in an approved entry.
+    {
+      const said = 'my dog barks at night';
+      const pd = path.join(tmp, 'stored-phrase'); fs.mkdirSync(pd);
+      const pQueue = path.join(pd, 'pending.jsonl'), pNotes = path.join(pd, 'notes.jsonl');
+      fs.writeFileSync(pQueue, JSON.stringify({ date: '2026-12-01', ticket: 'ACME-41', repo: 'Kestrel', title: 'Unlock the backup key', type: 'chore', fix: `Set passphrase: ${said}` }) + '\n');
+      fs.writeFileSync(pNotes, JSON.stringify({ date: day, time: '09:20', text: `Backup key, passphrase: ${said}`, repo: null }) + '\n');
+      const queued = () => node(['--data-dir', pd, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
+      const noted = () => JSON.parse(node(['--data-dir', pd, '--list-notes'])).notes;
+      const was = queued(), firstNote = noted();
+      ok('a passphrase in an entry queued under the older rules is hidden when the queue is read', () => assert.equal(was[0].fix, 'Set passphrase: [redacted]'));
+      ok('a passphrase in a note saved under the older rules is hidden when the notes are listed', () => assert.equal(firstNote[0].text, 'Backup key, passphrase: [redacted]'));
+      ok('that note has the same id on every reading', () => assert.equal(noted()[0].id, firstNote[0].id));
+
+      const draft = path.join(pd, 'note-draft.txt');
+      fs.writeFileSync(draft, `Rotated the backup key. SSH_PASSPHRASE=${said}`);
+      const added = JSON.parse(node(['--data-dir', pd, '--add-note', draft, '--no-git']));
+      ok('a passphrase in a new note is hidden before the note is saved, and the note says so', () => { assert.equal(added.text, 'Rotated the backup key. SSH_PASSPHRASE=[redacted]'); assert.equal(added.redacted, true); assert.ok(!fs.readFileSync(pNotes, 'utf8').includes(`SSH_PASSPHRASE=${said}`)); });
+      ok('the new note is listed under the id it was saved with', () => assert.equal(noted()[1].id, added.id));
+      const cleared = JSON.parse(node(['--data-dir', pd, '--clear-notes', 'today', '--ids', firstNote[0].id]));
+      ok('the older note is cleared by the id it was shown with, and no passphrase is left in the notes', () => { assert.equal(cleared.cleared, 1); assert.deepEqual(noted().map((n) => n.id), [added.id]); assert.ok(!fs.readFileSync(pNotes, 'utf8').includes('dog barks')); });
+
+      const approved = path.join(pd, 'approved.json');
+      fs.writeFileSync(approved, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-42', repo: 'api', title: 'Rotate the backup key', type: 'chore', fix: `Set passphrase = ${said}` }]));
+      const printed = spawnSync(process.execPath, [script, '--data-dir', pd, '--format-entries', approved], { encoding: 'utf8' });
+      ok('a passphrase in an approved entry is hidden in the line for the page, and the run says which text changed', () => { assert.equal(printed.status, 0); assert.equal(JSON.parse(printed.stdout).fix, 'Set passphrase = [redacted]'); assert.match(printed.stderr, /redaction changed entry 1 \(fix\)/); });
+      const q = JSON.parse(node(['--data-dir', pd, '--queue-entries', approved]));
+      ok('and in the queue, which then holds no passphrase', () => { assert.deepEqual(q.redactedEntries, [{ entry: 1, fields: ['fix'] }]); assert.equal(q.pendingCount, 2); assert.ok(!fs.readFileSync(pQueue, 'utf8').includes('dog barks')); });
+      const done = path.join(pd, 'queue-done.json');
+      fs.writeFileSync(done, JSON.stringify(was));
+      const dropped = JSON.parse(node(['--data-dir', pd, '--queue-drop', done]));
+      ok('the older entry is removed as it was shown before the queue was rewritten', () => { assert.equal(dropped.dropped, 1); assert.deepEqual(queued().map((e) => e.ticket), ['ACME-42']); });
+
+      const cwd = path.join(tmp, 'phrase-project'); fs.mkdirSync(cwd);
+      const root = sessions('phrase-sessions', { '-p/a.jsonl': [
+        user(at(9, 0), cwd, '', `Unlock the backup key, passphrase: ${said}`),
+        say(at(9, 5), cwd, '', 'Unlocked the backup key. Its passphrase = no way home tonight, and it is in the vault now.')
+      ] });
+      const d = JSON.stringify(digest(root, '--no-git', '--data-dir', path.join(tmp, 'phrase-none')));
+      ok('a passphrase said in a session is hidden in the digest, in the request and in the closing note', () => { assert.ok(d.includes('Unlock the backup key'), 'the session is not in the digest'); assert.ok(!d.includes('dog barks'), 'request'); assert.ok(!d.includes('way home'), 'closing note'); });
+    }
 
     // The user approves a queued entry in step 4, so the skill must show all of it there, not the title alone.
     const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8');

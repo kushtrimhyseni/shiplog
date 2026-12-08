@@ -844,8 +844,13 @@ const SECRET_RULES = [
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   [/((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/gi,
     (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]')],
-  // A passphrase is often several words, and the rule above hides the first only: the rest of the phrase goes too.
-  [/(passphrase["']?\s*[:=]\s*\[redacted\])[^\n.;,"'`)\]}]+/gi, '$1'],
+  // A passphrase is often several words, and the rule above looks at the first only: it hides that word, or leaves
+  // it when it is short or reads like "none". So what follows a passphrase label is hidden here to the end of the
+  // line, whatever its first word is: a full stop, a comma, a quote or a bracket can be part of the phrase, and
+  // nothing says where it ends. One trivial word standing alone is kept, as above. ":=" and "=>" set a value as
+  // "=" does. "passphrase == x" compares two values, and is left alone.
+  [/(passphrase["']?\s*(?::=|=>|[:=](?!=))\s*)([^\n]+)/gi,
+    (m, key, value) => { const v = value.trim(); return /\s/.test(v) || !isTrivialValue(v) ? key + '[redacted]' : m; }],
   // A secret written in a sentence: "the password is hunter22". Only a value that looks like a token is hidden,
   // so "the password is wrong" and "the token was expired" stay readable.
   [/\b((?:password|passphrase|passwd|token|secret|api[ _-]?key|access[ _-]?key)\s+(?:is|was|are|were)\s+)(["'`]?)([^\s"'`,;]{6,})/gi,

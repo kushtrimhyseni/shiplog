@@ -47,7 +47,7 @@ A note is filed under the repository of the folder you wrote it in. A note
 written outside a repository is asked about at the end of the day. Notes are
 kept to one line of up to 500 characters, at most 30 a day, and go through the
 same secret redaction as the rest. Redaction sometimes catches an ordinary
-word after "password:" or "token:"; when it changes a note, the command shows
+word after "password:" or "token:", and the rest of the line after "passphrase:"; when it changes a note, the command shows
 you what was stored. Notes from a day you never logged are pointed out on the
 next run, and a note written while the end-of-day draft is on screen is kept
 for the next run.
@@ -246,9 +246,10 @@ tool printed. The script passes Claude a reduced summary only:
   for other days
 
 The prompts, notes, commands, commit subjects and file names go through secret
-redaction: common API key and token formats, passwords in `key=value` form, on
-command lines and in sentences such as "the password is hunter22", credentials
-in URLs, private keys, and long random strings. Names such as `credentials`
+redaction: common API key and token formats, passwords in `key=value` form,
+what follows a passphrase label up to the end of the line, passwords on
+command lines and in sentences such as "the password is hunter22",
+credentials in URLs, private keys, and long random strings. Names such as `credentials`
 and `ENCRYPTION_KEY` are hidden when their value is at least 8
 characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
 more before it is posted or queued; if that changes an entry, you are shown
