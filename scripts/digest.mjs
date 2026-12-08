@@ -117,7 +117,7 @@ function printHelp() {
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
     '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
     '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them',
-    '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
+    '  --rebuild-page PAGE --out NEW       put the entries of a Work Log page onto the bundled template, redacted, and\n                                      without the earlier lines of corrected entries',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
     '',
@@ -647,7 +647,8 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   for (const l of lines) {
     if (l.note) continue;
     let e;
-    try { e = cleanEntry(JSON.parse(l.text.replace(/,$/, ''))); } catch { unreadable++; continue; }
+    // A line posted by an earlier version was never redacted, so it passes today's rules as it is read.
+    try { e = redactEntry(JSON.parse(l.text.replace(/,$/, ''))).entry; } catch { unreadable++; continue; }
     // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
     byKey.set(entryKey(e), e);
   }
@@ -693,30 +694,74 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   return out;
 }
 
-/** Put the entries of an existing Work Log page onto the bundled template. Every entry line is carried over. */
+/**
+ * Put the entries of an existing Work Log page onto the bundled template.
+ *
+ * A corrected entry was posted as one more line. The page shows the later line of the same work and hides the
+ * earlier one, which stayed in the HTML every viewer gets. Here the earlier line is taken out: the later one
+ * stands in its place, as the page showed it. Every entry also passes today's redaction, since a line posted by
+ * an earlier version never did. Entries are redacted first and compared after, so that a second run on the
+ * page built here finds nothing more to take out. A line that cannot be read is never dropped: it is kept as a
+ * note, redacted as text.
+ */
 export function rebuildPage(oldHtml, templateHtml) {
   const lines = dataLines(oldHtml);
   if (lines === null) throw new Error('This page has no Work Log data block');
   if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
-  const kept = [], unreadable = [], changed = [];
+  // One item per line that is carried over: its text, and for an entry the line it came from and what was done to it.
+  const kept = [], unreadable = [], superseded = [];
+  const place = new Map();   // the same work (entryKey) -> where its line stands in `kept`
   const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
-  let entries = 0, notes = 0;
+  // The text of a line that could not be read, as a note keeps it. It is in the HTML every viewer gets and can
+  // hold what an entry can, so it is redacted as text. The line is JSON text, where a quote is written \" and
+  // a line break \n: the rules would not know `password: \"...\"`, so the escapes are written out first, with
+  // anything that would break the line turned into a space. All of it is repeated until the text stands still:
+  // a second run on the page built here must leave the note as it is. redact() reads the first 4000 characters,
+  // so a longer line is cut.
+  const plainText = (text) => text
+    .replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : 'nrtbf'.includes(c) ? ' ' : c))
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+  const noteText = (text, hide = true) => {
+    let out = safe(text);
+    for (let pass = 0; pass < 6; pass++) {
+      const plain = plainText(out).slice(0, REDACT_INPUT_CHARS);
+      const next = safe(hide ? redact(plain) : plain);
+      if (next === out) break;
+      out = next;
+    }
+    return out;
+  };
+  // Reported as redacted only when redaction changed it, not when its escapes were merely written out.
+  const note = (l, text) => { const out = noteText(text); return { text: UNREADABLE_NOTE + out, n: l.n, redacted: out !== noteText(text, false) }; };
+  let notes = 0;
   for (const l of lines) {
-    if (l.note) { kept.push(safe(l.text)); notes++; continue; }
-    let entry = null, was = null;
-    try { was = JSON.parse(l.text.replace(/,$/, '')); entry = cleanEntry(was); } catch { entry = null; }
-    if (entry) {
+    if (l.note) { kept.push(note(l, l.text.slice(UNREADABLE_NOTE.length))); notes++; continue; }
+    let item = null;
+    try {
+      const was = JSON.parse(l.text.replace(/,$/, ''));
+      const plain = cleanEntry(was), hidden = redactEntry(was);
       // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
       // the stored form, and the line is reported so that the person can look at what was cut.
-      if (ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (entry[f] ?? ''))) changed.push(l.n);
-      kept.push(pageLine(entry)); entries++; continue;
+      const cut = ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (plain[f] ?? ''));
+      item = { text: pageLine(hidden.entry), n: l.n, key: entryKey(hidden.entry), cut, redacted: hidden.changed.length > 0 };
+    } catch { item = null; }
+    if (!item) {
+      unreadable.push(l.n);
+      // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
+      kept.push(note(l, l.text));
+      continue;
     }
-    unreadable.push(l.n);
-    // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
-    kept.push(UNREADABLE_NOTE + safe(l.text));
+    const at = place.get(item.key);
+    if (at === undefined) { place.set(item.key, kept.length); kept.push(item); }
+    else { superseded.push(kept[at].n); kept[at] = item; }
   }
-  const html = templateHtml.replace(MARKER, () => [...kept, MARKER].join('\n'));
-  return { html, linesIn: lines.length - notes, entries, unreadable, changed, notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null };
+  const entries = kept.filter((k) => k.key !== undefined);
+  const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
+  return {
+    html, linesIn: lines.length - notes, entries: entries.length, unreadable, superseded,
+    redacted: kept.filter((k) => k.redacted).map((k) => k.n).sort((x, y) => x - y), changed: entries.filter((k) => k.cut).map((k) => k.n).sort((x, y) => x - y),
+    notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
+  };
 }
 
 /**
@@ -2052,7 +2097,7 @@ async function main() {
     try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
     catch (e) { fail(e.message); }
     writePrivate(to, result.html);
-    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, changedLines: result.changed, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
     return;
   }
   if (args.settingsRule) {

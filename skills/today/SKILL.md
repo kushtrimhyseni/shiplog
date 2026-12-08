@@ -346,7 +346,10 @@ new Work Log. Change the saved address only when the user says so.
    issue number such as `#12` the `repo` must match too. When the ticket is
    `""`, it is a duplicate only when the `title` also matches. Leave duplicates
    out and tell the user which ones. If the user wants a corrected version
-   posted anyway, post it: the page shows the later line. Compare the new
+   posted anyway, post it, and afterwards take the earlier line off the page
+   as described under "Removing an earlier version" below. The page shows
+   only the later line, but the earlier one stays in the page's HTML, where
+   every viewer can read it, until it is removed. Compare the new
    lines with each other in the same way, pending ones included. When two of
    them are the same work, post only the one the user approved last.
 3. Make one targeted edit: replace the marker line with the new lines followed
@@ -392,22 +395,60 @@ To update:
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html" --out "${CLAUDE_PLUGIN_DATA}/page-new-<run>.html"
    ```
 
-   It reports `linesIn`, `entries`, `unreadableLines`, `changedLines` and
-   `unreadableNotesKept`. Check that `entries` plus the number of unreadable
-   lines equals `linesIn`, and tell the user the numbers. If they do not add
-   up, stop and do not publish. `changedLines` lists entries that were
+   It reports `linesIn`, `entries`, `unreadableLines`, `supersededLines`,
+   `redactedLines`, `changedLines` and `unreadableNotesKept`. Check that
+   `entries` plus the number of unreadable lines plus the number of
+   superseded lines equals `linesIn`, and tell the user the numbers. If they
+   do not add up, stop and do not publish. `supersededLines` lists earlier
+   lines of an entry that was posted again with the same date and ticket:
+   the page showed only the later line, and the earlier one is left out of
+   the new page. `redactedLines` lists entries, and lines kept as notes, in
+   which redaction hid text that an earlier version of the plugin had posted
+   as it was. Tell the user
+   both lists. `changedLines` lists entries that were
    written by hand in a form the page does not store, such as a text longer
    than a field allows: they are carried over shortened. Tell the user which
    lines, so that they can compare them with the saved copy of the old page. A line that could not be read is kept in the
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
-3. Publish `page-new-<run>.html` to the same artifact, then read it back and
-   confirm the entry count. Then delete `page-old-<run>.html` and
+3. Publish `page-new-<run>.html` to the same artifact. Then verify what was
+   published: read the page back, save its data block over
+   `page-old-<run>.html` as in step 1, and run the same command again. It must report the same `entries`, no superseded line, no redacted line and no unreadable line.
+   If it reports anything else, tell the user what it reported and stop:
+   do not repair the page by hand, and do not publish a second time.
+   Then delete `page-old-<run>.html` and
    `page-new-<run>.html`: they are this run's working files. The script reads and writes only files directly
    in the plugin's data folder, and refuses any other path.
 
 Never rebuild a page by hand.
+
+### Removing an earlier version
+
+Do this after a corrected version of an entry was posted, and when the user
+asks to take earlier versions of entries, or text that should be redacted,
+off the page.
+
+1. Tell the user what will happen, and wait for a yes: the page is rebuilt
+   from its entries on the bundled template, so a page from an older version
+   of the plugin is updated in the same step. If they decline, say that the
+   corrected line is posted and that the earlier one is still in the page's
+   HTML.
+2. Follow "To update" above, steps 1 to 3, with this run's id. Never delete
+   or edit a line of the page yourself.
+3. Tell the user the result: how many earlier lines were taken out
+   (`supersededLines`), and in which lines redaction hid text
+   (`redactedLines`). A line that could not be read is kept as a note: its
+   text is redacted, and is otherwise as it was. Say which lines, and that
+   such a note can still hold text that redaction does not recognise.
+4. Say once, plainly: earlier versions of the artifact are kept by Claude,
+   not by this plugin, and may still hold the old text. If a credential was
+   on the page, it has to be changed, whatever the page shows now.
+
+Only an earlier line of the same entry is removed: the same date and ticket,
+for an issue number such as `#12` the same repository too, and with no ticket
+the same title. An entry that is not a correction of another is never
+removed by the plugin.
 
 ### If the post cannot be made
 

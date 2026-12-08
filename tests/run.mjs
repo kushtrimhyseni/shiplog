@@ -1406,7 +1406,7 @@ try {
       const oldFile = work(rdata, 'page-old'), newFile = work(rdata, 'page-new');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
-      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
@@ -1449,7 +1449,8 @@ try {
     const legacyGlobs = '<script id="worklog-data">\n/*\n  notes that mention src/**\n  and more notes\n*/\nwindow.WORKLOG = [\n' + globs.map((g) => JSON.stringify(g) + ',').join('\n') + '\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('and so does a page in the first data format', () => { const r = rebuildPage(legacyGlobs, page); assert.equal(r.entries, 5); assert.equal(r.unreadable.length, 0); });
     const twice = page.replace(marker, [pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'first wording' }), pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'corrected wording' }), marker].join('\n'));
-    ok('rebuilding keeps both lines of a corrected entry', () => { const r = rebuildPage(twice, page); assert.equal(r.entries, 2); assert.ok(r.html.includes('corrected wording')); });
+    // Until 1.2.2 both lines were carried over: the page showed the later one, and the earlier one stayed in its HTML.
+    ok('rebuilding keeps only the later line of a corrected entry', () => { const r = rebuildPage(twice, page); assert.equal(r.entries, 1); assert.equal(r.superseded.length, 1); assert.ok(r.html.includes('corrected wording')); assert.ok(!r.html.includes('first wording')); });
 
     ok('the same issue number in two repositories is different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' })));
     ok('a ticket with a project key is the same work in any repository', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'api', title: 'b' })));
@@ -2235,6 +2236,151 @@ try {
       assert.match(step, /queued entries[^.]*\bin full\b[^.]*problem, fix and why/);
       assert.match(step, /`\[redacted\]` in a queued entry or in a note/);
     });
+  }
+
+  // A corrected entry is posted as one more line, and the page shows the later one. The earlier line stayed in the
+  // HTML every viewer gets. A rebuild takes it out, and hides what today's rules hide in the lines it carries over.
+  {
+    const page = fs.readFileSync(template, 'utf8');
+    const marker = '#APPEND-NEW-ENTRIES-ABOVE';
+    // A line as an older version or a person wrote it: not cleaned, not redacted.
+    const raw = (e) => JSON.stringify(e).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+    const pageOf = (...lines) => page.replace(marker, [...lines, marker].join('\n'));
+    const lineOf = (html, text) => html.split('\n').findIndex((l) => l.includes(text)) + 1;
+    const entriesOf = (html) => { const block = /<script[^>]*id="worklog-data"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]; return block.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => JSON.parse(l)); };
+    const adds = (r) => assert.equal(r.entries + r.unreadable.length + r.superseded.length, r.linesIn);
+
+    // The page's own rule for "the same entry", read from the template, so that a change there fails here.
+    // A checkout on Windows can end its lines with CRLF.
+    const rule = /\n\s*var k = (e\.key \+ '\|' \+ [^\r\n]*);\r?\n/.exec(page);
+    ok('the page still decides in one line which entries are the same work', () => assert.ok(rule));
+    const pageKey = new Function('e', `return ${rule[1]};`);
+    const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+    const shown = (o) => pageKey({ key: str(o.date), ticket: str(o.ticket), repo: str(o.repo), title: str(o.title) });
+
+    const day = '2026-12-01';
+    const variants = [
+      { date: day, ticket: 'AB-1', title: 'a' }, { date: day, ticket: 'ab-1', title: 'b' }, { date: day, ticket: ' AB-1 ', title: 'c' },
+      { date: day, ticket: 'AB-1\u200b', title: 'd' }, { date: day, ticket: 'AB  1', title: 'e' }, { date: day, ticket: 'AB 1', title: 'f' },
+      { date: day, ticket: 'AB-1', repo: 'web', title: 'g' }, { date: '2026-12-02', ticket: 'AB-1', title: 'h' }, { date: day, ticket: 'AB-2', title: 'i' },
+      { date: day, ticket: '#12', repo: 'web', title: 'j' }, { date: day, ticket: '#12', repo: 'WEB ', title: 'k' }, { date: day, ticket: '#12', repo: 'api', title: 'l' }, { date: day, ticket: '#12', title: 'm' },
+      { date: day, ticket: '', title: 'Fix the build' }, { date: day, title: 'fix the build ' }, { date: day, ticket: ' ', title: 'Fix  the build' }, { date: day, ticket: '', title: 'Other' },
+      { date: day, ticket: null, repo: 'web', title: 'Fix the build' }, { date: '2026-12-02', ticket: '', title: 'Fix the build' },
+    ];
+    ok('the script and the page agree on which stored entries are the same work', () => {
+      const stored = variants.map((v) => cleanEntry(v));
+      for (const a of stored) for (const b of stored) assert.equal(entryKey(a) === entryKey(b), shown(a) === shown(b), JSON.stringify([a, b]));
+    });
+    ok('two lines the page shows as one are one for the script too, as they were written', () => {
+      for (const a of variants) for (const b of variants) if (shown(a) === shown(b)) assert.equal(entryKey(cleanEntry(a)), entryKey(cleanEntry(b)), JSON.stringify([a, b]));
+    });
+
+    const first = raw({ date: day, ticket: 'ACME-1', title: 'first wording', fix: 'the first fix text' });
+    const other = raw({ date: day, ticket: 'ACME-2', title: 'another entry' });
+    const second = raw({ date: day, ticket: 'ACME-1', title: 'corrected wording', fix: 'the corrected fix text' });
+    {
+      const html = pageOf(first, other, second);
+      const r = rebuildPage(html, page);
+      ok('the earlier line of a corrected entry is taken out of the page', () => { assert.ok(!r.html.includes('first wording')); assert.ok(!r.html.includes('the first fix text')); assert.ok(r.html.includes('the corrected fix text')); });
+      ok('and it is reported by its line number', () => { assert.deepEqual(r.superseded, [lineOf(html, 'first wording')]); assert.equal(r.entries, 2); adds(r); });
+      ok('the corrected entry stands where the page showed it, in the place of the earlier line', () => assert.deepEqual(entriesOf(r.html).map((e) => e.title), ['corrected wording', 'another entry']));
+      const again = rebuildPage(r.html, page);
+      ok('a second rebuild finds nothing more to take out', () => { assert.deepEqual(again.superseded, []); assert.deepEqual(again.redacted, []); assert.equal(again.entries, 2); assert.equal(again.html, r.html); });
+    }
+    {
+      const third = raw({ date: day, ticket: 'acme-1', title: 'third wording' });
+      const html = pageOf(first, second, third);
+      const r = rebuildPage(html, page);
+      ok('of three wordings only the last is kept, whatever the case of the ticket', () => { assert.deepEqual(entriesOf(r.html).map((e) => e.title), ['third wording']); assert.deepEqual(r.superseded, [lineOf(html, 'first wording'), lineOf(html, 'corrected wording')]); adds(r); });
+    }
+    {
+      const r = rebuildPage(pageOf(
+        raw({ date: day, ticket: '#12', repo: 'web', title: 'web twelve' }), raw({ date: day, ticket: '#12', repo: 'api', title: 'api twelve' }),
+        raw({ date: day, ticket: '', title: 'One thing' }), raw({ date: day, ticket: '', title: 'Another thing' }),
+        raw({ date: '2026-12-02', ticket: 'ACME-1', title: 'the next day' }), first), page);
+      ok('the same issue number in two repositories, two titles with no ticket and two days all stay', () => { assert.equal(r.entries, 6); assert.deepEqual(r.superseded, []); adds(r); });
+      const same = rebuildPage(pageOf(raw({ date: day, ticket: '', title: 'One thing', fix: 'old' }), raw({ date: day, title: 'one THING', fix: 'new' })), page);
+      ok('with no ticket, the same title is the same work', () => { assert.equal(same.entries, 1); assert.equal(entriesOf(same.html)[0].fix, 'new'); adds(same); });
+    }
+    {
+      const html = pageOf(first, '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off', second);
+      const r = rebuildPage(html, page);
+      ok('a line that cannot be read is never taken for an earlier copy: it is kept as a note', () => { assert.deepEqual(r.unreadable, [lineOf(html, 'cut off')]); assert.ok(r.html.includes('UNREADABLE LINE KEPT')); assert.ok(r.html.includes('cut off')); assert.deepEqual(r.superseded, [lineOf(html, 'first wording')]); assert.equal(r.entries, 1); adds(r); });
+      // The page reads a date with a space around it; the script does not. Such a line must be reported, not kept unseen.
+      const spaced = pageOf('{"date":" 2026-12-01","ticket":"ACME-1","title":"spaced date"}', second);
+      const rs = rebuildPage(spaced, page);
+      ok('a line whose date the script cannot read is reported and kept as a note, not left as an entry', () => { assert.deepEqual(rs.unreadable, [lineOf(spaced, 'spaced date')]); assert.equal(rs.entries, 1); adds(rs); });
+    }
+
+    // Made up, and in no provider's key format: a push with a key-shaped text in it is refused by the host.
+    const key = 'q7Lw2TnYp4Rk8Vd51Hb9aQmZx';
+    const leaked = raw({ date: day, ticket: 'ACME-7', title: 'Payments', problem: `Calls failed with API_KEY=${key} set`, fix: 'x'.repeat(1500) });
+    {
+      const html = pageOf(other, leaked);
+      const r = rebuildPage(html, page);
+      ok('a secret in a line posted by an earlier version is hidden when the page is rebuilt', () => { assert.ok(!r.html.includes(key)); assert.ok(r.html.includes('[redacted]')); });
+      ok('the line is reported as redacted, and as shortened only for the text that was cut', () => { assert.deepEqual(r.redacted, [lineOf(html, 'Payments')]); assert.deepEqual(r.changed, [lineOf(html, 'Payments')]); adds(r); });
+      const plain = rebuildPage(pageOf(other, raw({ date: day, ticket: 'ACME-8', title: 'Long', fix: 'y'.repeat(1500) })), page);
+      ok('a long line with no secret is not reported as redacted', () => { assert.deepEqual(plain.redacted, []); assert.equal(plain.changed.length, 1); });
+      const hidden = rebuildPage(pageOf(raw({ date: day, ticket: 'ACME-9', title: 'Short', problem: `API_KEY=${key}` })), page);
+      ok('a redacted line that was not cut is not reported as shortened', () => { assert.equal(hidden.redacted.length, 1); assert.deepEqual(hidden.changed, []); });
+      const sd = path.join(tmp, 'page-redact'); fs.mkdirSync(sd);
+      const sp = work(sd, 'standup-page');
+      // A standup prints the title and the fix of an entry, so the secret stands in the fix here.
+      fs.writeFileSync(sp, pageOf(other, raw({ date: day, ticket: 'ACME-10', title: 'Vault', fix: `Set API_KEY=${key} in the vault` })));
+      const out = node(['--standup', sp, '--data-dir', sd, '--date', '2026-12-02']);
+      ok('and it is hidden when a standup reads the page', () => { assert.ok(!out.includes(key)); assert.equal(JSON.parse(out).entries.length, 2); assert.equal(JSON.parse(out).entries[1].fix, 'Set API_KEY=[redacted] in the vault'); });
+      const oldFile = work(sd, 'page-old'), newFile = work(sd, 'page-new');
+      fs.writeFileSync(oldFile, pageOf(first, leaked, second));
+      const c = JSON.parse(node(['--data-dir', sd, '--rebuild-page', oldFile, '--out', newFile]));
+      ok('the command reports the lines it took out and the lines it redacted, and the numbers add up', () => { assert.equal(c.supersededLines.length, 1); assert.equal(c.redactedLines.length, 1); assert.equal(c.entries, 2); assert.equal(c.entries + c.unreadableLines.length + c.supersededLines.length, c.linesIn); assert.ok(!fs.readFileSync(newFile, 'utf8').includes(key)); assert.ok(!fs.readFileSync(newFile, 'utf8').includes('first wording')); });
+      fs.writeFileSync(oldFile, fs.readFileSync(newFile, 'utf8'));
+      const v = JSON.parse(node(['--data-dir', sd, '--rebuild-page', oldFile, '--out', newFile]));
+      ok('run again on the page it built, the command reports nothing taken out and nothing redacted', () => { assert.deepEqual(v.supersededLines, []); assert.deepEqual(v.redactedLines, []); assert.deepEqual(v.changedLines, []); assert.equal(v.entries, c.entries); });
+    }
+    {
+      // A line that cannot be read is kept as a note, in the HTML every viewer gets. It can hold what an entry can.
+      const html = pageOf(other, `{"date":"2026-12-01","ticket":"ACME-3","title":"cut off","problem":"API_KEY=${key} was`);
+      const r = rebuildPage(html, page);
+      ok('a secret in a line that cannot be read is hidden in the note that keeps it', () => { assert.ok(!r.html.includes(key)); assert.ok(r.html.includes('UNREADABLE LINE KEPT')); assert.ok(r.html.includes('cut off')); });
+      ok('and the line is reported as unreadable and as redacted', () => { assert.deepEqual(r.unreadable, [lineOf(html, 'cut off')]); assert.deepEqual(r.redacted, [lineOf(html, 'cut off')]); adds(r); });
+      const again = rebuildPage(r.html, page);
+      ok('the note is the same after a second rebuild, and nothing is reported', () => { assert.equal(again.html, r.html); assert.deepEqual(again.redacted, []); assert.equal(again.notes, 1); });
+      const noted = pageOf(other, `# UNREADABLE LINE KEPT FROM THE OLD PAGE: {"title":"kept by 1.2.1","fix":"password: ${key}`);
+      const rn = rebuildPage(noted, page);
+      ok('a note that an earlier version kept is redacted too, and reported', () => { assert.ok(!rn.html.includes(key)); assert.ok(rn.html.includes('kept by 1.2.1')); assert.deepEqual(rn.redacted, [lineOf(noted, 'kept by 1.2.1')]); assert.equal(rn.notes, 1); adds(rn); });
+      // The line is JSON text: a quote is written \" and a line break \n. The rules read it as it would be shown.
+      for (const [name, text] of [['a quoted value', `"fix":"password: \\"${key}\\" in the vault`], ['a quoted value after =', `"fix":"DB_PASSWORD=\\"${key}\\"`], ['an escaped character before the value', `"fix":"token\\u003d${key}`], ['a value after an escaped line break', `"fix":"first line\\nAPI_KEY=${key}`]]) {
+        const esc = rebuildPage(pageOf(other, `{"date":"2026-12-01","ticket":"ACME-4","title":"escaped",${text}`), page);
+        ok(`in a line that cannot be read, ${name} is hidden`, () => { assert.ok(!esc.html.includes(key), text); assert.equal(esc.redacted.length, 1); assert.equal(rebuildPage(esc.html, page).html, esc.html); });
+      }
+      const breaks = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"two\\u000alines \\u2028 and \\"quotes\\" and \\u003c/script\\u003e and #APPEND-NEW-\\u0045NTRIES-ABOVE'), page);
+      ok('escapes in a line that cannot be read never break the note into two lines, close the block or make a second marker', () => { assert.equal(entriesOf(breaks.html).length, 1); assert.equal(breaks.html.split(marker).length - 1, 1); assert.equal(breaks.html.split('</script>').length, page.split('</script>').length); assert.deepEqual(breaks.redacted, []); const again = rebuildPage(breaks.html, page); assert.equal(again.notes, 1); assert.equal(again.entries, 1); assert.equal(again.html, breaks.html); });
+      const plainNote = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"just cut off'), page);
+      ok('a line that cannot be read and holds no secret is not reported as redacted', () => assert.deepEqual(plainNote.redacted, []));
+    }
+    {
+      // Two entries with no ticket whose titles differ only by a secret have one title once it is hidden.
+      const html = pageOf(raw({ date: day, ticket: '', title: `Rotate API_KEY=${key}`, fix: 'earlier' }), raw({ date: day, ticket: '', title: 'Rotate API_KEY=m2Nm3Po4Rq5Ts6Vu7Xw8yZz99', fix: 'later' }));
+      const r = rebuildPage(html, page);
+      ok('two titles that differ only by a secret become one entry, and the line that went is reported', () => { assert.equal(r.entries, 1); assert.deepEqual(r.superseded, [lineOf(html, 'earlier')]); assert.deepEqual(r.redacted, [lineOf(html, 'later')]); assert.equal(entriesOf(r.html)[0].fix, 'later'); adds(r); });
+    }
+    {
+      // Every text of the redaction corpus as a page line: in a field, and as the title of an entry with no ticket.
+      const lines = [];
+      texts.forEach((t, i) => { lines.push(raw({ date: day, ticket: `C-${i}`, title: `Corpus ${i}`, problem: t, why: t })); lines.push(raw({ date: day, ticket: '', title: t })); lines.push('{"cut off": ' + raw(t)); });
+      const r = rebuildPage(pageOf(...lines), page);
+      ok('every line of a rebuilt page is one the page shows: none is hidden behind a later one', () => { const keys = entriesOf(r.html).map(shown); assert.equal(new Set(keys).size, keys.length); assert.equal(keys.length, r.entries); adds(r); });
+      const again = rebuildPage(r.html, page);
+      ok('rebuilding a rebuilt page takes nothing out, redacts nothing and changes no text, for every text of the corpus', () => { assert.deepEqual(again.superseded, []); assert.deepEqual(again.redacted, []); assert.deepEqual(again.changed, []); assert.equal(again.entries, r.entries); assert.equal(again.html, r.html); });
+    }
+    {
+      const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+      ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
+      ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
+      ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
+      ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
+    }
   }
 
   console.log(`\n${passed} checks passed`);
