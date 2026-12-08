@@ -13,13 +13,13 @@
  *                   [--root DIR] [--pattern REGEX] [--no-git]
  *   node digest.mjs --inspect [--date ...]          field names only, no content
  *   node digest.mjs --data-dir DIR --set key=value
- *   node digest.mjs --data-dir DIR --format-entries DIR/FILE   print page-safe lines for approved entries
- *   node digest.mjs --data-dir DIR --queue-entries FILE
+ *   node digest.mjs --data-dir DIR --format-entries DIR/approved-RUN.json   print page-safe lines for approved entries
+ *   node digest.mjs --data-dir DIR --queue-entries DIR/approved-RUN.json
  *   node digest.mjs --data-dir DIR --format-pending
- *   node digest.mjs --data-dir DIR --queue-drop DIR/FILE   remove the queued entries in FILE, as they were shown
+ *   node digest.mjs --data-dir DIR --queue-drop DIR/queue-done-RUN.json   remove the queued entries in the file, as they were shown
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
- *   node digest.mjs --data-dir DIR --rebuild-page DIR/PAGE.html --out DIR/NEW.html
+ *   node digest.mjs --data-dir DIR --rebuild-page DIR/page-old-RUN.html --out DIR/page-new-RUN.html
  *   node digest.mjs --data-dir DIR --run-id         an id for the working files of one run
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft-RUN.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...]
@@ -100,13 +100,16 @@ function printHelp() {
     '  --set key=value                     save a config value and exit',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
-    '                                      FILE, PAGE and NEW (below) must be files directly in --data-dir',
+    '                                      FILE, PAGE and NEW (below) must be files directly in --data-dir, named for their run:',
+    '                                      approved-RUN.json for the two above, queue-done-RUN.json, declaration-RUN.json,',
+    '                                      page-old-RUN.html and page-new-RUN.html, with the RUN that --run-id printed',
     '  --format-pending                    print one page-safe line per queued entry and exit',
     '  --queue-drop FILE                   remove from the queue the entries in FILE, exactly as they were queued, and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
     '  --run-id                            print an id for the working files of one run and exit: note-draft-RUN.txt,',
-    '                                      standup-page-RUN.html, standup-aliases-RUN.json, standup-project-RUN.txt',
+    '                                      standup-page-RUN.html, standup-aliases-RUN.json, standup-project-RUN.txt,',
+    '                                      and the files of an end-of-day run named above',
     '  --add-note FILE                     save the text in FILE, which must be note-draft-RUN.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
@@ -238,12 +241,22 @@ function dataFile(dataDir, file, flag, write = false) {
 
 /* ---------------------------------------------------------------- working files */
 
-// A note's draft, and a standup's page, settings and project name, are written by Claude's file tool before the
-// script reads them. Two windows can run at the same moment, and with one name for all of them a run could read
-// what another wrote. So each run asks for an id first and names its files with it: <kind>-<run><ext>.
+// A note's draft, a standup's page, settings and project name, and the approved entries, page copies and
+// declaration of an end-of-day run are written by Claude's file tool before the script reads them. Two windows
+// can run at the same moment, and with one name for all of them a run could read what another wrote. So each
+// run asks for an id first and names its files with it: <kind>-<run><ext>.
 const WORK = {
   id: /^[0-9a-f]{12}$/,
-  kinds: { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt' },
+  kinds: {
+    'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt',
+    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html',
+  },
+  // The names these files had before: one for every run, or with six characters that Claude picked.
+  old: [
+    /^(note-draft\.txt|standup-page\.html|standup-aliases\.json|standup-project\.txt|page-old\.html|page-new\.html)$/,
+    /^approved-\d{4}-\d\d-\d\d-[a-z0-9]{6}\.json$/,
+    /^(queue-done|declaration)-[a-z0-9]{6}\.json$/,
+  ],
   staleMs: 24 * 60 * 60 * 1000,
 };
 const newRunId = () => randomBytes(6).toString('hex');
@@ -261,14 +274,15 @@ function workIdIn(name, kind) {
 function workFileId(file, kind, flag, run) {
   const id = workIdIn(path.basename(String(file)), kind);
   if (id === null || !WORK.id.test(id)) fail(`${flag}: the file must be named ${kind}-<run>${WORK.kinds[kind]}, with the <run> that --run-id printed for this run. Nothing was read.`);
-  if (run !== undefined && id !== run) fail(`${flag}: the file is not of the same run as the page. Every working file of one run carries the same <run>. Nothing was read.`);
+  if (run !== undefined && id !== run) fail(`${flag}: the file is not of the same run as the page. Every working file of one run carries the same <run>. Nothing was read or written.`);
   return id;
 }
 
 /**
  * A run that was killed leaves its working files behind, and a note's draft holds the text before redaction.
- * A run lasts seconds, so a working file a day old belongs to no run: it is removed, under its run's name or
- * the name every run shared before. Nothing else in the folder is touched.
+ * A working file is read moments after it is written, so one a day old belongs to no run: it is removed, under
+ * its run's name or a name these files had before. Nothing reads a leftover: entries that could not be posted
+ * are in the queue. Nothing else in the folder is touched.
  */
 function sweepWorkFiles(dataDir) {
   if (!dataDir) return;
@@ -277,7 +291,7 @@ function sweepWorkFiles(dataDir) {
   const now = Date.now();
   for (const d of items) {
     if (!d.isFile()) continue;                                    // a link or a folder is never a working file
-    const mine = Object.entries(WORK.kinds).some(([kind, ext]) => d.name === kind + ext || WORK.id.test(workIdIn(d.name, kind) ?? ''));
+    const mine = WORK.old.some((re) => re.test(d.name)) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
     if (!mine) continue;
     const full = path.join(dataDir, d.name);
     try { if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) fs.rmSync(full); } catch { /* another run removed it */ }
@@ -2029,6 +2043,8 @@ async function main() {
     if (!args.out) fail('--rebuild-page needs --out FILE');
     const from = dataFile(args.dataDir, args.rebuildPage, '--rebuild-page');
     const to = dataFile(args.dataDir, args.out, '--out', true);
+    // The copy of the page and the page built from it are one run's files: never another window's.
+    workFileId(to, 'page-new', '--out', workFileId(from, 'page-old', '--rebuild-page'));
     // The new page is written only as an .html file, so it can never take the place of the settings, the queue or the notes.
     if (!/\.html?$/i.test(to)) fail('--out must name an .html file in the data folder');
     if (to === from) fail('--out must be a different file from the page being rebuilt');
@@ -2041,6 +2057,7 @@ async function main() {
   }
   if (args.settingsRule) {
     const file = dataFile(args.dataDir, args.settingsRule, '--settings-rule');
+    workFileId(file, 'declaration', '--settings-rule');
     let declaration;
     try { declaration = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { fail(`${args.settingsRule} is not valid JSON. It must hold the page's declaration, copied unchanged.`); }
     process.stdout.write(JSON.stringify(settingsRule(declaration), null, 2) + '\n');
@@ -2053,7 +2070,9 @@ async function main() {
     return;
   }
   if (args.formatEntries) {
-    const entries = readEntriesFile(dataFile(args.dataDir, args.formatEntries, '--format-entries'), true);
+    const file = dataFile(args.dataDir, args.formatEntries, '--format-entries');
+    workFileId(file, 'approved', '--format-entries');
+    const entries = readEntriesFile(file, true);
     process.stdout.write(entries.map(pageLine).join('\n') + '\n');
     // Said apart from the lines, which go onto the page as they are, and without the text that was hidden.
     for (const r of entries.redacted) process.stderr.write(`shiplog: redaction changed entry ${r.entry} (${r.fields.join(', ')}). Show the user that line as printed and wait for a yes before posting it.\n`);
@@ -2118,7 +2137,9 @@ async function main() {
     return;
   }
   if (args.queueDrop) {
-    const r = dropQueued(args.dataDir, readEntriesFile(dataFile(args.dataDir, args.queueDrop, '--queue-drop')));
+    const file = dataFile(args.dataDir, args.queueDrop, '--queue-drop');
+    workFileId(file, 'queue-done', '--queue-drop');
+    const r = dropQueued(args.dataDir, readEntriesFile(file));
     const out = { ok: true, dropped: r.dropped, pendingCount: r.count };
     if (r.aside) out.unreadableQueueLines = r.aside;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
@@ -2126,11 +2147,17 @@ async function main() {
   }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
+    // The file is checked before anything is saved or cleared, so that a refused name changes nothing.
+    let queueFile;
+    if (args.queueEntries) {
+      queueFile = dataFile(args.dataDir, args.queueEntries, '--queue-entries');
+      workFileId(queueFile, 'approved', '--queue-entries');
+    }
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
     let aside = 0, redacted = [];
     if (args.queueClear) { aside += clearQueue(args.dataDir); queued = 0; }
     if (args.queueEntries) {
-      const entries = readEntriesFile(dataFile(args.dataDir, args.queueEntries, '--queue-entries'), true);
+      const entries = readEntriesFile(queueFile, true);
       const r = queueEntries(args.dataDir, entries); queued = r.count; aside += r.aside; redacted = entries.redacted;
     }
     const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
