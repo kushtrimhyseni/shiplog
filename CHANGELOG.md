@@ -36,9 +36,9 @@ Fixed, from a security audit:
 - `/shiplog:today` shows queued entries in full (title, problem, fix and
   why) before you approve them. It showed the date, ticket, project and title
   only, so the rest was posted unseen.
-- A note has the same id when it is saved and when it is listed. A note cut
-  at 500 characters could get two, so clearing "the notes you were shown"
-  could leave it behind. A note of several lines is now joined into one line
+- A note has the same id when it is saved and when it is listed. The two
+  differed when the cut at 500 characters landed after a space. A note of
+  several lines is now joined into one line
   before it is redacted, as it is when it is read back: text on the line
   after a passphrase is hidden up to the next full stop, comma or semicolon,
   and `/shiplog:note` tells you when redaction changed a note.
