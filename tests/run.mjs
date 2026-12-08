@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage } from '../scripts/digest.mjs';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -1587,7 +1587,7 @@ try {
     const outsidePage = path.join(tmp, 'sec-page.html');
     fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
-    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page']) {
+    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--settings-rule']) {
       const isPage = flag === '--standup' || flag === '--rebuild-page';
       const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
       const elsewhere = isPage ? outsidePage : outsideEntries;
@@ -1647,6 +1647,96 @@ try {
   }
 
   /* ============================================================ ticket ids and branch names */
+  section('who may read and change the page\'s settings');
+  {
+    const LEVELS = ['view', 'interact', 'admin', 'owner', 'self'];
+    const rank = (l) => LEVELS.indexOf(l);
+    const decl = (...rules) => ({ capabilities: { db: { rules } }, version: 'v1', read: 'users' });
+    const doc = (read, write) => { const r = { path: 'config/settings' }; if (read) r.read = read; if (write) r.write = write; return r; };
+    ok('a stricter read rule is kept when the write rule is tightened', () => {
+      const r = settingsRule(decl(doc('owner', 'interact')));
+      assert.equal(r.action, 'tighten'); assert.deepEqual(r.was, { read: 'owner', write: 'interact' }); assert.deepEqual(r.now, { read: 'owner', write: 'owner' });
+      assert.deepEqual(r.rules, [doc('owner', 'owner')]);
+    });
+    ok('a read level that comes from a rule above is written into the new rule', () => {
+      const fromConfig = settingsRule(decl({ path: 'config', read: 'admin', write: 'admin' }));
+      assert.deepEqual(fromConfig.rules, [{ path: 'config', read: 'admin', write: 'admin' }, doc('admin', 'owner')]);
+      const fromAll = settingsRule(decl({ path: '', read: 'interact', write: 'interact' }));
+      assert.deepEqual(fromAll.rules, [{ path: '', read: 'interact', write: 'interact' }, doc('interact', 'owner')]);
+      // A rule for the settings that names only one level, as the database allows: the other comes from above.
+      const partial = settingsRule(decl(doc(null, 'admin'), { path: '', read: 'admin', write: 'admin' }));
+      assert.deepEqual(partial.rules, [doc('admin', 'owner'), { path: '', read: 'admin', write: 'admin' }]);
+    });
+    ok('rules that already let only the owner write are left alone, whoever may read', () => {
+      for (const read of LEVELS.slice(0, 4)) assert.deepEqual(settingsRule(decl(doc(read, 'owner'))), { action: 'none', was: { read, write: 'owner' } });
+      assert.equal(settingsRule(decl({ path: '', read: 'view', write: 'owner' })).action, 'none');
+      // As declared on a real page: the nearest rule that names a level decides it, in whatever order they are listed.
+      assert.deepEqual(settingsRule(decl(doc(null, 'owner'), { path: 'config', read: 'interact', write: 'admin' }, { path: '', read: 'admin', write: 'admin' })), { action: 'none', was: { read: 'interact', write: 'owner' } });
+    });
+    ok('a write level nobody holds is stricter than the owner\'s, and is not lowered to it', () => assert.equal(settingsRule(decl(doc('self', 'self'))).action, 'none'));
+    ok('a database with no rules gets the rule a new page gets: all read, the owner writes', () => {
+      for (const d of [{ capabilities: { db: {} } }, decl(), { db: { rules: [] } }]) assert.deepEqual(settingsRule(d).rules, [doc('view', 'owner')]);
+    });
+    ok('rules that are not understood are left alone', () => {
+      const odd = [
+        decl(doc('view', 'editor')), decl({ path: 'config/{self}', read: 'view', write: 'interact' }), decl({ path: '{self}/settings', write: 'interact' }),
+        decl({ path: '{any}', read: 'view', write: 'interact' }), decl({ path: '/config/settings', read: 'owner', write: 'owner' }), decl({ path: 'Config', read: 'owner', write: 'owner' }),
+        decl({ path: 'config/', read: 'owner', write: 'owner' }), decl(doc('view', 'interact'), doc('owner', 'owner')), decl({ read: 'view' }), decl('config/settings'),
+        { capabilities: { db: { rules: 'none' } } }, { capabilities: {} }, {}, null, [], 'db', decl(doc('self', 'interact')),
+        // Patterns of a kind the database may come to have, and other spellings of the three paths.
+        decl({ path: 'config/*', read: 'owner', write: 'owner' }), decl({ path: '*', read: 'owner', write: 'owner' }), decl({ path: 'config/**', read: 'owner', write: 'owner' }),
+        decl({ path: '**/settings', read: 'owner', write: 'owner' }), decl({ path: 'config//settings', read: 'owner', write: 'owner' }), decl({ path: 'config/Settings', read: 'owner', write: 'owner' }),
+        decl({ path: '/', read: 'owner', write: 'owner' }), decl({ path: 'config/set.tings', read: 'owner', write: 'owner' }), decl({ path: 'con fig', read: 'owner', write: 'owner' }),
+        // A path the database might read as one of the three: nothing is tidied, so each of these is refused.
+        decl({ path: 'notes/../config/settings', read: 'owner', write: 'owner' }), decl({ path: './config/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings/', read: 'owner', write: 'owner' }),
+        decl({ path: ' config/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings ', read: 'owner', write: 'owner' }), decl({ path: 'config /settings', read: 'owner', write: 'owner' }),
+        decl({ path: '/notes', read: 'view', write: 'interact' }), decl({ path: 'notes/', read: 'view', write: 'interact' }), decl({ path: 'notes//x', read: 'view', write: 'interact' }),
+        decl({ path: 'cоnfig/settings', read: 'owner', write: 'owner' }), decl({ path: 'config​/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings/{self}', read: 'owner', write: 'owner' }),
+        decl({ path: 'notes/*', read: 'view', write: 'interact' }), decl({ path: 'CONFIG/SETTINGS', read: 'owner', write: 'owner' })
+      ];
+      for (const d of odd) { const r = settingsRule(d); assert.equal(r.action, 'unknown', JSON.stringify(d)); assert.ok(r.reason); assert.equal(r.rules, undefined); }
+    });
+    ok('a reason never repeats the text of a rule, which others may have written', () => {
+      const text = 'my-secret-value-123';
+      for (const d of [decl({ path: text + '/*', write: 'interact' }), decl({ path: '{' + text + '}', write: 'interact' }), decl(doc('view', text)), decl(doc(text, 'owner'))]) {
+        const r = settingsRule(d);
+        assert.equal(r.action, 'unknown'); assert.ok(!JSON.stringify(r).includes('my-secret'), r.reason);
+      }
+    });
+    ok('rules for other documents come back as they were, in the same order', () => {
+      const others = [{ path: 'notes', read: 'view', write: 'interact' }, { path: 'votes/{self}', write: 'interact' }, { path: 'votes', read: 'view', write: 'owner' }, { path: 'config/settings/history', read: 'view', write: 'interact' }, { path: 'data/users/{self}', read: 'self', write: 'self' }];
+      const given = decl(...others), before = JSON.stringify(given);
+      const r = settingsRule(given);
+      assert.deepEqual(r.rules, [...others, doc('view', 'owner')]);
+      assert.equal(JSON.stringify(given), before, 'the declaration was changed in place');
+    });
+    ok('whatever the rules, reading is never widened, and the answer needs no second change', () => {
+      const some = [undefined, ...LEVELS];
+      let tightened = 0;
+      for (const r0 of some) for (const w0 of some) for (const r1 of some) for (const w1 of some) for (const r2 of some) for (const w2 of some) {
+        const rules = [];
+        for (const [p, read, write] of [['config/settings', r0, w0], ['config', r1, w1], ['', r2, w2]]) { if (read === undefined && write === undefined) continue; const rule = { path: p }; if (read) rule.read = read; if (write) rule.write = write; rules.push(rule); }
+        const a = settingsRule(decl(...rules));
+        const read = r0 ?? r1 ?? r2 ?? 'view', write = w0 ?? w1 ?? w2 ?? 'interact';
+        if (a.action === 'unknown') { assert.ok(read === 'self' && rank(write) < rank('owner'), JSON.stringify(rules)); continue; }
+        assert.deepEqual(a.was, { read, write });
+        if (a.action === 'none') { assert.ok(rank(write) >= rank('owner')); continue; }
+        tightened++;
+        assert.deepEqual(a.now, { read, write: 'owner' });
+        assert.deepEqual(a.rules.filter((x) => x.path !== 'config/settings'), rules.filter((x) => x.path !== 'config/settings'));
+        assert.deepEqual(settingsRule(decl(...a.rules)), { action: 'none', was: { read, write: 'owner' } });
+      }
+      assert.ok(tightened > 1000);
+    });
+    const sdir = path.join(tmp, 'settings-rule');
+    fs.mkdirSync(sdir);
+    const dfile = path.join(sdir, 'declaration-ab12cd.json');
+    fs.writeFileSync(dfile, JSON.stringify({ db: { rules: [doc('admin', 'interact')] } }));
+    ok('--settings-rule prints the answer for a declaration saved in the data folder', () => assert.deepEqual(JSON.parse(node(['--data-dir', sdir, '--settings-rule', dfile])), { action: 'tighten', was: { read: 'admin', write: 'interact' }, now: { read: 'admin', write: 'owner' }, rules: [doc('admin', 'owner')] }));
+    fs.writeFileSync(dfile, 'my-secret-value-123 {');
+    ok('--settings-rule refuses a file that is not JSON, and prints nothing of it', () => { let err = null; try { node(['--data-dir', sdir, '--settings-rule', dfile]); } catch (e) { err = String(e.stderr); } assert.ok(err && err.includes('not valid JSON') && !err.includes('my-secret')); });
+  }
+
   section('the skills and the script agree');
   {
     const parser = fs.readFileSync(script, 'utf8');
@@ -1664,8 +1754,18 @@ try {
     // The page's settings: only the owner may write them, and nothing but the database is asked for.
     const settingsStep = today.slice(today.indexOf('### Page settings'), today.indexOf('## 6. Report'));
     const blocks = [...settingsStep.matchAll(/```json\s*([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
-    ok('the page declares only its database, which only the owner can write', () => assert.deepEqual(blocks[1], { db: { rules: [{ path: '', read: 'view', write: 'owner' }] } }));
-    ok('a page that already declares its database gets its rules for the settings checked, and only that rule put right', () => { assert.deepEqual(blocks[0], { path: 'config/settings', read: 'view', write: 'owner' }); assert.match(settingsStep, /`config\/settings`, else `config`, else `""`/); assert.match(settingsStep, /leave every other rule as\s+it is/); assert.ok(!/declares `db`, change nothing and go on/.test(settingsStep)); });
+    ok('the page declares only its database, which only the owner can write', () => assert.deepEqual(blocks, [{ db: { rules: [{ path: '', read: 'view', write: 'owner' }] } }]));
+    ok('a page that already declares its database has its rules for the settings worked out by the script, never by the skill', () => {
+      assert.match(settingsStep, /--settings-rule "\$\{CLAUDE_PLUGIN_DATA\}\/declaration-<run>\.json"/);
+      assert.match(settingsStep, /never change who may read the settings/);
+      assert.match(settingsStep, /`db\.rules` is the `rules` the script printed, exactly/);
+      assert.match(settingsStep, /never declare a second time/);
+      assert.match(settingsStep, /If the command fails or prints no `action`, change nothing either/);
+      assert.match(settingsStep, /Never work\s+the rules out by hand in its place, and never declare without its answer/);
+      // No rule for the settings is written out in the skill: one written there is put in whatever the page had.
+      assert.ok(!/"path":\s*"config\/settings"/.test(settingsStep));
+      assert.ok(!/declares `db`, change nothing and go on/.test(settingsStep));
+    });
     ok('the settings are turned on only after the post and its tidying, and only on an up-to-date page', () => { const at = today.indexOf('### Page settings'); assert.ok(at > today.indexOf('### Clear the day\'s notes')); assert.ok(at < today.indexOf('## 6. Report')); assert.match(today.slice(at), /`worklog-template` number now equals the bundled one/); });
     ok('the day given to /shiplog:today reaches the command only as today, yesterday or a date', () => assert.match(today, /Pass only `today`, `yesterday` or a date as\s+`YYYY-MM-DD`/));
     // Every git command the script runs is named where the script and the README say what it runs.
