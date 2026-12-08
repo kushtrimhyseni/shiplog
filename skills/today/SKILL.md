@@ -501,6 +501,10 @@ older page has no Settings button: leave it alone until it is updated.
      default names and links.
    - `unknown`: change nothing. Say once that the page's settings rules were
      left as they are, and give the `reason`.
+
+   If the command fails or prints no `action`, change nothing either, and
+   say once that the page's settings rules could not be checked. Never work
+   the rules out by hand in its place, and never declare without its answer.
 3. Otherwise declare it with `declare_capabilities`, passing:
    - `base_version`: the `version` that `read_declaration` returned;
    - `shared_live`: its `read` value, unless that is `owner`, and

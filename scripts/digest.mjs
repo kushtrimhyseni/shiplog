@@ -513,20 +513,30 @@ export function settingsRule(declaration) {
   const rules = caps.db.rules ?? [];
   if (!Array.isArray(rules)) return unknown('The rules of the database are not a list.');
   const at = new Map();
-  for (const r of rules) {
-    if (!isPlainMap(r) || typeof r.path !== 'string') return unknown('A rule has no path.');
-    for (const k of ['read', 'write']) if (r[k] !== undefined && !LEVELS.includes(r[k])) return unknown(`A rule names a level that is not known: ${String(r[k]).slice(0, 20)}.`);
+  // A reason names a rule by its place in the list, never by its text: others may have written the rules.
+  const plain = (s) => /^[A-Za-z0-9_-]+$/.test(s ?? '');
+  const pattern = (s) => /^\{[A-Za-z0-9_-]+\}$/.test(s ?? '');
+  for (const [i, r] of rules.entries()) {
+    const nth = `Rule ${i + 1} of the database`;
+    if (!isPlainMap(r) || typeof r.path !== 'string') return unknown(`${nth} has no path.`);
+    for (const k of ['read', 'write']) if (r[k] !== undefined && !LEVELS.includes(r[k])) return unknown(`${nth} names a level that is not known.`);
     if (SETTINGS_RULE_PATHS.includes(r.path)) {
-      if (at.has(r.path)) return unknown(`Two rules have the path "${r.path}".`);
+      if (at.has(r.path)) return unknown(`${nth} has the same path as a rule before it.`);
       at.set(r.path, r);
       continue;
     }
-    // Any other rule that could reach the settings: one of the three paths spelled another way, or a pattern
-    // such as {self} in the place of "config" or "settings". A longer path, or another collection, cannot.
-    const parts = r.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase().split('/');
-    const first = parts[0], second = parts[1] ?? '';
-    const reaches = parts.length <= 2 && (first === '' || first.includes('{') || (first === 'config' && (parts.length === 1 || second === 'settings' || second.includes('{'))));
-    if (reaches) return unknown(`The rule for "${r.path.slice(0, 60)}" may apply to the settings, and is not one this can work out.`);
+    // Any other rule is passed over only when it plainly cannot reach the settings. Its path is taken as it is
+    // written, with nothing tidied first, since the database may read an odd path in a way this would not:
+    // - another collection: a first part in plain letters that is not "config", then plain parts or {names};
+    // - under "config": plain parts only, and either another document or a path longer than the document's.
+    // Everything else is not understood: an empty part, "..", a space, a letter case or a character this does
+    // not expect, or a pattern of any kind where "config" or "settings" would stand.
+    const parts = r.path.split('/');
+    const [first, second] = parts;
+    const config = plain(first) && first.toLowerCase() === 'config';
+    const elsewhere = plain(first) && !config && parts.slice(1).every((s) => plain(s) || pattern(s));
+    const underConfig = config && parts.length >= 2 && parts.every(plain) && (parts.length > 2 || second.toLowerCase() !== 'settings');
+    if (!(elsewhere || underConfig)) return unknown(`${nth} may apply to the settings, and is not one this can work out.`);
   }
   const level = (k) => { for (const p of SETTINGS_RULE_PATHS) { const v = at.get(p)?.[k]; if (v !== undefined) return v; } return LEVEL_DEFAULT[k]; };
   const rank = (l) => LEVELS.indexOf(l);

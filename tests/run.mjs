@@ -1682,9 +1682,26 @@ try {
         decl(doc('view', 'editor')), decl({ path: 'config/{self}', read: 'view', write: 'interact' }), decl({ path: '{self}/settings', write: 'interact' }),
         decl({ path: '{any}', read: 'view', write: 'interact' }), decl({ path: '/config/settings', read: 'owner', write: 'owner' }), decl({ path: 'Config', read: 'owner', write: 'owner' }),
         decl({ path: 'config/', read: 'owner', write: 'owner' }), decl(doc('view', 'interact'), doc('owner', 'owner')), decl({ read: 'view' }), decl('config/settings'),
-        { capabilities: { db: { rules: 'none' } } }, { capabilities: {} }, {}, null, [], 'db', decl(doc('self', 'interact'))
+        { capabilities: { db: { rules: 'none' } } }, { capabilities: {} }, {}, null, [], 'db', decl(doc('self', 'interact')),
+        // Patterns of a kind the database may come to have, and other spellings of the three paths.
+        decl({ path: 'config/*', read: 'owner', write: 'owner' }), decl({ path: '*', read: 'owner', write: 'owner' }), decl({ path: 'config/**', read: 'owner', write: 'owner' }),
+        decl({ path: '**/settings', read: 'owner', write: 'owner' }), decl({ path: 'config//settings', read: 'owner', write: 'owner' }), decl({ path: 'config/Settings', read: 'owner', write: 'owner' }),
+        decl({ path: '/', read: 'owner', write: 'owner' }), decl({ path: 'config/set.tings', read: 'owner', write: 'owner' }), decl({ path: 'con fig', read: 'owner', write: 'owner' }),
+        // A path the database might read as one of the three: nothing is tidied, so each of these is refused.
+        decl({ path: 'notes/../config/settings', read: 'owner', write: 'owner' }), decl({ path: './config/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings/', read: 'owner', write: 'owner' }),
+        decl({ path: ' config/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings ', read: 'owner', write: 'owner' }), decl({ path: 'config /settings', read: 'owner', write: 'owner' }),
+        decl({ path: '/notes', read: 'view', write: 'interact' }), decl({ path: 'notes/', read: 'view', write: 'interact' }), decl({ path: 'notes//x', read: 'view', write: 'interact' }),
+        decl({ path: 'cоnfig/settings', read: 'owner', write: 'owner' }), decl({ path: 'config​/settings', read: 'owner', write: 'owner' }), decl({ path: 'config/settings/{self}', read: 'owner', write: 'owner' }),
+        decl({ path: 'notes/*', read: 'view', write: 'interact' }), decl({ path: 'CONFIG/SETTINGS', read: 'owner', write: 'owner' })
       ];
       for (const d of odd) { const r = settingsRule(d); assert.equal(r.action, 'unknown', JSON.stringify(d)); assert.ok(r.reason); assert.equal(r.rules, undefined); }
+    });
+    ok('a reason never repeats the text of a rule, which others may have written', () => {
+      const text = 'my-secret-value-123';
+      for (const d of [decl({ path: text + '/*', write: 'interact' }), decl({ path: '{' + text + '}', write: 'interact' }), decl(doc('view', text)), decl(doc(text, 'owner'))]) {
+        const r = settingsRule(d);
+        assert.equal(r.action, 'unknown'); assert.ok(!JSON.stringify(r).includes('my-secret'), r.reason);
+      }
     });
     ok('rules for other documents come back as they were, in the same order', () => {
       const others = [{ path: 'notes', read: 'view', write: 'interact' }, { path: 'votes/{self}', write: 'interact' }, { path: 'votes', read: 'view', write: 'owner' }, { path: 'config/settings/history', read: 'view', write: 'interact' }, { path: 'data/users/{self}', read: 'self', write: 'self' }];
@@ -1743,6 +1760,8 @@ try {
       assert.match(settingsStep, /never change who may read the settings/);
       assert.match(settingsStep, /`db\.rules` is the `rules` the script printed, exactly/);
       assert.match(settingsStep, /never declare a second time/);
+      assert.match(settingsStep, /If the command fails or prints no `action`, change nothing either/);
+      assert.match(settingsStep, /Never work\s+the rules out by hand in its place, and never declare without its answer/);
       // No rule for the settings is written out in the skill: one written there is put in whatever the page had.
       assert.ok(!/"path":\s*"config\/settings"/.test(settingsStep));
       assert.ok(!/declares `db`, change nothing and go on/.test(settingsStep));

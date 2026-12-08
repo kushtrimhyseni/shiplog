@@ -10,19 +10,22 @@ that version changes, so you can read what changed here, and in the code
 Fixed, from a security audit:
 
 - `/shiplog:today` no longer changes who can read a page's settings. Since
-  1.2.0, a Work Log whose database had its own rule for `config/settings` got
-  that rule replaced by "everyone the page is shared with reads, the owner
-  writes" on the next post, and you were told afterwards. A rule that kept
-  the settings (tracker addresses, project names) from viewers was undone
-  that way. Now only the write level is changed, to the owner, when others
-  could write; the read level stays as it was, and you are told what changed.
-  The rules are worked out by the script, not by Claude, and rules it does
-  not understand are left alone.
+  1.2.0, on a Work Log whose database already had rules of its own, the next
+  post put in the rule "everyone the page is shared with reads
+  `config/settings`, the owner writes", and you were told afterwards. Any
+  rule that kept the settings (tracker addresses, project names) from
+  viewers was overridden that way: one for `config/settings` itself, and
+  equally one for `config` or for the whole database. Now only the write
+  level is changed, to the owner, when others could write; the read level
+  stays as it was, and you are told what changed. The rules are worked out
+  by the script, not by Claude, and rules it does not understand are left
+  alone.
 
-  **If your Work Log had a stricter read rule on `config/settings` before
-  1.2.0 or 1.2.1 posted to it, that rule is gone and this release cannot put
-  it back.** Nothing records what it was. Check the page's database rules,
-  and set the rule again if you need it.
+  **If your Work Log kept its settings from viewers before 1.2.0 or 1.2.1
+  posted to it, they can read them now, and this release cannot put that
+  back.** Nothing records what the rules were. Look at the page's database
+  rules for a rule on `config/settings` with `read: view` and `write: owner`
+  that you did not write, and set the read level you want.
 
 ## 1.2.1
 
