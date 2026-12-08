@@ -469,25 +469,38 @@ older page has no Settings button: leave it alone until it is updated.
 1. Read the artifact's declaration with the `read_declaration` tool of the
    claude-artifacts server. If the tool is listed but not loaded, load it
    first.
-2. If it declares `db`, check who may read and write `config/settings`, the
-   document the settings are kept in. Of its rules (`db.rules`), take the one
-   whose `path` is `config/settings`, else `config`, else `""`. A level that
-   rule leaves out comes from the next one in that order; with none at all,
-   `read` is `view` and `write` is `interact`. If that gives `read: "view"`
-   and `write: "owner"`, change nothing, skip steps 3 and 4 and go on. Otherwise
-   declare with `declare_capabilities` as in step 3, but with `capabilities`
-   unchanged except in `db.rules`: put in this rule, in place of any rule
-   whose `path` is already `config/settings`, and leave every other rule as
-   it is:
+2. If it declares `db`, the page already has rules for who may read and
+   write `config/settings`, the document the settings are kept in. Never work
+   those rules out yourself, and never change who may read the settings: a
+   stricter rule is the owner's choice. The script decides. Save the
+   `capabilities` that `read_declaration` returned, unchanged and as JSON,
+   with your file-writing tool to
+   `${CLAUDE_PLUGIN_DATA}/declaration-<run>.json`, with the `<run>` of this
+   run (six random lowercase letters and digits, picked once, if this run
+   has none yet). Copy it exactly:
+   never retype or reword a path or a level. Then run:
 
-   ```json
-   { "path": "config/settings", "read": "view", "write": "owner" }
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --settings-rule "${CLAUDE_PLUGIN_DATA}/declaration-<run>.json"
    ```
 
-   Then tell the user once, in one line, what `config/settings` allowed
-   before (who could read, who could write) and that now everyone the page
-   is shared with can read the settings and only the owner can change them.
-   Skip steps 3 and 4.
+   Delete `declaration-<run>.json` when this step is over, whatever the
+   answer. Then act on `action`, and skip steps 3 and 4:
+
+   - `none`: change nothing and say nothing.
+   - `tighten`: others than the owner could change the settings. Declare with
+     `declare_capabilities` as in step 3, but with `capabilities` unchanged
+     except that `db.rules` is the `rules` the script printed, exactly. Then
+     read the declaration again, save it and run the command again: it must
+     answer `none`, with the same `was.read` as the first answer. If it does
+     not, say so and stop this step: never declare a second time. Tell the
+     user once, in one line, who could change the settings before
+     (`was.write`), that only the owner can now, and that who can read them
+     (`was.read`) is unchanged. When `was.read` is not `view`, add that
+     people the page is shared with below that level see the page with its
+     default names and links.
+   - `unknown`: change nothing. Say once that the page's settings rules were
+     left as they are, and give the `reason`.
 3. Otherwise declare it with `declare_capabilities`, passing:
    - `base_version`: the `version` that `read_declaration` returned;
    - `shared_live`: its `read` value, unless that is `owner`, and

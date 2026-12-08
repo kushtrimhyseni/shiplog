@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 7 December 2026 (version 1.2.1)
+Last updated: 8 December 2026 (version 1.2.2)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -90,7 +90,10 @@ agreement with Anthropic, not by this policy.
   your Work Log page and of its settings, which the command deletes when it
   is done. While a run is in
   progress there is also a working file holding the day's approved entries;
-  the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind. All of
+  the command deletes it when it has posted or queued the entries, and a run that stops early can leave them behind.
+  When a run checks who may change the page's settings, there is for that
+  moment a copy of what the page declares (its capabilities and database
+  rules), deleted when the check is done. All of
   these are in the plugin's data folder under `~/.claude/plugins/data/`. On
   macOS and Linux the plugin makes that folder, and the files it writes there,
   readable by your user account only. It does so each time one of its commands
@@ -105,7 +108,10 @@ agreement with Anthropic, not by this policy.
   `recordSessionTime`.
 - **In the Work Log artifact's database:** the settings you save on the page:
   ticket link addresses, project names and the date format. Whoever the page
-  is shared with can read them; only you can change them. They stay until you
+  is shared with can read them; only you can change them. A stricter rule of
+  your own for who reads them is kept: the plugin never changes who can read
+  the settings, and only ever narrows who can change them, to you. (Versions
+  1.2.0 and 1.2.1 replaced such a rule; see the changelog.) They stay until you
   change them or delete the artifact.
 - **In your browser:** the range and figure you last picked on the page, for
   that browser only.

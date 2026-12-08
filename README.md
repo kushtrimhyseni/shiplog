@@ -139,6 +139,9 @@ page's settings (below).
 
 The owner of a Work Log sees a Settings button on the page. Everyone the page
 is shared with sees the settings take effect; only the owner can change them.
+If you gave the page's database a stricter rule for who reads
+`config/settings`, shiplog keeps it, and people below that level see the page
+with its default names and links.
 
 - **Ticket links.** Give the letters your ticket ids start with and your
   tracker's address with `{ticket}` where the id goes, such as

@@ -78,6 +78,7 @@ function parseArgs(argv) {
     else if (a === '--project-file') out.projectFile = next();
     else if (a === '--since') out.since = next();
     else if (a === '--aliases') out.aliases = next();
+    else if (a === '--settings-rule') out.settingsRule = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -110,6 +111,8 @@ function printHelp() {
     '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
     '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them',
     '  --rebuild-page PAGE --out NEW       put the entries of an older Work Log page onto the bundled template',
+    '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
+    '                                      page\'s settings, with who may read them left as it is',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
     ''
@@ -482,6 +485,58 @@ export function cleanAliases(settings) {
     if (out.size < ALIAS_LIMIT.count && name && shown && !out.has(name)) out.set(name, shown);
   }
   return out;
+}
+
+// The levels of the page's database, loosest first. `self` is a level nobody holds, the owner included.
+const LEVELS = ['view', 'interact', 'admin', 'owner', 'self'];
+const SETTINGS_DOC = 'config/settings';
+// The rules that can decide a level for the settings, nearest first. A level a rule leaves out comes from the
+// next one, and with no rule at all the database lets everyone read and contributors write.
+const SETTINGS_RULE_PATHS = [SETTINGS_DOC, 'config', ''];
+const LEVEL_DEFAULT = { read: 'view', write: 'interact' };
+
+/**
+ * What to do with the rules of a page that already has a database, so that only the owner can change the
+ * page's settings. `declaration` is what the page declares, as it was read.
+ *
+ * Who may read the settings is never changed: a stricter rule is the owner's choice, and posting must not undo
+ * it. Only a write level looser than `owner` is changed, and the rule that does it names the read level that
+ * applied before. Rules that are not understood are left alone: a guess here could open the settings.
+ *
+ * Returns `action`: "none" (leave the rules), "tighten" (declare `rules` in place of the old ones) or "unknown"
+ * (leave the rules, and say why: `reason`). `was` and `now` are who could, and can, read and write the settings.
+ */
+export function settingsRule(declaration) {
+  const unknown = (reason) => ({ action: 'unknown', reason });
+  const caps = isPlainMap(declaration) && isPlainMap(declaration.capabilities) ? declaration.capabilities : declaration;
+  if (!isPlainMap(caps) || !isPlainMap(caps.db)) return unknown('The declaration holds no database.');
+  const rules = caps.db.rules ?? [];
+  if (!Array.isArray(rules)) return unknown('The rules of the database are not a list.');
+  const at = new Map();
+  for (const r of rules) {
+    if (!isPlainMap(r) || typeof r.path !== 'string') return unknown('A rule has no path.');
+    for (const k of ['read', 'write']) if (r[k] !== undefined && !LEVELS.includes(r[k])) return unknown(`A rule names a level that is not known: ${String(r[k]).slice(0, 20)}.`);
+    if (SETTINGS_RULE_PATHS.includes(r.path)) {
+      if (at.has(r.path)) return unknown(`Two rules have the path "${r.path}".`);
+      at.set(r.path, r);
+      continue;
+    }
+    // Any other rule that could reach the settings: one of the three paths spelled another way, or a pattern
+    // such as {self} in the place of "config" or "settings". A longer path, or another collection, cannot.
+    const parts = r.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase().split('/');
+    const first = parts[0], second = parts[1] ?? '';
+    const reaches = parts.length <= 2 && (first === '' || first.includes('{') || (first === 'config' && (parts.length === 1 || second === 'settings' || second.includes('{'))));
+    if (reaches) return unknown(`The rule for "${r.path.slice(0, 60)}" may apply to the settings, and is not one this can work out.`);
+  }
+  const level = (k) => { for (const p of SETTINGS_RULE_PATHS) { const v = at.get(p)?.[k]; if (v !== undefined) return v; } return LEVEL_DEFAULT[k]; };
+  const rank = (l) => LEVELS.indexOf(l);
+  const was = { read: level('read'), write: level('write') };
+  if (rank(was.write) >= rank('owner')) return { action: 'none', was };
+  // The database refuses a write level below the read level, so this cannot be declared. Nothing is guessed.
+  if (rank(was.read) > rank('owner')) return unknown('Nobody may read the settings, yet others may write them.');
+  const rule = { path: SETTINGS_DOC, read: was.read, write: 'owner' };
+  const next = at.has(SETTINGS_DOC) ? rules.map((r) => (r.path === SETTINGS_DOC ? rule : r)) : [...rules, rule];
+  return { action: 'tighten', was, now: { read: rule.read, write: rule.write }, rules: next };
 }
 
 const STANDUP = { entries: 40, titleChars: 120, fixChars: 200 };
@@ -1888,6 +1943,13 @@ async function main() {
     catch (e) { fail(e.message); }
     writePrivate(to, result.html);
     process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, changedLines: result.changed, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    return;
+  }
+  if (args.settingsRule) {
+    const file = dataFile(args.dataDir, args.settingsRule, '--settings-rule');
+    let declaration;
+    try { declaration = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { fail(`${args.settingsRule} is not valid JSON. It must hold the page's declaration, copied unchanged.`); }
+    process.stdout.write(JSON.stringify(settingsRule(declaration), null, 2) + '\n');
     return;
   }
   if (args.formatPending) {
