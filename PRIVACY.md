@@ -77,8 +77,10 @@ every time they are read, so one saved by an earlier version, before
 redaction or under older rules, is shown and posted as today's rules leave
 it. The files in the data folder keep the text as it was saved until the next
 command that rewrites them: queueing, posting or dropping an entry, or
-clearing notes. Redaction is best effort and can miss a secret or a piece
-of personal data.
+clearing notes. Entries already on the Work Log page are passed through it
+when the page is rebuilt and when a standup reads them; until then the page
+keeps them as they were posted. Redaction is best effort and can miss a
+secret or a piece of personal data.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.
@@ -120,7 +122,13 @@ agreement with Anthropic, not by this policy.
   share it. Each entry holds a date, a ticket id, a repository name, a
   title, a type, short descriptions of the
   problem, the fix and the reason, and hours if you stated them or turned on
-  `recordSessionTime`.
+  `recordSessionTime`. When you post a corrected version of an entry, the
+  page is rebuilt without the earlier line. The plugin removes only an
+  earlier line of the same entry, and only from the current page: earlier
+  versions of the artifact are kept by Claude and may still hold the text.
+  A line the plugin could not read is kept in the page as a note. Its text
+  is redacted like an entry's and is otherwise kept, so it can still hold
+  something redaction does not recognise.
 - **In the Work Log artifact's database:** the settings you save on the page:
   ticket link addresses, project names and the date format. Whoever the page
   is shared with can read them; only you can change them. A stricter rule of

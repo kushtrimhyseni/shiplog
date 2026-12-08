@@ -255,13 +255,18 @@ characters with a digit in it, or very long. The texts of an entry you approved 
 more before it is posted or queued; if that changes an entry, you are shown
 the new wording and asked again. Queued entries and saved notes go through it
 again every time they are read, so text saved by an earlier version is hidden
-by today's rules before you see it and before it is posted.
+by today's rules before you see it and before it is posted. Entries already
+on the page go through it when the page is rebuilt and when
+`/shiplog:standup` reads them.
 Branch names, folder paths and repository names are passed as they are. The whole
 summary is capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
 approve it. What you approve is published to your artifact, which is private
-until you share it. The page's settings (ticket link addresses, project names,
+until you share it. When you post a corrected version of an entry, the page is
+rebuilt without the earlier line, which would otherwise stay in the page's
+HTML. Earlier versions of the artifact are kept by Claude and may still hold
+it, so a credential that reached the page has to be changed. The page's settings (ticket link addresses, project names,
 date format) are kept in that artifact's database, readable by whoever the
 page is shared with and changeable only by you. `/shiplog:standup` reads them
 from there, to name projects as the page does. Check that your employer allows ticket details to be kept

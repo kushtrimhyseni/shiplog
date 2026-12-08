@@ -106,6 +106,35 @@ Fixed, from a security audit:
   That includes approved entries: nothing reads a leftover, and entries that
   could not be posted are kept in the queue, which is not touched.
 
+- A corrected entry no longer leaves its earlier wording in the page. A
+  correction was posted as one more line: the page showed the later line,
+  and the earlier one stayed in the page's HTML, where everyone the page is
+  shared with could read it. After a corrected version is posted,
+  `/shiplog:today` now offers to rebuild the page, and the rebuild leaves out
+  every earlier line of an entry that was posted again (the same date and
+  ticket; for an issue number such as `#12` the same repository too; with no
+  ticket the same title). The page is then read back and checked with the
+  same command. An update of an older page does the same.
+
+  **If you ever corrected an entry, the earlier wording is still in your
+  page until it is rebuilt once.** Ask Claude to "remove earlier versions
+  from my Work Log", or correct any entry. Two things this cannot do:
+  earlier versions of the artifact are kept by Claude, not by the plugin,
+  and may still hold the text; and a credential that was on the page has to
+  be changed, whatever the page shows now. Only an earlier line of the same
+  entry is removed. An entry that is not a correction of another one is
+  never removed.
+- Entries already on the page are redacted when the page is rebuilt, and
+  when `/shiplog:standup` reads them. A line posted by 1.2.0 or earlier was
+  never redacted. The rebuild reports the lines it changed. A line that could
+  not be read is kept in the page as a note, as before, and its text is
+  redacted too; a line longer than 4,000 characters is cut there. The ticket
+  id and the repository name of an entry are not redacted, here as when an
+  entry is posted: entries are matched by them. Two entries with
+  no ticket whose titles differ only by a secret have the same title once it
+  is hidden, so the earlier one is left out as an earlier line; the rebuild
+  reports that line too.
+
 ## 1.2.1
 
 Fixed, from a security review:
