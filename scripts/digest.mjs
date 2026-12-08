@@ -719,15 +719,27 @@ export function rebuildPage(oldHtml, templateHtml) {
   // line exactly as it stood. When something is, the note keeps the copy, redacted. That is repeated until
   // nothing more is hidden, so that a second run on the page built here leaves the note as it is. Redaction
   // reads the first 4000 characters: a longer line is cut there, so that nothing unread is kept.
-  const plainText = (text) => text
-    .replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : 'nrtbf'.includes(c) ? ' ' : c))
-    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+  // A browser reads a carriage return inside the block as a line break, so nothing of that kind is kept.
+  const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+  const plainText = (text) => oneLine(text.replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : 'nrtbf'.includes(c) ? ' ' : c)));
+  // The redacted copy of a text, or null when nothing in it is hidden. Text quoted inside text is escaped more
+  // than once, so the escapes are written out level by level, and each level is read by the rules. When the
+  // levels do not end, the copy is kept: what could not be read to the end is not kept as it stood.
+  const hiddenCopy = (text) => {
+    let plain = safe(text);
+    for (let level = 0; level < 8; level++) {
+      const next = plainText(plain), hidden = settle(next, REDACT_INPUT_CHARS);
+      if (next.length > REDACT_INPUT_CHARS || hidden !== settle(next, REDACT_INPUT_CHARS, false)) return hidden;
+      if (next === plain) return null;
+      plain = next;
+    }
+    return settle(plain, REDACT_INPUT_CHARS);
+  };
   const note = (l, text) => {
-    let kept = text, redacted = false;
+    let kept = oneLine(text), redacted = false;
     for (let pass = 0; pass < 4; pass++) {
-      const plain = plainText(safe(kept));
-      const hidden = settle(plain, REDACT_INPUT_CHARS);
-      if (plain.length <= REDACT_INPUT_CHARS && hidden === settle(plain, REDACT_INPUT_CHARS, false)) break;
+      const hidden = hiddenCopy(kept);
+      if (hidden === null) break;
       kept = hidden; redacted = true;
     }
     return { text: UNREADABLE_NOTE + safe(kept), n: l.n, redacted };
