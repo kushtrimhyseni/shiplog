@@ -164,6 +164,13 @@ service found through the `repoRoots` setting, take the items whose `evidence`
 is `committed` and whose `branchExists` is true: committed, and not known to be
 pushed. Do not draft them as done work: they are not on the Work Log.
 
+Show the user every one of the digest's `warnings` before the update. A group
+whose `evidence` is `git-unavailable`, `folder-missing`, `not-a-repository`
+or `cannot-tell` could not be checked against git, so it is not in the open
+work above: name each such group, and say that its open work, if any, is not
+in the update. If a warning says the session file format may have changed,
+say so and tell the user to run the script with `--inspect`.
+
 Leave out this plugin's own conversation, as in `/shiplog:today`.
 
 If the answer to step 1 has `pending`, those entries were approved but are not
