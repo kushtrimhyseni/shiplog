@@ -679,7 +679,9 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       var letters = ticketLetters(id);
       if (letters && own(SETTINGS.links, letters)) t = SETTINGS.links[letters];
     }
-    return t ? t.split('{ticket}').join(encodeURIComponent(id)) : '';
+    /* A ticket id with half of a two-part character in it cannot be put in an address: it gets no link, and the
+       rest of the page is drawn as usual. */
+    try { return t ? t.split('{ticket}').join(encodeURIComponent(id)) : ''; } catch (err) { return ''; }
   }
 
   /* What the settings form holds, as plain rows, checked and turned into the three sections of the settings
