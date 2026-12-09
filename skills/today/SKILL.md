@@ -303,7 +303,10 @@ secret redaction once more. If it also prints a line that starts with
 the file from 1. Show the user each of those entries as its
 line now reads, and wait for a yes before you post. If an entry lost its
 meaning, the user can word it again: write the file again and run the command
-again. Never post the wording from before the redaction.
+again. Never post the wording from before the redaction. If the user declines
+an entry instead, write the file again without it and run the command again,
+so that the file holds only entries the user said yes to: if the post fails,
+everything in it is queued as approved.
 
 If the user also wants the queued entries posted, insert the lines you got in
 step 1 under "Queued entries", exactly as they were printed then. Do not fetch
@@ -499,6 +502,9 @@ before stay queued.
 
 After a verified post, remove from the queue the pending entries this run
 posted, and the ones the user dropped or that were left out as duplicates.
+Drop a duplicate only after the user was told it was left out and did not ask
+for it to be posted anyway: until then it stays queued. When there is no such
+entry, skip this step: the command refuses an empty file.
 Save them as a JSON array, exactly as `--format-pending` printed them in step
 1, with your file-writing tool to
 `${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and run:
@@ -510,7 +516,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 Only entries still queued exactly as they were shown are removed. An entry
 another run queued in the meantime, or a newer wording of one, stays for the
 next run. Pending entries the user still wants and that were not posted stay
-queued: do not list them in the file. Then delete `queue-done-<run>.json`.
+queued: do not list them in the file. If the answer has
+`unreadableQueueLines`, say that this many damaged lines of the queue were
+moved to `pending-unreadable.txt` in the plugin's data folder, where the user
+can still read them. Then delete `queue-done-<run>.json`.
 Use `--queue-clear`, which empties the whole queue, only when the user asks
 for that.
 
