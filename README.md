@@ -76,7 +76,9 @@ Writes a standup update you can paste into chat:
   any.
 
 With a project name, only that project's entries, open work and notes are
-used, so you can give separate updates to separate teams. The name is the one
+used, so you can give separate updates to separate teams. The script reads
+only that project's sessions and notes; Claude still reads the whole Work Log
+page, so other projects' posted entries are in the conversation too. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
 settings covers all of them. Nothing is posted or
 saved: the update is text for you to copy.

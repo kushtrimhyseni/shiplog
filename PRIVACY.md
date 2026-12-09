@@ -41,6 +41,12 @@ and saves a copy in the plugin's data folder, so that the script can name
 projects as the page does, and deletes that copy too. It also reads the sessions of the last day worked and today's notes as described here. The
 update is shown to you only.
 
+With a project name, the script prints only that project's sessions, commits,
+notes and warnings: the standup writes the project's repository names to a
+working file of the run, which the script reads and Claude deletes after. The
+whole page, every project's entries and the page's settings, is still read
+into the conversation.
+
 The script has no network code. It does not read any other file.
 
 ## What reaches Claude
@@ -93,8 +99,9 @@ agreement with Anthropic, not by this policy.
   day they belong to is logged, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
   While a standup is being written there is also a copy of the entries in
-  your Work Log page and of its settings, and the name of the project you
-  asked for, which the command deletes when it is done. While a note is
+  your Work Log page and of its settings, the name of the project you
+  asked for and the names of its repositories, which the command deletes
+  when it is done. While a note is
   being saved there is its draft, as you typed it, which is deleted once the
   note is stored. While an end-of-day run is in progress there is a working
   file holding the day's approved entries, deleted when the entries are

@@ -136,6 +136,15 @@ Fixed, from a security audit:
   no ticket whose titles differ only by a secret have the same title once it
   is hidden, so the earlier one is left out as an earlier line; the rebuild
   reports that line too.
+- `/shiplog:standup <project>` no longer reads other projects' sessions and
+  notes. It used to read every project's sessions, notes, queued entries and
+  warnings, and then leave the others out: by then they were already in the
+  conversation. Now the standup's first command writes the project's
+  repositories to a working file of the run, and the script prints only their
+  sessions, commits outside sessions, notes and warnings (`--repos-file`). A
+  warning that names another folder is counted, not shown. The page's entries
+  and settings are still read whole, as before, so other projects' posted
+  entries still reach the conversation.
 
 ## 1.2.1
 

@@ -10,7 +10,7 @@
  *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
- *                   [--root DIR] [--pattern REGEX] [--no-git]
+ *                   [--root DIR] [--pattern REGEX] [--no-git] [--repos-file DIR/standup-repos-RUN.json]
  *   node digest.mjs --inspect [--date ...]          field names only, no content
  *   node digest.mjs --data-dir DIR --set key=value
  *   node digest.mjs --data-dir DIR --format-entries DIR/approved-RUN.json   print page-safe lines for approved entries
@@ -22,7 +22,7 @@
  *   node digest.mjs --data-dir DIR --rebuild-page DIR/page-old-RUN.html --out DIR/page-new-RUN.html
  *   node digest.mjs --data-dir DIR --run-id         an id for the working files of one run
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft-RUN.txt    save a note for today
- *   node digest.mjs --data-dir DIR --list-notes [--date ...]
+ *   node digest.mjs --data-dir DIR --list-notes [--date ...] [--repos-file DIR/standup-repos-RUN.json]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
  *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME | --project-file DIR/NAME.txt] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
  */
@@ -72,6 +72,7 @@ function parseArgs(argv) {
     else if (a === '--run-id') out.runId = true;
     else if (a === '--add-note') out.addNote = next();
     else if (a === '--list-notes') out.listNotes = true;
+    else if (a === '--repos-file') out.reposFile = next();
     else if (a === '--clear-notes') out.clearNotes = next();
     else if (a === '--ids') out.ids = next();
     else if (a === '--seen') fail('--seen is no longer used: pass the ids of the notes that were shown, with --ids.');
@@ -112,11 +113,14 @@ function printHelp() {
     '                                      and the files of an end-of-day run named above',
     '  --add-note FILE                     save the text in FILE, which must be note-draft-RUN.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
+    '  --repos-file FILE                   with a digest or --list-notes: only the sessions, commits, notes and warnings of',
+    '                                      these repositories. FILE is the standup-repos-RUN.json that --standup wrote',
     '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
     '  --standup PAGE [--project NAME | --project-file NAME.txt] [--since DAY] [--aliases SETTINGS]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
     '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
-    '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them',
+    '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them.',
+    '                                      With a project, the repositories shown under it go to standup-repos-RUN.json',
     '  --rebuild-page PAGE --out NEW       put the entries of a Work Log page onto the bundled template, redacted, and\n                                      without the earlier lines of corrected entries',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
@@ -248,7 +252,7 @@ function dataFile(dataDir, file, flag, write = false) {
 const WORK = {
   id: /^[0-9a-f]{12}$/,
   kinds: {
-    'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt',
+    'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
     approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
@@ -276,6 +280,21 @@ function workFileId(file, kind, flag, run) {
   if (id === null || !WORK.id.test(id)) fail(`${flag}: the file must be named ${kind}-<run>${WORK.kinds[kind]}, with the <run> that --run-id printed for this run. Nothing was read.`);
   if (run !== undefined && id !== run) fail(`${flag}: the file is not of the same run as the page. Every working file of one run carries the same <run>. Nothing was read or written.`);
   return id;
+}
+
+/**
+ * The repositories a standup for one project shows under it, as --standup wrote them for this run. A digest or a
+ * notes listing given this file prints nothing of any other repository, so another project's prompts, folders and
+ * notes never reach the conversation. A file that cannot be read stops the run: it never falls back to everything.
+ */
+function readRepos(dataDir, file) {
+  const full = dataFile(dataDir, file, '--repos-file');
+  workFileId(full, 'standup-repos', '--repos-file');
+  let list;
+  try { list = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
+  if (!Array.isArray(list) || list.length > ALIAS_LIMIT.count || !list.every((n) => typeof n === 'string')) fail(`--repos-file: ${file} must hold the list of repository names that --standup wrote. Nothing was read.`);
+  const names = new Set(list.map((n) => n.toLowerCase()));
+  return (repo) => typeof repo === 'string' && names.has(repo.toLowerCase());
 }
 
 /**
@@ -1776,6 +1795,9 @@ function pushedState(root, ref) {
  * `covered` holds "root\0branch" for the branches the sessions already account for, `listed` the commits
  * already shown for them.
  */
+/** A repository named as everywhere else: by its remote, or by its folder. */
+const rootName = (root) => remoteName(root) || projectName(path.basename(root) || root);
+
 function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) {
   const out = [];
   const started = Date.now();
@@ -1820,7 +1842,7 @@ function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) 
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       out.push({
-        repo: remoteName(root) || projectName(path.basename(root) || root),
+        repo: rootName(root),
         path: cut(root, 400),
         branch,
         branchExists: exists,
@@ -1939,6 +1961,7 @@ function insideRepo(cwd, root) {
   return '';
 }
 
+// A warning about one branch's repository is { repo, text }, so that a standup for one project can keep its own.
 function buildGroups(rawGroups, day, opts, warnings) {
   const merged = new Map();
   for (const g of rawGroups.values()) {
@@ -2000,13 +2023,13 @@ function buildGroups(rawGroups, day, opts, warnings) {
     else if (gitState.missing) item.evidence = 'git-unavailable';
     else if (!m.folderExists) {
       item.evidence = 'folder-missing';
-      warnings.push(`${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.`);
+      warnings.push({ repo: item.repo, text: `${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.` });
     } else if (!m.isRepo) item.evidence = gitState.missing ? 'git-unavailable' : 'not-a-repository';
     else {
       item.git = gitEvidence(m.cwd, m.branch, day);
       if (item.git.commitScope === 'no-author-configured') {
         item.evidence = 'cannot-tell';
-        warnings.push(`${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.`);
+        warnings.push({ repo: item.repo, text: `${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.` });
       } else if (item.git.commitCount) {
         item.evidence = item.git.pushed === true ? 'committed-and-pushed' : 'committed';
       }
@@ -2159,6 +2182,12 @@ async function main() {
     }
     try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
     catch (e) { fail(e.message); }
+    // The repositories of the project asked for, for the session and notes readings that follow in the same run.
+    if (out.repos && !out.unknownProject) {
+      const file = dataFile(args.dataDir, path.join(path.dirname(page), `standup-repos-${run}${WORK.kinds['standup-repos']}`), '--standup', true);
+      writePrivate(file, JSON.stringify(out.repos) + '\n');
+      out.reposFile = file;
+    }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
@@ -2186,9 +2215,11 @@ async function main() {
   if (args.listNotes) {
     if (!args.dataDir) fail('--list-notes needs --data-dir');
     const label = resolveDay(args.date).label;
-    const notes = readNotes(args.dataDir);
+    const keep = args.reposFile !== undefined ? readRepos(args.dataDir, args.reposFile) : null;
+    const all = readNotes(args.dataDir);
+    const notes = keep ? all.filter((n) => keep(n.repo)) : all;
     const out = { date: label, notes: dayNotes(notes, label), notesOtherDays: notesOtherDays(notes, label) };
-    if (notes.damaged.length) out.unreadableNoteLines = notes.damaged.length;
+    if (all.damaged.length) out.unreadableNoteLines = all.damaged.length;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
@@ -2231,6 +2262,8 @@ async function main() {
   const pattern = args.pattern || config.ticketPattern || '';
   if (pattern) checkPattern(pattern, 'The ticket pattern');
   const warnings = [], perItem = [];
+  // A standup for one project: read before anything else, so a file that cannot be read stops the run at once.
+  const keep = args.reposFile !== undefined ? readRepos(args.dataDir, args.reposFile) : null;
   if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON and was ignored, so no Work Log address is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
 
   if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
@@ -2286,7 +2319,8 @@ async function main() {
     // Repositories in this order: those of today's sessions, those under repoRoots, then those that had a session
     // in the last weeks. Each is named by its top folder, as git reports it, so it is looked at once.
     const ordered = [...rootCache.values()].map((i) => i.root);
-    const named = config.repoRoots ? configuredRepos(config.repoRoots, warnings) : [];
+    // With one project asked for, a warning that names a configured folder is one about a single folder.
+    const named = config.repoRoots ? configuredRepos(config.repoRoots, keep ? perItem : warnings) : [];
     if (named.length > ROOTS.repos) warnings.push(`${named.length} repositories were found under repoRoots. Commits outside sessions were looked for in the first ${ROOTS.repos} only.`);
     for (const dir of named.slice(0, ROOTS.repos)) {
       if (gitState.missing) break;
@@ -2299,7 +2333,8 @@ async function main() {
       if (gitState.missing || Date.now() - started > OUTSIDE.timeMs) break;
       ordered.push(repoRoot(cwd).root);
     }
-    const roots = [...new Set(ordered.filter(Boolean))];
+    // Another project's repositories are not looked at, so its branches cannot crowd the project's own out of the list.
+    const roots = [...new Set(ordered.filter(Boolean))].filter((r) => !keep || keep(rootName(r)));
     const covered = built.covered;
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
     other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings);
@@ -2309,24 +2344,34 @@ async function main() {
   if (gitState.reflogCut) warnings.push(`A repository's local history holds more than ${REFLOG_LINES} moves for this day's range, and only the newest were read. Commits made early in the day may be missing.`);
   for (const r of gitState.redirected) perItem.push(`${path.basename(r.cwd)}: git names another folder (${cut(r.root, 200)}) as this repository's working folder, so its commits were not read.`);
 
+  // A standup for one project: only that project's sessions, notes and warnings are printed. A warning about one
+  // folder is kept only when it carries one of the project's repositories; any other is counted, not shown.
+  let shown = built, shownNotes = notes, aboutFolders = perItem;
+  if (keep) {
+    shown = built.filter((g) => keep(g.repo));
+    shownNotes = notes.filter((n) => keep(n.repo));
+    aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo));
+    const left = perItem.length - aboutFolders.length;
+    if (left) warnings.push(`${left} warning(s) naming folders were left out, as a standup for one project was asked for. A digest without --repos-file shows them.`);
+  }
   const result = {
     date: day.label,
-    warnings: [...warnings, ...perItem],
+    warnings: [...warnings, ...aboutFolders.map((w) => (typeof w === 'object' ? w.text : w))],
     truncated: undefined,
     omittedGroups: undefined,
-    pending: [...pending],
+    pending: keep ? [] : [...pending],
     pendingCount: undefined,
-    pendingNote: undefined,
-    userNotes: dayNotes(notes, day.label),
+    pendingNote: keep ? 'Queued entries are not listed for one project: the standup gives that project\'s own.' : undefined,
+    userNotes: dayNotes(shownNotes, day.label),
     userNotesNote: undefined,
-    notesOtherDays: notesOtherDays(notes, day.label),
+    notesOtherDays: notesOtherDays(shownNotes, day.label),
     config: {
       artifact: config.artifact || null, ticketPattern: pattern || null, recordSessionTime: config.recordSessionTime === true
     },
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local',
     filesScanned: files.length,
     entriesRead: stats.entries,
-    groups: built,
+    groups: shown,
     otherCommits: other,
     otherCommitsNote: undefined,
     notes: [

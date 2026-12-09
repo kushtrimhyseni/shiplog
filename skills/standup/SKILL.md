@@ -116,8 +116,9 @@ The answer has:
 - `entries` for those days, in date order: `date`, `ticket`, `project`,
   `title`, `type` and `fix`. `project` is the name the page shows, which
   can stand for several repositories.
-- `repos` when a project was asked for: every repository and ticket prefix
-  the page shows under that name. Step 2 uses it.
+- `repos` and `reposFile` when a project was asked for: every repository
+  and ticket prefix the page shows under that name, and the file of this run
+  that holds them. Step 2 passes that file to the script.
 - `lastDay`: the last day before today that has entries at all, or null.
 - `pending` when entries for those days, and for the project asked for, were
   approved but are still queued on this machine. They have the same fields as
@@ -132,6 +133,11 @@ The answer has:
   `/shiplog:note` records what was said.
 
 ## 2. Find what is still open
+
+When a project was requested, add
+`--repos-file "${CLAUDE_PLUGIN_DATA}/standup-repos-<run>.json"` to every command in
+this step. The script then prints only that project's sessions, commits, notes
+and warnings, so nothing of another project is read here.
 
 Read the sessions of the most recent day worked. Start with `to`, or with
 `yesterday` when `to` is null:
@@ -156,14 +162,11 @@ service found through the `repoRoots` setting, take the items whose `evidence`
 is `committed` and whose `branchExists` is true: committed, and not known to be
 pushed. Do not draft them as done work: they are not on the Work Log.
 
-When a project was requested, keep only groups and items whose `repo` is one
-of the names in `repos`, ignoring letter case. Leave out this plugin's own conversation, as in
-`/shiplog:today`.
+Leave out this plugin's own conversation, as in `/shiplog:today`.
 
 If the answer to step 1 has `pending`, those entries were approved but are not
 on the page yet. List them with the done work, and say they are still queued.
-Use only that list: the `pending` of the digest above is not filtered by project
-or by day.
+Use only that list, not the `pending` of the digest above.
 
 Then read today's notes:
 
@@ -171,8 +174,8 @@ Then read today's notes:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --list-notes
 ```
 
-When a project was requested, keep only notes whose `repo` is one of the
-names in `repos`, ignoring letter case.
+Then delete `standup-repos-<run>.json` from `${CLAUDE_PLUGIN_DATA}`, if this
+run has one. It is this run's working file. Never delete a file of another run.
 
 ## 3. Write the update
 
