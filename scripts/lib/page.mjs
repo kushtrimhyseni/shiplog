@@ -1,0 +1,139 @@
+// shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
+import { REDACT_INPUT_CHARS, cut } from './shared.mjs';
+import { settle } from './redact.mjs';
+import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry } from './entries.mjs';
+
+const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
+const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
+export const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
+
+/**
+ * Where the data block of a Work Log page starts: just after the opening tag of the script element with the id
+ * worklog-data, or -1. Each part of the page is looked at once, so no page, however odd, makes this slow.
+ */
+function dataBlockStart(html) {
+  for (let from = 0; ;) {
+    const tag = html.indexOf('<script', from);
+    const close = tag < 0 ? -1 : html.indexOf('>', tag);
+    if (close < 0) return -1;
+    if (/\bid="worklog-data"/.test(html.slice(tag, close))) return close + 1;
+    // A later tag that opens before this one closes ends at the same place, and holds less.
+    from = close + 1;
+  }
+}
+
+/** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
+export function dataLines(html) {
+  const start = dataBlockStart(html);
+  if (start < 0) return null;
+  const end = html.indexOf('</script>', start);
+  if (end < 0) return null;
+  const before = html.slice(0, start).split('\n').length;
+  const block = html.slice(start, end);
+  // The first page format wrapped the entries in a script array with a comment block above it.
+  const legacy = /^\s*window\.WORKLOG\s*=\s*\[\s*$/m.test(block);
+  const out = [];
+  let inComment = false;
+  block.split('\n').forEach((raw, i) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (legacy) {
+      // Only whole comment lines are skipped. A line holding an entry is never touched, whatever its text contains.
+      if (inComment) { if (text.endsWith('*/')) inComment = false; return; }
+      if (text.startsWith('/*')) {
+        const close = text.indexOf('*/', 2);
+        if (close < 0) { inComment = true; return; }          // a comment block opens here
+        if (close === text.length - 2) return;                // a whole-line comment
+        // A comment followed by more text on the same line: the line is kept and judged like any other.
+      }
+      if (/^(?:window\.WORKLOG\s*=\s*\[|\];?|\*\/)$/.test(text)) return;
+    } else if (text.startsWith('#')) {
+      // Notes are not entries. The one kind that is carried over is a line an earlier rebuild could not read.
+      if (text.startsWith(UNREADABLE_NOTE)) out.push({ n: before + i, text, note: true });
+      return;
+    }
+    out.push({ n: before + i, text });
+  });
+  return out;
+}
+
+/**
+ * Put the entries of an existing Work Log page onto the bundled template.
+ *
+ * A corrected entry was posted as one more line. The page shows the later line of the same work and hides the
+ * earlier one, which stayed in the HTML every viewer gets. Here the earlier line is taken out: the later one
+ * stands in its place, as the page showed it. Every entry also passes today's redaction, since a line posted by
+ * an earlier version never did. Entries are redacted first and compared after, so that a second run on the
+ * page built here finds nothing more to take out. A line that cannot be read is never dropped: it is kept as a
+ * note, redacted as text.
+ */
+export function rebuildPage(oldHtml, templateHtml) {
+  const lines = dataLines(oldHtml);
+  if (lines === null) throw new Error('This page has no Work Log data block');
+  if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
+  // One item per line that is carried over: its text, and for an entry the line it came from and what was done to it.
+  const kept = [], unreadable = [], superseded = [];
+  const place = new Map();   // the same work (entryKey) -> where its line stands in `kept`
+  const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
+  // A line that could not be read is kept as a note. It is in the HTML every viewer gets and can hold what an
+  // entry can, so it passes redaction as text. The line is JSON text, where a quote is written \" and a line
+  // break \n: the rules would not know `password: \"...\"`, so they read a copy with the escapes written out,
+  // and with anything that would break the line turned into a space. When nothing is hidden, the note keeps the
+  // line exactly as it stood. When something is, the note keeps the copy, redacted. That is repeated until
+  // nothing more is hidden, so that a second run on the page built here leaves the note as it is. Redaction
+  // reads the first 4000 characters: a longer line is cut there, so that nothing unread is kept.
+  // A browser reads a carriage return inside the block as a line break, so nothing of that kind is kept.
+  const oneLine = (text) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+  const plainText = (text) => oneLine(text.replace(/\\(u[0-9a-fA-F]{4}|[^])/g, (m, c) => (c.length === 5 ? String.fromCharCode(parseInt(c.slice(1), 16)) : 'nrtbf'.includes(c) ? ' ' : c)));
+  // The redacted copy of a text, or null when nothing in it is hidden. Text quoted inside text is escaped more
+  // than once, so the escapes are written out level by level, and each level is read by the rules. When the
+  // levels do not end, the copy is kept: what could not be read to the end is not kept as it stood.
+  const hiddenCopy = (text) => {
+    let plain = safe(text);
+    for (let level = 0; level < 8; level++) {
+      const next = plainText(plain), hidden = settle(next, REDACT_INPUT_CHARS);
+      if (next.length > REDACT_INPUT_CHARS || hidden !== settle(next, REDACT_INPUT_CHARS, false)) return hidden;
+      if (next === plain) return null;
+      plain = next;
+    }
+    return settle(plain, REDACT_INPUT_CHARS);
+  };
+  const note = (l, text) => {
+    let kept = oneLine(text), redacted = false;
+    for (let pass = 0; pass < 4; pass++) {
+      const hidden = hiddenCopy(kept);
+      if (hidden === null) break;
+      kept = hidden; redacted = true;
+    }
+    return { text: UNREADABLE_NOTE + safe(kept), n: l.n, redacted };
+  };
+  let notes = 0;
+  for (const l of lines) {
+    if (l.note) { kept.push(note(l, l.text.slice(UNREADABLE_NOTE.length))); notes++; continue; }
+    let item = null;
+    try {
+      const was = JSON.parse(l.text.replace(/,$/, ''));
+      const plain = cleanEntry(was), hidden = redactEntry(was);
+      // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
+      // the stored form, and the line is reported so that the person can look at what was cut.
+      const cut = ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (plain[f] ?? ''));
+      item = { text: pageLine(hidden.entry), n: l.n, key: entryKey(hidden.entry), cut, redacted: hidden.changed.length > 0 };
+    } catch { item = null; }
+    if (!item) {
+      unreadable.push(l.n);
+      // Kept as a note, with markup characters and the marker phrase neutralised, so the text is not lost.
+      kept.push(note(l, l.text));
+      continue;
+    }
+    const at = place.get(item.key);
+    if (at === undefined) { place.set(item.key, kept.length); kept.push(item); }
+    else { superseded.push(kept[at].n); kept[at] = item; }
+  }
+  const entries = kept.filter((k) => k.key !== undefined);
+  const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
+  return {
+    html, linesIn: lines.length - notes, entries: entries.length, unreadable, superseded,
+    redacted: kept.filter((k) => k.redacted).map((k) => k.n).sort((x, y) => x - y), changed: entries.filter((k) => k.cut).map((k) => k.n).sort((x, y) => x - y),
+    notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
+  };
+}
