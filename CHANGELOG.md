@@ -5,7 +5,11 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
-## 1.2.2
+## 1.2.3
+
+`main` carried the number 1.2.2 while these fixes were added, and 1.2.2 was
+never tagged. This release raises it, so that `claude plugin update` installs
+it for everyone, including those who updated from `main` in between.
 
 Fixed, from a security audit:
 
