@@ -1961,6 +1961,7 @@ function insideRepo(cwd, root) {
   return '';
 }
 
+// A warning about one branch's repository is { repo, text }, so that a standup for one project can keep its own.
 function buildGroups(rawGroups, day, opts, warnings) {
   const merged = new Map();
   for (const g of rawGroups.values()) {
@@ -2022,13 +2023,13 @@ function buildGroups(rawGroups, day, opts, warnings) {
     else if (gitState.missing) item.evidence = 'git-unavailable';
     else if (!m.folderExists) {
       item.evidence = 'folder-missing';
-      warnings.push(`${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.`);
+      warnings.push({ repo: item.repo, text: `${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.` });
     } else if (!m.isRepo) item.evidence = gitState.missing ? 'git-unavailable' : 'not-a-repository';
     else {
       item.git = gitEvidence(m.cwd, m.branch, day);
       if (item.git.commitScope === 'no-author-configured') {
         item.evidence = 'cannot-tell';
-        warnings.push(`${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.`);
+        warnings.push({ repo: item.repo, text: `${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.` });
       } else if (item.git.commitCount) {
         item.evidence = item.git.pushed === true ? 'committed-and-pushed' : 'committed';
       }
@@ -2343,19 +2344,19 @@ async function main() {
   if (gitState.reflogCut) warnings.push(`A repository's local history holds more than ${REFLOG_LINES} moves for this day's range, and only the newest were read. Commits made early in the day may be missing.`);
   for (const r of gitState.redirected) perItem.push(`${path.basename(r.cwd)}: git names another folder (${cut(r.root, 200)}) as this repository's working folder, so its commits were not read.`);
 
-  // A standup for one project: only that project's sessions, notes and warnings are printed. A warning about a
-  // single folder starts with its repository's name; one about another folder is counted, not shown.
+  // A standup for one project: only that project's sessions, notes and warnings are printed. A warning about one
+  // folder is kept only when it carries one of the project's repositories; any other is counted, not shown.
   let shown = built, shownNotes = notes, aboutFolders = perItem;
   if (keep) {
     shown = built.filter((g) => keep(g.repo));
     shownNotes = notes.filter((n) => keep(n.repo));
-    aboutFolders = perItem.filter((w) => { const i = w.indexOf(': '); return i > 0 && keep(w.slice(0, i)); });
+    aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo));
     const left = perItem.length - aboutFolders.length;
     if (left) warnings.push(`${left} warning(s) naming folders were left out, as a standup for one project was asked for. A digest without --repos-file shows them.`);
   }
   const result = {
     date: day.label,
-    warnings: [...warnings, ...aboutFolders],
+    warnings: [...warnings, ...aboutFolders.map((w) => (typeof w === 'object' ? w.text : w))],
     truncated: undefined,
     omittedGroups: undefined,
     pending: keep ? [] : [...pending],

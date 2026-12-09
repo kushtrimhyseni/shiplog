@@ -2411,10 +2411,17 @@ try {
     sh(wren, 'checkout', '-q', '-b', 'feature/WREN-3-by-hand'); commit(wren, 'WREN-BY-HAND subject'); sh(wren, 'checkout', '-q', 'main');
     sh(osprey, 'checkout', '-q', '-b', 'feature/OSP-5-by-hand'); commit(osprey, 'OSPREY-COMMIT-SUBJECT'); sh(osprey, 'checkout', '-q', 'main');
     const gone = path.join(tmp, 'gone-osprey-folder');
+    // A folder named like the project, whose git config names another project's folder: its warning starts with
+    // "Wren:" but is about Osprey's folder. And a removed folder of the project's own, whose warning is kept.
+    const target = makeRepo('osprey-private-target');
+    const lookalike = makeRepo('pf-collide/Wren'); sh(lookalike, 'config', 'core.worktree', target);
+    const goneOwn = path.join(tmp, 'gone-own', 'Wren');
     const root = sessions('project-filter', {
       '-wren/s.jsonl': [user(at(9, 0), wren, 'main', 'WREN-PROMPT tidy the export')],
       '-osprey/s.jsonl': [user(at(10, 0), osprey, 'main', 'OSPREY-SECRET-PROMPT plan the merger')],
-      '-gone/s.jsonl': [user(at(11, 0), gone, 'main', 'OSPREY-GONE-PROMPT in a folder since removed')]
+      '-gone/s.jsonl': [user(at(11, 0), gone, 'main', 'OSPREY-GONE-PROMPT in a folder since removed')],
+      '-collide/s.jsonl': [user(at(12, 0), lookalike, 'main', 'a folder named like the project')],
+      '-gone-own/s.jsonl': [user(at(13, 0), goneOwn, 'main', 'the project in a folder since removed')]
     });
     const pdata = path.join(tmp, 'pf-data'); fs.mkdirSync(pdata);
     // A repoRoots folder removed since it was set: its warning names it.
@@ -2432,7 +2439,7 @@ try {
       pageLine({ date: twoDaysAgo, ticket: 'OSP-1', repo: 'Osprey', title: 'Merger page', type: 'feature', fix: 'f' }),
       '#APPEND-NEW-ENTRIES-ABOVE'].join('\n')));
     const plain = JSON.stringify(digest(root, '--data-dir', pdata));
-    const markers = ['OSPREY-SECRET-PROMPT', 'OSPREY-GONE-PROMPT', 'OSPREY-COMMIT-SUBJECT', 'OSPREY-NOTE-TODAY', 'OSPREY-QUEUED-TITLE', 'gone-osprey-folder', 'osprey-roots-missing', 'OSP-5-by-hand'];
+    const markers = ['OSPREY-SECRET-PROMPT', 'OSPREY-GONE-PROMPT', 'OSPREY-COMMIT-SUBJECT', 'OSPREY-NOTE-TODAY', 'OSPREY-QUEUED-TITLE', 'gone-osprey-folder', 'osprey-roots-missing', 'OSP-5-by-hand', 'osprey-private-target'];
     ok('without a project, the digest of that day holds the other project in every place it can be', () => { for (const m of markers) assert.ok(plain.includes(m), m); assert.ok(JSON.parse(plain).notesOtherDays.some((d) => d.date === twoDaysAgo)); });
     const picked = JSON.parse(node(['--standup', spage, '--data-dir', pdata, '--project', 'wren']));
     const reposFile = work(pdata, 'standup-repos', 41);
@@ -2444,6 +2451,7 @@ try {
     ok('the project\'s own session, outside commit and note are kept, whatever the letter case', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['WREN']); });
     ok('queued entries are left out, with a note that the standup gives the project\'s own', () => { assert.deepEqual(f.pending, []); assert.match(f.pendingNote, /project/); });
     ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
+    ok('a warning about a folder of the project\'s own is kept', () => assert.ok(f.warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own')), JSON.stringify(f.warnings)));
     ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
     const ln = JSON.parse(node(['--data-dir', pdata, '--list-notes', '--repos-file', reposFile]));
     ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['WREN']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
@@ -2457,7 +2465,7 @@ try {
     const notNames = work(pdata, 'standup-repos', 46); fs.writeFileSync(notNames, '["Wren", 7]');
     const outside = path.join(tmp, `standup-repos-${runOf(47)}.json`); fs.writeFileSync(outside, '["Wren"]');
     for (const [what, file] of [['a file of another name', misnamed], ['a file that is not JSON', badJson], ['JSON that is not a list', notList], ['a list with something other than names', notNames], ['a file outside the data folder', outside]]) {
-      ok(`${what} is refused, and nothing is printed`, () => { for (const args of [['--root', root, '--data-dir', pdata, '--repos-file', file], ['--data-dir', pdata, '--list-notes', '--repos-file', file]]) { const r = refused(args); assert.ok(r, 'not refused'); assert.equal(r.out, ''); } });
+      ok(`${what} is refused, and nothing is printed`, () => { for (const args of [['--root', root, '--data-dir', pdata, '--repos-file', file], ['--data-dir', pdata, '--list-notes', '--repos-file', file]]) { const r = refused(args); assert.ok(r, 'not refused'); assert.equal(r.out, ''); assert.match(r.err, /^shiplog: --repos-file/); } });
     }
     ok('--repos-file needs the data folder', () => assert.ok(refused(['--root', root, '--repos-file', reposFile])));
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
