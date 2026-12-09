@@ -1850,6 +1850,14 @@ try {
     ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
+    // A group that git could not check drops out of the standup's open work: the user is told which, and why.
+    const evidence = new Set([...parser.matchAll(/evidence = (?:[^;]*?\? )?'([a-z-]+)'(?: : '([a-z-]+)')?/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean));
+    ok('a standup shows the digest\'s warnings, and names every group git could not check', () => {
+      assert.match(standupSkill, /Show the user every one of the digest's `warnings`/);
+      const handled = ['no-commits', 'committed', 'committed-and-pushed', 'git-checks-skipped'];
+      assert.ok(evidence.size >= 7, [...evidence].join());
+      for (const value of evidence) if (!handled.includes(value)) assert.ok(standupSkill.includes('`' + value + '`'), value);
+    });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project-<run>\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project-<run>\.txt` from `\$\{CLAUDE_PLUGIN_DATA\}`\. They are this\s+run's working files/); });
   }
 
