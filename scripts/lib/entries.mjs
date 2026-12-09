@@ -16,7 +16,7 @@ export function cleanEntry(obj) {
   for (const [f, max] of Object.entries(TEXT_FIELDS)) {
     if (obj[f] === undefined || obj[f] === null) continue;
     let text = tidy(obj[f]);
-    // Half of a two-part character in a ticket id breaks the link a page builds from it: it becomes �.
+    // Half of a two-part character in a ticket id breaks the link a page builds from it: it becomes U+FFFD.
     if (f === 'ticket') text = text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
     if (text || f === 'ticket') out[f] = wholeChars(text, max);
   }
