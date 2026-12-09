@@ -74,6 +74,9 @@ export function rebuildPage(oldHtml, templateHtml) {
   // One item per line that is carried over: its text, and for an entry the line it came from and what was done to it.
   const kept = [], unreadable = [], superseded = [];
   const place = new Map();   // the same work (entryKey) -> where its line stands in `kept`
+  // Each entry line's date, ticket and title after redaction, so that a reported line can be named to the person
+  // by what it is: the copy of the old page that its number points into is deleted at the end of the update.
+  const about = new Map();
   const safe = (text) => text.replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/APPEND-NEW-ENTRIES-ABOVE/g, 'APPEND NEW ENTRIES ABOVE');
   // A line that could not be read is kept as a note. It is in the HTML every viewer gets and can hold what an
   // entry can, so it passes redaction as text. The line is JSON text, where a quote is written \" and a line
@@ -118,6 +121,7 @@ export function rebuildPage(oldHtml, templateHtml) {
       // the stored form, and the line is reported so that the person can look at what was cut.
       const cut = ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (plain[f] ?? ''));
       item = { text: pageLine(hidden.entry), n: l.n, key: entryKey(hidden.entry), cut, redacted: hidden.changed.length > 0 };
+      about.set(l.n, { date: hidden.entry.date, ticket: hidden.entry.ticket || '', title: hidden.entry.title });
     } catch { item = null; }
     if (!item) {
       unreadable.push(l.n);
@@ -130,10 +134,11 @@ export function rebuildPage(oldHtml, templateHtml) {
     else { superseded.push(kept[at].n); kept[at] = item; }
   }
   const entries = kept.filter((k) => k.key !== undefined);
+  const redacted = kept.filter((k) => k.redacted).map((k) => k.n).sort((x, y) => x - y), changed = entries.filter((k) => k.cut).map((k) => k.n).sort((x, y) => x - y);
+  const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
   const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
   return {
-    html, linesIn: lines.length - notes, entries: entries.length, unreadable, superseded,
-    redacted: kept.filter((k) => k.redacted).map((k) => k.n).sort((x, y) => x - y), changed: entries.filter((k) => k.cut).map((k) => k.n).sort((x, y) => x - y),
+    html, linesIn: lines.length - notes, entries: entries.length, unreadable, superseded, redacted, changed, details,
     notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
   };
 }

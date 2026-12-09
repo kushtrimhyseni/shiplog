@@ -1417,7 +1417,7 @@ try {
       const oldFile = work(rdata, 'page-old'), newFile = work(rdata, 'page-new');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
-      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'lineDetails', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
@@ -1442,6 +1442,8 @@ try {
       ok('a one-line comment in a first-format page does not swallow the entries after it', () => { assert.equal(r.linesIn, 4); assert.equal(r.entries, 3); assert.equal(r.unreadable.length, 1); assert.ok(r.html.includes('"ticket":"A-4"')); });
       const long = '<script id="worklog-data">\nwindow.WORKLOG = [\n' + JSON.stringify({ date: '2026-11-01', ticket: 'A-1', title: 'one', fix: 'x'.repeat(1500) }) + ',\n' + JSON.stringify({ date: '2026-11-02', ticket: 'A-2', title: 'plain' }) + ',\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
       ok('a rebuild says which entries it had to shorten', () => assert.deepEqual(rebuildPage(long, page).changed, [3]));
+      // The copy of the old page that the numbers point into is deleted after the update, so each line is named too.
+      ok('a rebuild names each shortened line by its date, ticket and title', () => assert.deepEqual(rebuildPage(long, page).details, [{ line: 3, date: '2026-11-01', ticket: 'A-1', title: 'one' }]));
     }
     ok('text is never cut through a character', () => { const t = cleanEntry({ date: '2026-12-03', title: 't'.repeat(199) + '\ud83d\ude00' }).title; assert.equal(t.length, 199); });
     ok('characters that cannot be seen do not make two names out of one', () => { const e = cleanEntry({ date: '2026-12-03', title: 't', ticket: 'ACME-1\u200b', repo: 'x\u202e' }); assert.equal(e.ticket, 'ACME-1'); assert.equal(e.repo, 'x'); });
@@ -1462,6 +1464,13 @@ try {
     const twice = page.replace(marker, [pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'first wording' }), pageLine({ date: '2026-12-01', ticket: 'ACME-1', title: 'corrected wording' }), marker].join('\n'));
     // Until 1.2.2 both lines were carried over: the page showed the later one, and the earlier one stayed in its HTML.
     ok('rebuilding keeps only the later line of a corrected entry', () => { const r = rebuildPage(twice, page); assert.equal(r.entries, 1); assert.equal(r.superseded.length, 1); assert.ok(r.html.includes('corrected wording')); assert.ok(!r.html.includes('first wording')); });
+    ok('and names the line it took out by its own wording', () => { const r = rebuildPage(twice, page); assert.deepEqual(r.details, [{ line: r.superseded[0], date: '2026-12-01', ticket: 'ACME-1', title: 'first wording' }]); });
+    {
+      // A line in which redaction hid text is named by its redacted title, and a line kept as a note is not named.
+      const leaky = page.replace(marker, ['{"date":"2026-12-02","ticket":"ACME-2","title":"Rotate key ' + S.gh + '"}', 'not an entry at all', marker].join('\n'));
+      const r = rebuildPage(leaky, page);
+      ok('a line in which redaction hid text is named without the hidden text, and a note line is not named', () => { assert.equal(r.redacted.length, 1); assert.equal(r.details.length, 1); assert.equal(r.details[0].line, r.redacted[0]); assert.match(r.details[0].title, /\[redacted\]/); assert.ok(!JSON.stringify(r.details).includes(S.gh)); });
+    }
 
     ok('the same issue number in two repositories is different work', () => assert.notEqual(entryKey({ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' })));
     ok('a ticket with a project key is the same work in any repository', () => assert.equal(entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'frontend', title: 'a' }), entryKey({ date: '2026-12-03', ticket: 'ACME-1', repo: 'api', title: 'b' })));
@@ -2438,6 +2447,7 @@ try {
       const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
       ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
+      ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
       ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
