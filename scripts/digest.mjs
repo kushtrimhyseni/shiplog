@@ -26,7 +26,7 @@
  *   node digest.mjs --data-dir DIR --run-id         an id for the working files of one run
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft-RUN.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...] [--repos-file DIR/standup-repos-RUN.json]
- *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
+ *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD --ids A,B
  *   node digest.mjs --standup DIR/standup-page-RUN.html --data-dir DIR [--project NAME | --project-file DIR/standup-project-RUN.txt]
  *                   [--since YYYY-MM-DD] [--aliases DIR/standup-aliases-RUN.json] [--date ...]
  *   node digest.mjs --data-dir DIR --settings-rule DIR/declaration-RUN.json   the rules for the page's settings
@@ -130,7 +130,7 @@ function printHelp() {
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --repos-file FILE                   with a digest or --list-notes: only the sessions, commits, notes and warnings of',
     '                                      these repositories. FILE is the standup-repos-RUN.json that --standup wrote',
-    '  --clear-notes DAY [--ids A,B]       remove the notes of DAY (today, yesterday or YYYY-MM-DD), or only those with these ids',
+    '  --clear-notes DAY --ids A,B         remove the notes of DAY (today, yesterday or YYYY-MM-DD) with these ids',
     '  --standup PAGE [--project NAME | --project-file NAME.txt] [--since DAY] [--aliases SETTINGS]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
     '                                      last of the standupDays setting before --date (default today), or of the last logged day.',
@@ -247,11 +247,11 @@ async function main() {
     return;
   }
   if (args.clearNotes) {
-    let ids;
-    if (args.ids !== undefined) {
-      ids = new Set(args.ids.split(',').map((x) => x.trim()).filter(Boolean));
-      if (![...ids].every((x) => /^[0-9a-f]{12}$/.test(x))) fail(`--ids takes the ids of notes, separated by commas, got "${clip(args.ids, 80)}"`);
-    }
+    // Only the notes a run was shown are removed: one saved in another window meanwhile must stay, so there is no
+    // form that removes a whole day.
+    if (args.ids === undefined) fail('--clear-notes needs --ids: the ids of the notes that were shown, separated by commas. Nothing was removed.');
+    const ids = new Set(args.ids.split(',').map((x) => x.trim()).filter(Boolean));
+    if (!ids.size || ![...ids].every((x) => /^[0-9a-f]{12}$/.test(x))) fail(`--ids takes the ids of notes, separated by commas, got "${clip(args.ids, 80)}"`);
     process.stdout.write(JSON.stringify(clearNotes(args.dataDir, resolveDay(args.clearNotes).label, ids), null, 2) + '\n');
     return;
   }
