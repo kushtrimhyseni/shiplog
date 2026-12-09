@@ -438,9 +438,10 @@ off the page.
    or edit a line of the page yourself.
 3. Tell the user the result: how many earlier lines were taken out
    (`supersededLines`), and in which lines redaction hid text
-   (`redactedLines`). A line that could not be read is kept as a note: its
-   text is redacted, and is otherwise as it was. Say which lines, and that
-   such a note can still hold text that redaction does not recognise.
+   (`redactedLines`). A line that could not be read is kept as a note,
+   exactly as it was unless redaction hid something in it. Say which lines,
+   and that such a note can still hold text that redaction does not
+   recognise.
 4. Say once, plainly: earlier versions of the artifact are kept by Claude,
    not by this plugin, and may still hold the old text. If a credential was
    on the page, it has to be changed, whatever the page shows now.

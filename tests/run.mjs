@@ -2356,6 +2356,23 @@ try {
       }
       const breaks = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"two\\u000alines \\u2028 and \\"quotes\\" and \\u003c/script\\u003e and #APPEND-NEW-\\u0045NTRIES-ABOVE'), page);
       ok('escapes in a line that cannot be read never break the note into two lines, close the block or make a second marker', () => { assert.equal(entriesOf(breaks.html).length, 1); assert.equal(breaks.html.split(marker).length - 1, 1); assert.equal(breaks.html.split('</script>').length, page.split('</script>').length); assert.deepEqual(breaks.redacted, []); const again = rebuildPage(breaks.html, page); assert.equal(again.notes, 1); assert.equal(again.entries, 1); assert.equal(again.html, breaks.html); });
+      // With nothing to hide, the note keeps the line exactly as it stood: its escapes are not written out.
+      const faithful = '{"date":"2026-12-01","title":"path C:\\\\new\\\\table, regex \\\\d+ and \\"said\\" here';
+      const rf = rebuildPage(pageOf(other, faithful), page);
+      ok('a line that cannot be read and holds no secret is kept exactly as it was', () => { assert.ok(rf.html.includes('# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + faithful + '\n')); assert.deepEqual(rf.redacted, []); assert.equal(rebuildPage(rf.html, page).html, rf.html); });
+      const earlier = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ' + faithful;
+      ok('and so is a note that an earlier version kept', () => { const r = rebuildPage(pageOf(other, earlier), page); assert.ok(r.html.includes(earlier + '\n')); assert.deepEqual(r.redacted, []); });
+      // Text quoted inside quoted text is escaped twice: \\\" in the line.
+      const twice = rebuildPage(pageOf(other, `{"date":"2026-12-01","title":"nested","fix":"sent {\\"body\\":\\"password: \\\\\\"${key}\\\\\\"`), page);
+      ok('in a line that cannot be read, a value quoted inside quoted text is hidden', () => { assert.ok(!twice.html.includes(key)); assert.equal(twice.redacted.length, 1); assert.equal(rebuildPage(twice.html, page).html, twice.html); });
+      const deep = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"deep ' + '\\'.repeat(300) + 'n end'), page);
+      ok('a line whose escapes do not end is not read for ever, and its note stands still', () => { assert.equal(deep.unreadable.length, 1); assert.equal(rebuildPage(deep.html, page).html, deep.html); });
+      // A browser turns a carriage return in the block into a line break: the rest of the note would be read as an entry.
+      const cr = rebuildPage(pageOf(other, '{"title":"broken \r{"date":"2026-12-01","ticket":"X-1","title":"slipped in"} \f \u2028 C:\\\\new'), page);
+      ok('a line that cannot be read is kept as one line, whatever characters it holds', () => { const line = cr.html.split('\n').find((l) => l.includes('slipped in')); assert.ok(line.startsWith('# UNREADABLE LINE KEPT')); assert.ok(!/[\r\f\u2028\u2029]/.test(line)); assert.ok(line.includes('C:\\\\new')); assert.deepEqual(cr.redacted, []); assert.equal(entriesOf(cr.html.replace(/\r/g, '\n')).length, 1); assert.equal(rebuildPage(cr.html, page).html, cr.html); });
+      // Redaction reads 4000 characters. What lies beyond them is not kept unread: the note is cut there.
+      const long = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"long ' + 'word '.repeat(900) + `API_KEY=${key}`), page);
+      ok('a line that cannot be read and is longer than redaction reads is cut, so nothing unread is kept', () => { assert.ok(!long.html.includes(key)); assert.equal(long.redacted.length, 1); assert.ok(long.html.includes('long word word')); assert.equal(rebuildPage(long.html, page).html, long.html); assert.deepEqual(rebuildPage(long.html, page).redacted, []); });
       const plainNote = rebuildPage(pageOf(other, '{"date":"2026-12-01","title":"just cut off'), page);
       ok('a line that cannot be read and holds no secret is not reported as redacted', () => assert.deepEqual(plainNote.redacted, []));
     }

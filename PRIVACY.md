@@ -122,13 +122,14 @@ agreement with Anthropic, not by this policy.
   share it. Each entry holds a date, a ticket id, a repository name, a
   title, a type, short descriptions of the
   problem, the fix and the reason, and hours if you stated them or turned on
-  `recordSessionTime`. When you post a corrected version of an entry, the
-  page is rebuilt without the earlier line. The plugin removes only an
+  `recordSessionTime`. When you post a corrected version of an entry,
+  Claude offers to rebuild the page without the earlier line; until that is
+  done, the earlier line stays in the page's HTML. The plugin removes only an
   earlier line of the same entry, and only from the current page: earlier
   versions of the artifact are kept by Claude and may still hold the text.
-  A line the plugin could not read is kept in the page as a note. Its text
-  is redacted like an entry's and is otherwise kept, so it can still hold
-  something redaction does not recognise.
+  A line the plugin could not read is kept in the page as a note, as it was
+  unless redaction hides something in it, so it can still hold something
+  redaction does not recognise.
 - **In the Work Log artifact's database:** the settings you save on the page:
   ticket link addresses, project names and the date format. Whoever the page
   is shared with can read them; only you can change them. A stricter rule of
