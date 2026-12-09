@@ -38,10 +38,11 @@ import { realDate, resolveDay, toDate } from './lib/dates.mjs';
 import { ensureDir, writePrivate, replacePrivate, withLock, appendPrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
 import { parseDays, configState, loadConfig, checkPattern, saveSetting } from './lib/config.mjs';
 import { redact, settle } from './lib/redact.mjs';
-import { entryKey, pageLine, redactEntry, readEntriesFile } from './lib/entries.mjs';
+import { pageLine, readEntriesFile } from './lib/entries.mjs';
 import { TEMPLATE_VERSION, rebuildPage } from './lib/page.mjs';
 import { projectOf, cleanAliases, standupFrom } from './lib/standup.mjs';
 import { settingsRule } from './lib/settings-rule.mjs';
+import { readPending, setAsideDamaged, dropQueued, clearQueue, queueEntries } from './lib/queue.mjs';
 export { parseDays, parseRoots } from './lib/config.mjs';
 export { redact, settle } from './lib/redact.mjs';
 export { cleanEntry, entryKey, pageLine, redactEntry } from './lib/entries.mjs';
@@ -133,74 +134,6 @@ function printHelp() {
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
-}
-
-function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
-
-/**
- * Queued entries, redacted as they would be today: one queued by an earlier version was saved before redaction,
- * or under older rules. The file is not written here; every command that rewrites it stores what was read.
- * Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen.
- */
-function readPending(dataDir) {
-  const out = [];
-  out.damaged = [];
-  if (!dataDir) return out;
-  let text;
-  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try { out.push(redactEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
-  }
-  return out;
-}
-
-/** Move unreadable lines to a file of their own, where a person can still recover them. */
-function setAsideDamaged(dataDir, damaged, name = 'pending-unreadable.txt') {
-  if (!damaged.length) return 0;
-  ensureDir(dataDir);
-  appendPrivate(path.join(dataDir, name), damaged.join('\n') + '\n');
-  return damaged.length;
-}
-
-/**
- * Remove from the queue the entries a run was shown and then posted or dropped. An entry is removed only when
- * it is still queued exactly as it was shown: one queued in the meantime, or a newer wording of one, stays.
- */
-function dropQueued(dataDir, entries) {
-  const done = new Set(entries.map((e) => JSON.stringify(e)));
-  return withLock(dataDir, () => {
-    const queued = readPending(dataDir);
-    const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
-    const aside = setAsideDamaged(dataDir, queued.damaged);
-    if (keep.length) replacePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
-    else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
-    return { dropped: queued.length - keep.length, count: keep.length, aside };
-  });
-}
-
-/** Empty the queue. Lines that could not be read are set aside first. */
-function clearQueue(dataDir) {
-  if (!dataDir) fail('--queue-clear needs --data-dir');
-  return withLock(dataDir, () => {
-    const aside = setAsideDamaged(dataDir, readPending(dataDir).damaged);
-    try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ }
-    return aside;
-  });
-}
-
-function queueEntries(dataDir, entries) {
-  if (!dataDir) fail('--queue-entries needs --data-dir');
-  return withLock(dataDir, () => {
-    // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
-    const queued = readPending(dataDir);
-    const byKey = new Map();
-    for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
-    const all = [...byKey.values()];
-    const aside = setAsideDamaged(dataDir, queued.damaged);
-    replacePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');
-    return { count: all.length, aside };
-  });
 }
 
 /* ---------------------------------------------------------------- notes */
