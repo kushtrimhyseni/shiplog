@@ -76,8 +76,9 @@ Writes a standup update you can paste into chat:
   any.
 
 With a project name, only that project's entries, open work and notes are
-used, so you can give separate updates to separate teams. The script reads
-only that project's sessions and notes; Claude still reads the whole Work Log
+used, so you can give separate updates to separate teams. The script still
+reads every project's sessions and notes on this machine, but prints only
+that project's into the conversation; Claude still reads the whole Work Log
 page, so other projects' posted entries are in the conversation too. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
 settings covers all of them. Nothing is posted or
@@ -252,7 +253,11 @@ The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form,
 what follows a passphrase label up to the end of the line, passwords on
 command lines and in sentences such as "the password is hunter22",
-credentials in URLs, private keys, and long random strings. Names such as `credentials`
+credentials in URLs, private keys, and long random strings. It does not
+catch everything: a short password such as `password=123456`, the words
+after the first one in `password: correct horse battery`, and a random
+string with no label that holds only lower-case letters and digits, or a
+`/` (an AWS secret key, for one), stay readable. Names such as `credentials`
 and `ENCRYPTION_KEY` are hidden when their value is at least 8
 characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
 more before it is posted or queued; if that changes an entry, you are shown
@@ -311,11 +316,14 @@ What it does not protect against:
   the next release contains. Read the changelog and the change before you
   update.
 
-To see what the script finds without any content, run:
+To see what the script finds without the text of any message, run:
 
 ```bash
 node scripts/digest.mjs --inspect
 ```
+
+It prints the names of the fields it found and of the tools that were used,
+MCP server names included, and the folder it read.
 
 ## Limits
 

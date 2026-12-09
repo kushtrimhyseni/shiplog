@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 8 December 2026 (version 1.2.2)
+Last updated: 9 December 2026 (after version 1.2.4)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -31,7 +31,10 @@ plugin's data folder, and the script reads that file, removes secrets it
 recognises, saves the note with the date, the time and the name of the
 repository you are working in, and deletes the file. To do that it also reads
 your other notes, to count that day's, and the git settings of the folder you
-are in, for the repository's name. A note that is refused is deleted too.
+are in, for the repository's name. A note that is refused for its text, such
+as an empty one, is deleted too. A file that is refused for its name or its
+place, such as one that is not a draft of this run or is a link, is left
+where it is: it can hold the note as you wrote it, before redaction.
 
 When you run `/shiplog:standup`, Claude saves a copy of the entries in your
 Work Log page to the plugin's data folder, the script reads the entries of the days since your last
@@ -84,7 +87,10 @@ every time they are read, so one saved by an earlier version, before
 redaction or under older rules, is shown and posted as today's rules leave
 it. The files in the data folder keep the text as it was saved until the next
 command that rewrites them: queueing, posting or dropping an entry, or
-clearing notes. Entries already on the Work Log page are passed through it
+clearing notes. A line of the queue or of the notes that cannot be read is
+moved to `pending-unreadable.txt` or `notes-unreadable.txt` in the same
+folder, as it was and without redaction, so that nothing is lost. The plugin
+never deletes those two files: delete them once you have read them. Entries already on the Work Log page are passed through it
 when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.

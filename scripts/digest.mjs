@@ -14,7 +14,7 @@
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
  *                   [--root DIR] [--pattern REGEX] [--no-git] [--repos-file DIR/standup-repos-RUN.json]
- *   node digest.mjs --inspect [--date ...]          field names only, no content
+ *   node digest.mjs --inspect [--date ...]          field and tool names (MCP server names too), no text
  *   node digest.mjs --data-dir DIR --set key=value
  *   node digest.mjs --data-dir DIR --format-entries DIR/approved-RUN.json   print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries DIR/approved-RUN.json
@@ -27,7 +27,9 @@
  *   node digest.mjs --data-dir DIR --add-note DIR/note-draft-RUN.txt    save a note for today
  *   node digest.mjs --data-dir DIR --list-notes [--date ...] [--repos-file DIR/standup-repos-RUN.json]
  *   node digest.mjs --data-dir DIR --clear-notes today|yesterday|YYYY-MM-DD [--ids A,B]
- *   node digest.mjs --standup DIR/PAGE.html --data-dir DIR [--project NAME | --project-file DIR/NAME.txt] [--since YYYY-MM-DD] [--aliases DIR/SETTINGS.json] [--date ...]
+ *   node digest.mjs --standup DIR/standup-page-RUN.html --data-dir DIR [--project NAME | --project-file DIR/standup-project-RUN.txt]
+ *                   [--since YYYY-MM-DD] [--aliases DIR/standup-aliases-RUN.json] [--date ...]
+ *   node digest.mjs --data-dir DIR --settings-rule DIR/declaration-RUN.json   the rules for the page's settings
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -110,7 +112,7 @@ function printHelp() {
     '  --root DIR                          session folder (default ~/.claude/projects)',
     '  --pattern REGEX                     ticket id pattern, overrides config',
     '  --no-git                            skip the git checks',
-    '  --inspect                           print field names found, no content',
+    '  --inspect                           print the field and tool names found, no text',
     '  --set key=value                     save a config value and exit',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
