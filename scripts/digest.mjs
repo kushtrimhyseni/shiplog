@@ -31,10 +31,11 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { IDLE_GAP_MS, REDACT_INPUT_CHARS, OUTPUT_BUDGET, LIMITS, OUTSIDE, ROOTS, fail, ymd, hm, TEXT_FIELDS, INVISIBLE, tidy, projectName, wholeChars, ALIAS_LIMIT, isPlainMap, cut, clip, capList } from './lib/shared.mjs';
 import { realDate, resolveDay, toDate } from './lib/dates.mjs';
+import { ensureDir, writePrivate, replacePrivate, withLock, appendPrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
 
 /* ---------------------------------------------------------------- args */
 
@@ -120,166 +121,6 @@ function printHelp() {
     'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
-}
-
-/* ---------------------------------------------------------------- the data folder */
-
-// What the plugin keeps (the Work Log address, approved entries, notes) is readable by the owner only. On
-// Windows, file modes do not apply and the folder's own permissions decide.
-const PRIVATE = { file: 0o600, dir: 0o700 };
-const posix = process.platform !== 'win32';
-function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } catch { /* not there */ } } }
-function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
-function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
-/** Write a file aside and move it into place, so that a reader never sees half of it. */
-function replacePrivate(file, text) { const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
-
-/**
- * The settings, the queue and the notes are each read, changed and written back. Two runs doing that at the
- * same moment would lose one run's change, so every such change is made while holding one lock for the data
- * folder: a file that only one run can create. A run that cannot get it waits a little, then stops having
- * changed nothing. A lock older than any run lasts was left by a run that was killed, and is taken over.
- */
-const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, stepMs: 25 };
-let lockHeld = null;
-process.on('exit', () => { if (lockHeld) { try { fs.rmSync(lockHeld); } catch { /* already gone */ } } });
-function withLock(dataDir, fn) {
-  ensureDir(dataDir);
-  const file = path.join(dataDir, LOCK.name);
-  const started = Date.now();
-  for (;;) {
-    try { fs.closeSync(fs.openSync(file, 'wx', PRIVATE.file)); break; } catch (e) {
-      if (e.code !== 'EEXIST') fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
-    }
-    let age = null;
-    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }   // freed meanwhile: try again at once
-    if (age > LOCK.staleMs) { try { fs.rmSync(file); } catch { /* another run took it over */ } continue; }
-    if (Date.now() - started > LOCK.waitMs) fail('Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK.stepMs);
-  }
-  // Given back on every way out, an error that ends the run included.
-  lockHeld = file;
-  try { return fn(); } finally { try { fs.rmSync(file); } catch { /* already gone */ } lockHeld = null; }
-}
-function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
-/** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
-function tightenDataFolder(dataDir) {
-  if (!dataDir || !posix) return;
-  for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) tighten(path.join(dataDir, name));
-  // Claude writes the working files (the note draft before redaction, approved entries, copies of the page)
-  // with its own file tool and the default permissions. The folder itself is made private, so that nobody
-  // else can open them either. Only a Claude Code plugin data folder (…/plugins/data/<plugin>) is changed:
-  // a folder given by hand for a test, or by mistake, keeps its permissions.
-  const full = path.resolve(dataDir);
-  if (path.basename(path.dirname(full)) === 'data' && path.basename(path.dirname(path.dirname(full))) === 'plugins') {
-    try { fs.chmodSync(full, PRIVATE.dir); } catch { /* not ours to change */ }
-  }
-}
-
-/** Why no other account may be kept out of the data folder, or null when only this user can open it. Windows: folder permissions decide. */
-function notPrivate(dataDir) {
-  if (!posix) return null;
-  let st;
-  try { st = fs.statSync(dataDir); } catch { return `The data folder ${dataDir} could not be checked. Nothing was written.`; }
-  const own = typeof process.getuid !== 'function' || st.uid === process.getuid();
-  if (own && (st.mode & 0o077) === 0) return null;
-  return `The data folder ${dataDir} can be opened by other accounts on this machine${own ? '' : ', and it belongs to another account'}, so nothing is written there. Make it private with: chmod 700 "${dataDir}". Nothing was written.`;
-}
-
-/**
- * A file the script reads or writes for Claude must sit directly in the plugin's data folder, and be a plain file:
- * not a link, and not in a folder below or beside it. The folder is compared by identity on disk, as a name can be
- * spelled in more than one way. Anything else is refused, so a mistaken or misled call cannot read or overwrite
- * other files. `write` allows a file that does not exist yet.
- */
-function dataFile(dataDir, file, flag, write = false) {
-  if (!dataDir) fail(`${flag} needs --data-dir`);
-  let folder;
-  try { folder = fs.statSync(dataDir, { bigint: true }); } catch { fail(`The data folder ${dataDir} does not exist.`); }
-  const full = path.resolve(String(file));
-  let st = null;
-  try { st = fs.lstatSync(full, { bigint: true }); } catch { if (!write) fail(`${flag}: ${file} does not exist.`); }
-  if (st && !st.isFile()) fail(`${flag}: ${file} is not a plain file. Only plain files in the data folder are read or written.`);
-  // A second name for the same file could sit outside the folder.
-  if (st && st.nlink > 1n) fail(`${flag}: ${file} has another name on disk. Only plain files in the data folder are read or written.`);
-  let parent;
-  try { parent = fs.statSync(path.dirname(full), { bigint: true }); } catch { parent = null; }
-  if (!parent || parent.dev !== folder.dev || parent.ino !== folder.ino) fail(`${flag}: ${file} must be a file directly in the data folder ${dataDir}.`);
-  return full;
-}
-
-/* ---------------------------------------------------------------- working files */
-
-// A note's draft, a standup's page, settings and project name, and the approved entries, page copies and
-// declaration of an end-of-day run are written by Claude's file tool before the script reads them. Two windows
-// can run at the same moment, and with one name for all of them a run could read what another wrote. So each
-// run asks for an id first and names its files with it: <kind>-<run><ext>.
-const WORK = {
-  id: /^[0-9a-f]{12}$/,
-  kinds: {
-    'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
-    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html',
-  },
-  // The names these files had before: one for every run, or with six characters that Claude picked.
-  old: [
-    /^(note-draft\.txt|standup-page\.html|standup-aliases\.json|standup-project\.txt|page-old\.html|page-new\.html)$/,
-    /^approved-\d{4}-\d\d-\d\d-[a-z0-9]{6}\.json$/,
-    /^(queue-done|declaration)-[a-z0-9]{6}\.json$/,
-  ],
-  staleMs: 24 * 60 * 60 * 1000,
-};
-const newRunId = () => randomBytes(6).toString('hex');
-
-/** The part of a working file's name between `<kind>-` and its ending: the run id, when it is one. */
-function workIdIn(name, kind) {
-  const ext = WORK.kinds[kind];
-  return name.startsWith(kind + '-') && name.endsWith(ext) ? name.slice(kind.length + 1, name.length - ext.length) : null;
-}
-
-/**
- * The run id of a working file, which must be named `<kind>-<run><ext>`. Any other name is refused: the names
- * every run shared before, a name whose id was left empty or not filled in, and, with `run`, a file of another run.
- */
-function workFileId(file, kind, flag, run) {
-  const id = workIdIn(path.basename(String(file)), kind);
-  if (id === null || !WORK.id.test(id)) fail(`${flag}: the file must be named ${kind}-<run>${WORK.kinds[kind]}, with the <run> that --run-id printed for this run. Nothing was read.`);
-  if (run !== undefined && id !== run) fail(`${flag}: the file is not of the same run as the page. Every working file of one run carries the same <run>. Nothing was read or written.`);
-  return id;
-}
-
-/**
- * The repositories a standup for one project shows under it, as --standup wrote them for this run. A digest or a
- * notes listing given this file prints nothing of any other repository, so another project's prompts, folders and
- * notes never reach the conversation. A file that cannot be read stops the run: it never falls back to everything.
- */
-function readRepos(dataDir, file) {
-  const full = dataFile(dataDir, file, '--repos-file');
-  workFileId(full, 'standup-repos', '--repos-file');
-  let list;
-  try { list = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
-  if (!Array.isArray(list) || list.length > ALIAS_LIMIT.count || !list.every((n) => typeof n === 'string')) fail(`--repos-file: ${file} must hold the list of repository names that --standup wrote. Nothing was read.`);
-  const names = new Set(list.map((n) => n.toLowerCase()));
-  return (repo) => typeof repo === 'string' && names.has(repo.toLowerCase());
-}
-
-/**
- * A run that was killed leaves its working files behind, and a note's draft holds the text before redaction.
- * A working file is read moments after it is written, so one a day old belongs to no run: it is removed, under
- * its run's name or a name these files had before. Nothing reads a leftover: entries that could not be posted
- * are in the queue. Nothing else in the folder is touched.
- */
-function sweepWorkFiles(dataDir) {
-  if (!dataDir) return;
-  let items;
-  try { items = fs.readdirSync(dataDir, { withFileTypes: true }); } catch { return; }
-  const now = Date.now();
-  for (const d of items) {
-    if (!d.isFile()) continue;                                    // a link or a folder is never a working file
-    const mine = WORK.old.some((re) => re.test(d.name)) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
-    if (!mine) continue;
-    const full = path.join(dataDir, d.name);
-    try { if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) fs.rmSync(full); } catch { /* another run removed it */ }
-  }
 }
 
 /* ---------------------------------------------------------------- config and queue */
