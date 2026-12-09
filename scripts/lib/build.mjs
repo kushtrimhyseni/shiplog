@@ -5,7 +5,7 @@ import { IDLE_GAP_MS, OUTPUT_BUDGET, LIMITS, hm, cut, clip, capList } from './sh
 import { redact } from './redact.mjs';
 import { projectOf } from './standup.mjs';
 import { ticketInfo } from './tickets.mjs';
-import { gitState, git, repoRoot, rootName } from './git.mjs';
+import { gitState, repoRoot, rootName } from './git.mjs';
 import { PUSH_CMD, COMMIT_CMD, newGroup } from './sessions.mjs';
 import { gitEvidence } from './commits.mjs';
 

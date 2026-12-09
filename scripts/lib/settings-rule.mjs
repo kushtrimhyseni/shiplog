@@ -1,5 +1,4 @@
 // shiplog digest: The rule that decides who may read and write the page settings.
-import path from 'node:path';
 import { isPlainMap } from './shared.mjs';
 
 // The levels of the page's database, loosest first. `self` is a level nobody holds, the owner included.

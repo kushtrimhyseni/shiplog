@@ -941,7 +941,9 @@ try {
     ok('a note keeps its id from one reading to the next', () => assert.deepEqual(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.map((n) => n.id), d.userNotes.map((n) => n.id)));
     const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
     ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
-    const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today']));
+    // A note saved in another window while the draft was shown must stay, so the whole day cannot be cleared at once.
+    ok('clearing notes without --ids is refused, and removes nothing', () => { assert.throws(() => node(['--data-dir', data, '--clear-notes', 'today']), /needs --ids/); assert.throws(() => node(['--data-dir', data, '--clear-notes', 'today', '--ids', ' , '])); assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.length, 4); });
+    const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today', '--ids', listed.notes.map((n) => n.id).join(',')]));
     ok('clearing a day removes that day\'s notes and nothing else', () => {
       assert.equal(cleared.cleared, 4); assert.equal(cleared.remaining, 1);
       assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.length, 0);
@@ -1106,7 +1108,7 @@ try {
       const settings = work(ad, 'standup-aliases');
       const write = (doc) => fs.writeFileSync(settings, JSON.stringify(doc));
       const run = (...args) => JSON.parse(node(['--standup', apage, '--data-dir', ad, '--date', '2026-12-05', ...args]));
-      write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk' }, links: {}, locale: 'en-US' });
+      write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk', 'Kite-x': ' Kite  Eye ' }, links: {}, locale: 'en-US' });
       const all = run('--aliases', settings);
       ok('entries are named by the page\'s project names, also those filed by their ticket\'s letters', () => assert.deepEqual(all.entries.map((e) => [e.ticket, e.project]), [['#12', 'Juniper'], ['#12', 'Juniper'], ['ACME-1', 'Kestrel'], ['BETA-2', 'Kestrel']]));
       ok('without a project asked for, there is no list of repositories', () => assert.equal(all.repos, undefined));
@@ -1116,6 +1118,7 @@ try {
       ok('a name merged with the letters of tickets lists those letters', () => assert.deepEqual(run('--aliases', settings, '--project', 'Kestrel').repos, ['BETA', 'Kestrel']));
       const raw = run('--aliases', settings, '--project', 'Juniper-web');
       ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
+      ok('a name saved with two spaces in it is found by the name the page shows', () => { for (const asked of ['Kite Eye', 'Kite  Eye']) { const k = run('--aliases', settings, '--project', asked); assert.equal(k.unknownProject, undefined, asked); assert.deepEqual(k.repos, ['Kite Eye', 'Kite-x']); } });
       ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
       const qfile = work(ad, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
@@ -1312,6 +1315,8 @@ try {
       ok('the same issue number in two merged repositories stays two entries', () => assert.deepEqual(j.ALL.map((e) => e.title), ['Web twelve', 'Api twelve', 'Kestrel work', 'No repository']));
       ok('each keeps its own repository, and opens its own issue', () => { assert.deepEqual(j.ALL.map((e) => e.repo), ['Juniper-web', 'Juniper-api', 'Kestrel', '']); assert.equal(j.ticketLink(j.ALL[0]), 'https://github.com/me/juniper-web/issues/12'); assert.equal(j.ticketLink(j.ALL[1]), 'https://github.com/me/juniper-api/issues/12'); });
       ok('a ticket is linked by its letters, in any case', () => { assert.equal(j.ticketLink(j.ALL[2]), 'https://acme.atlassian.net/browse/ACME-7244'); assert.equal(j.ticketLink({ ticket: 'acme-9', repo: '' }), 'https://acme.atlassian.net/browse/acme-9'); });
+      ok('a ticket id with half a character in it gets no link, not an error that stops the page', () => { assert.equal(j.ticketLink({ ticket: 'ACME-9\ud83d', repo: '' }), ''); assert.equal(j.ticketLink({ ticket: '\ude00ACME-9', repo: '' }), ''); });
+      ok('an approved ticket id loses the half character, and keeps whole ones', () => { assert.equal(cleanEntry({ date: d0, ticket: 'ACME-9\ud83d', title: 't' }).ticket, 'ACME-9\ufffd'); assert.equal(cleanEntry({ date: d0, ticket: 'ACME-9\ud83d\ude00', title: 't' }).ticket, 'ACME-9\ud83d\ude00'); });
       ok('a ticket with no link set for it has none', () => { assert.equal(j.ticketLink(j.ALL[3]), ''); assert.equal(j.ticketLink({ ticket: '#12', repo: 'Kestrel' }), ''); assert.equal(j.ticketLink({ ticket: '#12', repo: '' }), ''); assert.equal(j.ticketLink({ ticket: '', repo: 'Juniper-web' }), ''); });
       ok('the markers follow the merged names', () => { const m = j.marks(); assert.deepEqual(Object.keys(m), ['Juniper', 'Kestrel', 'BETA']); assert.equal(m.Juniper, 0); assert.equal(m.Kestrel, 1); });
       j.state.project = 'Juniper';
@@ -1852,6 +1857,14 @@ try {
     ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
+    // A group that git could not check drops out of the standup's open work: the user is told which, and why.
+    const evidence = new Set([...parser.matchAll(/evidence = (?:[^;]*?\? )?'([a-z-]+)'(?: : '([a-z-]+)')?/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean));
+    ok('a standup shows the digest\'s warnings, and names every group git could not check', () => {
+      assert.match(standupSkill, /Show the user every one of the digest's `warnings`/);
+      const handled = ['no-commits', 'committed', 'committed-and-pushed', 'git-checks-skipped'];
+      assert.ok(evidence.size >= 7, [...evidence].join());
+      for (const value of evidence) if (!handled.includes(value)) assert.ok(standupSkill.includes('`' + value + '`'), value);
+    });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project-<run>\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project-<run>\.txt` from `\$\{CLAUDE_PLUGIN_DATA\}`\. They are this\s+run's working files/); });
   }
 
@@ -1918,7 +1931,7 @@ try {
 
     {
       // A killed run leaves its working files behind. A day later they belong to no run and are removed.
-      const sd = path.join(tmp, 'work-sweep'); fs.mkdirSync(sd);
+      const sd = path.join(tmp, 'sweep-home', '.claude', 'plugins', 'data', 'shiplog-sweep'); fs.mkdirSync(sd, { recursive: true });
       const dayOld = (f) => { const t = new Date(Date.now() - 25 * 60 * 60 * 1000); fs.lutimesSync(f, t, t); };
       const make = (name, text = 'left behind') => { const f = path.join(sd, name); fs.writeFileSync(f, text); dayOld(f); return f; };
       const oldNames = ['note-draft.txt', 'standup-page.html', 'standup-aliases.json', 'standup-project.txt', 'page-old.html', 'page-new.html', 'approved-2026-12-01-ab12cd.json', 'queue-done-ab12cd.json', 'declaration-ab12cd.json'];
@@ -1940,6 +1953,13 @@ try {
       ok('nothing else in the data folder is removed, however old', () => assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []));
       ok('a folder with the name of a working file is kept, with what it holds', () => assert.ok(fs.existsSync(path.join(folder, 'inner.txt'))));
       if (linked) ok('a link with the name of a working file is kept, and so is the file it points to', () => { assert.ok(fs.lstatSync(link).isSymbolicLink()); assert.equal(fs.readFileSync(target, 'utf8'), 'kept'); });
+      // A folder given by hand as --data-dir can hold files of the old plain names that are someone's own.
+      const byHand = path.join(tmp, 'work-sweep-by-hand'); fs.mkdirSync(byHand);
+      const own = oldNames.map((name) => { const f = path.join(byHand, name); fs.writeFileSync(f, 'my own file'); dayOld(f); return f; });
+      const run = path.join(byHand, path.basename(work(byHand, 'page-old', 7))); fs.writeFileSync(run, 'left behind'); dayOld(run);
+      node(['--data-dir', byHand, '--list-notes']);
+      ok('in a folder that is not a plugin data folder, files of the old plain names are kept, however old', () => assert.deepEqual(own.filter((f) => !fs.existsSync(f)), []));
+      ok('and a working file named with a run id is still removed there', () => assert.ok(!fs.existsSync(run)));
     }
 
     {
