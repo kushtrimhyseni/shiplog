@@ -5,6 +5,59 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.2.5
+
+Fixed, from the same review as 1.2.4:
+
+- On Windows, two commands at once no longer make one of them stop with
+  "could not be locked: EPERM". A lock file that cannot be read no longer
+  makes a command run without end.
+- `/shiplog:note` refuses a draft that is a link to another file, as every
+  other command does. Before, a hard link in the data folder was read, and
+  the text of the file it named was saved as a note.
+- When `/shiplog:today` updates an older Work Log page, the lines it took
+  out, redacted or shortened are named by date, ticket and title. Before,
+  only line numbers of a copy that was deleted at the end of the update were
+  given.
+- When `/shiplog:today` updates an older Work Log page, it asks how many
+  entries the page shows at its top and does not publish when the copy it
+  made holds fewer. Before, its check could not notice a copy that had lost
+  lines.
+- A page update no longer undoes a correction written into the page by hand
+  with a space after the date or without a title: it reads such a line as
+  the page shows it. The standup does too.
+- A ticket id with half of an emoji in it no longer leaves the Work Log page
+  empty: the page gives that ticket no link, and the plugin no longer posts
+  such an id. A page already published keeps its old code until it is
+  updated for another reason.
+- `--clear-notes` needs the ids of the notes that were shown. It used to
+  clear a whole day without them, which could remove a note saved in
+  another window meanwhile.
+- `/shiplog:today` keeps a queued duplicate until you have had the chance to
+  post it anyway, skips tidying the queue when there is nothing to drop,
+  says when damaged queue lines were set aside, and no longer queues an
+  entry you declined after redaction.
+- `/shiplog:standup` shows the warnings of the day's digest, and names the
+  work it could not check against git (git missing, a removed worktree),
+  instead of leaving it out silently.
+- A project name saved in the page's settings with two spaces in it is
+  found by `/shiplog:standup`. Before, it showed on the page but the standup
+  said it did not know it.
+- The clean-up of working files left by an earlier version removes files of
+  their old plain names (such as `page-old.html`) only in the plugin's own
+  data folder, not in a folder given by hand with `--data-dir`.
+- The README and the privacy policy now say what the plugin does in a few
+  places where they said more: a standup for one project reads every
+  project's sessions and prints only that project's; what redaction does not
+  catch; what `--inspect` prints; which refused note drafts are left on
+  disk; and the two files that keep damaged lines unredacted.
+
+Changed, with nothing different in what the plugin does:
+
+- A repository's name is worked out in one place, and three imports the
+  split into modules left unused are gone. New checks make sure the script
+  loads no network code and runs only read-only git commands.
+
 ## 1.2.4
 
 `main` carried the number 1.2.3 after that release was tagged, while the
