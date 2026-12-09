@@ -1855,7 +1855,7 @@ try {
       assert.match(tidyStep, /Drop a duplicate only after the user was told/);
       assert.match(tidyStep, /`unreadableQueueLines`/);
     });
-    ok('an entry declined after redaction is taken out of the approved file, so a failed post does not queue it', () => assert.match(today, /If the user declines\s+an entry instead, write the file again without it/));
+    ok('an entry declined after redaction is taken out of the approved file, so a failed post does not queue it', () => { assert.match(today, /If the user declines\s+an entry instead, write the file again without it/); assert.match(today, /When no entry is left, delete\s+`approved-<run>\.json` instead/); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project-<run>\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project-<run>\.txt` from `\$\{CLAUDE_PLUGIN_DATA\}`\. They are this\s+run's working files/); });

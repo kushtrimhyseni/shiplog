@@ -306,7 +306,9 @@ meaning, the user can word it again: write the file again and run the command
 again. Never post the wording from before the redaction. If the user declines
 an entry instead, write the file again without it and run the command again,
 so that the file holds only entries the user said yes to: if the post fails,
-everything in it is queued as approved.
+everything in it is queued as approved. When no entry is left, delete
+`approved-<run>.json` instead and do not run the command: it refuses an empty
+file, and there is nothing new to post.
 
 If the user also wants the queued entries posted, insert the lines you got in
 step 1 under "Queued entries", exactly as they were printed then. Do not fetch
