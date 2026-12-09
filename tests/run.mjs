@@ -1853,6 +1853,14 @@ try {
       for (const cmd of gitCalls) { assert.ok(parser.slice(0, parser.indexOf('*/')).includes(cmd), 'script header: ' + cmd); assert.ok(readme.includes('`' + cmd), 'README: ' + cmd); }
     });
     ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
+    // Tidying the queue: each answer is read, nothing is dropped before the user could keep it, and a declined entry is not queued.
+    ok('the queue is tidied only with something to drop, a duplicate only once the user let it go, and its answer is read', () => {
+      const tidyStep = today.slice(today.indexOf('### Tidy the queue'), today.indexOf('### Clear the day'));
+      assert.match(tidyStep, /When there is no such\s+entry, skip this step/);
+      assert.match(tidyStep, /Drop a duplicate only after the user was told/);
+      assert.match(tidyStep, /`unreadableQueueLines`/);
+    });
+    ok('an entry declined after redaction is taken out of the approved file, so a failed post does not queue it', () => { assert.match(today, /If the user declines\s+an entry instead, write the file again without it/); assert.match(today, /When no entry is left, delete\s+`approved-<run>\.json` instead/); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
     ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
     // A group that git could not check drops out of the standup's open work: the user is told which, and why.
