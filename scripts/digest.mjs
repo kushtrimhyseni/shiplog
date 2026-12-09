@@ -169,7 +169,7 @@ async function main() {
     try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
     catch (e) { fail(e.message); }
     writePrivate(to, result.html);
-    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, lineDetails: result.details, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, shownEntries: result.shown, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, lineDetails: result.details, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
     return;
   }
   if (args.settingsRule) {
