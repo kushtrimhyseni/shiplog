@@ -214,7 +214,7 @@ access to it.
 
 The plugin has three commands and no hooks, MCP servers or background processes.
 When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude runs the bundled script
-`scripts/digest.mjs` with Node.js. The script reads local files and runs
+`scripts/digest.mjs` (with its modules in `scripts/lib/`) with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
@@ -401,6 +401,7 @@ skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
 skills/standup/SKILL.md           the /shiplog:standup command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
+scripts/lib/                      the script's modules, one per area
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
 CHANGELOG.md                      what each release changed

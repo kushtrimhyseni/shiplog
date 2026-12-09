@@ -8,6 +8,9 @@
  * are read-only (rev-parse, log, rev-list, for-each-ref, merge-base,
  * symbolic-ref, diff-tree, config --get, config --get-regexp).
  *
+ * This file reads the flags and runs one command. The rest of the code is in
+ * scripts/lib, one module per area, and what is said above holds for all of it.
+ *
  * Usage:
  *   node digest.mjs [--date today|yesterday|YYYY-MM-DD] [--data-dir DIR]
  *                   [--root DIR] [--pattern REGEX] [--no-git] [--repos-file DIR/standup-repos-RUN.json]

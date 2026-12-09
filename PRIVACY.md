@@ -9,7 +9,7 @@ has no access to your Work Log.
 ## What the plugin reads
 
 When you run `/shiplog:today`, a script bundled with the plugin
-(`scripts/digest.mjs`) reads, on the computer where you run it:
+(`scripts/digest.mjs`, with its modules in `scripts/lib/`) reads, on the computer where you run it:
 
 - the Claude Code session files under `~/.claude/projects/` that were changed
   on or after the start of the chosen day. Each such file is read in full, and

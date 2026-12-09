@@ -13,7 +13,7 @@ export const gitState = { missing: false, timeouts: 0, reflogCut: false, redirec
 // from adopting a folder that merely looks like a repository inside a checkout, config and all.
 const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'core.pager=cat', '-c', 'protocol.ext.allow=never',
   '-c', 'log.mailmap=false', '-c', 'safe.bareRepository=explicit'];
-// git is started from this script's own folder, never from the project: on Windows a program is looked for in
+// git is started from the plugin's own scripts folder, never from the project: on Windows a program is looked for in
 // the current folder before the PATH, and the project is not a place to run programs from. Every call names
 // its repository with -C.
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
