@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry } from '../scripts/digest.mjs';
+import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -1285,7 +1285,18 @@ try {
         ].map((e) => (typeof e === 'string' ? e : pageLine(e)));
         const asPage = (lines) => page.replace(marker, () => [...lines, marker].join('\n'));
         const r = rebuildPage(asPage(block), page);
-        ok('the rebuild counts the entries exactly as the page shows them at its top', () => { assert.equal(r.shown, shown(block).ALL.length); assert.notEqual(r.shown, r.entries); });
+        // A correction written by hand the way the page still reads it: a space after the date, or no title.
+        const byHand = [pageLine({ date: d0, ticket: 'HX-1', title: 'First wording' }), JSON.stringify({ date: d0 + ' ', ticket: 'HX-1', title: 'Corrected by hand' }),
+          pageLine({ date: d0, ticket: 'HX-2', title: 'Title taken out later' }), JSON.stringify({ date: d0, ticket: 'HX-2', title: ' ' })];
+        const fixedByHand = rebuildPage(asPage(byHand), page);
+        ok('a correction by hand that the page reads is kept as the entry, not as a note that brings the earlier wording back', () => {
+          assert.deepEqual(shown(byHand).ALL.map((e) => [e.ticket, e.title]).sort(), [['HX-1', 'Corrected by hand'], ['HX-2', '']]);
+          assert.deepEqual(fixedByHand.unreadable, []); assert.equal(fixedByHand.entries, 2); assert.equal(fixedByHand.superseded.length, 2);
+          assert.ok(fixedByHand.html.includes('Corrected by hand')); assert.ok(!fixedByHand.html.includes('First wording')); assert.ok(!fixedByHand.html.includes('Title taken out later'));
+          assert.equal(fixedByHand.shown, fixedByHand.entries);
+        });
+        ok('the standup reads such a correction as the page shows it', () => assert.deepEqual(standupFrom(asPage(byHand), day(tomorrow), null).entries.map((e) => [e.ticket, e.title]).sort(), [['HX-1', 'Corrected by hand'], ['HX-2', '(no title)']]));
+        ok('the rebuild counts the entries exactly as the page shows them at its top', () => { assert.equal(r.shown, shown(block).ALL.length); const ahead = rebuildPage(asPage([pageLine({ date: day(later), ticket: 'T-2', title: 'Next week' })]), page); assert.equal(ahead.entries, 1); assert.equal(ahead.shown, 0); });
         ok('a copy that lost a line shows fewer entries than the page, though its own numbers add up', () => { const short = rebuildPage(asPage(block.slice(2)), page); assert.equal(short.shown, r.shown - 1); assert.equal(short.entries + short.unreadable.length + short.superseded.length, short.linesIn); });
       }
       const two = shown([{ date: d0, ticket: 'K-1', repo: 'Kestrel', title: 'Kestrel work' }, { date: d0, ticket: 'J-1', repo: 'Juniper', title: 'Juniper work' }, '# a note line', '{"date": broken']);
@@ -2377,10 +2388,10 @@ try {
       const html = pageOf(first, '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off', second);
       const r = rebuildPage(html, page);
       ok('a line that cannot be read is never taken for an earlier copy: it is kept as a note', () => { assert.deepEqual(r.unreadable, [lineOf(html, 'cut off')]); assert.ok(r.html.includes('UNREADABLE LINE KEPT')); assert.ok(r.html.includes('cut off')); assert.deepEqual(r.superseded, [lineOf(html, 'first wording')]); assert.equal(r.entries, 1); adds(r); });
-      // The page reads a date with a space around it; the script does not. Such a line must be reported, not kept unseen.
+      // The page reads a date with a space around it, and so does the script: as the earlier copy, the line is replaced and reported.
       const spaced = pageOf('{"date":" 2026-12-01","ticket":"ACME-1","title":"spaced date"}', second);
       const rs = rebuildPage(spaced, page);
-      ok('a line whose date the script cannot read is reported and kept as a note, not left as an entry', () => { assert.deepEqual(rs.unreadable, [lineOf(spaced, 'spaced date')]); assert.equal(rs.entries, 1); adds(rs); });
+      ok('a line with a space around its date is read as the page reads it: an earlier copy, replaced and reported', () => { assert.deepEqual(rs.unreadable, []); assert.deepEqual(rs.superseded, [lineOf(spaced, 'spaced date')]); assert.equal(rs.entries, 1); assert.ok(!rs.html.includes('spaced date')); adds(rs); });
     }
 
     // Made up, and in no provider's key format: a push with a key-shaped text in it is refused by the host.

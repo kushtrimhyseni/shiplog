@@ -1,7 +1,7 @@
 // shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
 import { REDACT_INPUT_CHARS, cut } from './shared.mjs';
 import { settle } from './redact.mjs';
-import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry } from './entries.mjs';
+import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry, asThePageReadsIt } from './entries.mjs';
 import { realDate } from './dates.mjs';
 
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
@@ -141,7 +141,7 @@ export function rebuildPage(oldHtml, templateHtml) {
     if (l.note) { kept.push(note(l, l.text.slice(UNREADABLE_NOTE.length))); notes++; continue; }
     let item = null;
     try {
-      const was = JSON.parse(l.text.replace(/,$/, ''));
+      const was = asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')));
       const plain = cleanEntry(was), hidden = redactEntry(was);
       // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
       // the stored form, and the line is reported so that the person can look at what was cut.

@@ -9,6 +9,19 @@ import { settle } from './redact.mjs';
 const ENTRY_TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
 export const ENTRY_TEXT = ['ticket', 'repo', 'title', 'problem', 'fix', 'why'];
 
+const NO_TITLE = '(no title)';   // what the page shows for an entry with no title
+/**
+ * A line of the page as the page itself reads it: the page trims the date, and shows an entry with no title as
+ * "(no title)". A line corrected by hand in that form is an entry on the page, so the rebuild and the standup read
+ * it as one too, instead of keeping it as a note and bringing back the earlier wording it replaced.
+ */
+export function asThePageReadsIt(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+  const out = { ...obj };
+  if (typeof out.date === 'string') out.date = out.date.trim();
+  if (out.title === undefined || out.title === null || !tidy(out.title)) out.title = NO_TITLE;
+  return out;
+}
 export function cleanEntry(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('An entry must be a JSON object');
   if (!realDate(obj.date)) throw new Error(`An entry needs a real date as YYYY-MM-DD, got "${obj.date}"`);

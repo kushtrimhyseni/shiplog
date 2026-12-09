@@ -1,7 +1,7 @@
 // shiplog digest: Standup lines from the page, by project.
 import { ymd, ALIAS_LIMIT, isPlainMap, clip } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { entryKey, redactEntry } from './entries.mjs';
+import { entryKey, redactEntry, asThePageReadsIt } from './entries.mjs';
 import { dataLines } from './page.mjs';
 
 /** The project an entry is filed under, by the page's own rule: its repository, else its ticket's letters. */
@@ -69,7 +69,7 @@ export function standupFrom(html, today, project, { since = null, days = null, a
     if (l.note) continue;
     let e;
     // A line posted by an earlier version was never redacted, so it passes today's rules as it is read.
-    try { e = redactEntry(JSON.parse(l.text.replace(/,$/, ''))).entry; } catch { unreadable++; continue; }
+    try { e = redactEntry(asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')))).entry; } catch { unreadable++; continue; }
     // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
     byKey.set(entryKey(e), e);
   }
