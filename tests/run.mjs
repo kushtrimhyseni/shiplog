@@ -46,7 +46,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html' };
+const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -1783,7 +1783,7 @@ try {
     });
     ok('when redaction changes an approved entry, the user sees the new line and says yes before it is posted', () => { assert.match(today, /`shiplog: redaction changed entry`/); assert.match(today, /wait for a yes before you post/); assert.ok(parser.includes('shiplog: redaction changed entry') || parser.includes('redaction changed entry ${')); });
     const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
-    ok('a standup for one project filters sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /groups and items whose `repo` is one\s+of the names in `repos`/); assert.match(standupSkill, /notes whose `repo` is one of the\s+names in `repos`/); assert.match(standupSkill, /--aliases/); });
+    ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
     ok('a standup passes the project name in a file, never in the command, so every name the page accepts works', () => { assert.match(standupSkill, /--project-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-project-<run>\.txt"/); assert.ok(!/--project '/.test(standupSkill)); assert.ok(!/underscores/.test(standupSkill)); assert.match(standupSkill, /`standup-project-<run>\.txt` from `\$\{CLAUDE_PLUGIN_DATA\}`\. They are this\s+run's working files/); });
   }
 
@@ -2398,6 +2398,76 @@ try {
       ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
+  }
+
+  section('a standup for one project reads only that project');
+  {
+    // Two projects worked on the same day. A standup for Wren must not bring Osprey's prompts, folders, commits,
+    // notes, queued entries or warnings into the conversation, not even to filter them there.
+    const label = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const today = label(now), twoDaysAgo = label(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2));
+    const wren = makeRepo('pf-wren'); sh(wren, 'remote', 'add', 'origin', 'https://github.com/acme/Wren.git');
+    const osprey = makeRepo('pf-osprey'); sh(osprey, 'remote', 'add', 'origin', 'https://github.com/acme/Osprey.git');
+    sh(wren, 'checkout', '-q', '-b', 'feature/WREN-3-by-hand'); commit(wren, 'WREN-BY-HAND subject'); sh(wren, 'checkout', '-q', 'main');
+    sh(osprey, 'checkout', '-q', '-b', 'feature/OSP-5-by-hand'); commit(osprey, 'OSPREY-COMMIT-SUBJECT'); sh(osprey, 'checkout', '-q', 'main');
+    const gone = path.join(tmp, 'gone-osprey-folder');
+    const root = sessions('project-filter', {
+      '-wren/s.jsonl': [user(at(9, 0), wren, 'main', 'WREN-PROMPT tidy the export')],
+      '-osprey/s.jsonl': [user(at(10, 0), osprey, 'main', 'OSPREY-SECRET-PROMPT plan the merger')],
+      '-gone/s.jsonl': [user(at(11, 0), gone, 'main', 'OSPREY-GONE-PROMPT in a folder since removed')]
+    });
+    const pdata = path.join(tmp, 'pf-data'); fs.mkdirSync(pdata);
+    // A repoRoots folder removed since it was set: its warning names it.
+    const rootsGone = path.join(tmp, 'osprey-roots-missing'); fs.mkdirSync(rootsGone);
+    node(['--data-dir', pdata, '--set', 'repoRoots=' + rootsGone]); fs.rmSync(rootsGone, { recursive: true });
+    fs.writeFileSync(path.join(pdata, 'notes.jsonl'), [
+      { date: today, time: '09:30', text: 'WREN-NOTE called the client about the export', repo: 'WREN' },
+      { date: today, time: '10:30', text: 'OSPREY-NOTE-TODAY the merger is confidential', repo: 'Osprey' },
+      { date: twoDaysAgo, time: '10:30', text: 'OSPREY-NOTE-OLD never logged', repo: 'Osprey' }
+    ].map((n) => JSON.stringify(n)).join('\n') + '\n');
+    fs.writeFileSync(path.join(pdata, 'pending.jsonl'), JSON.stringify({ date: today, ticket: 'OSP-9', repo: 'Osprey', title: 'OSPREY-QUEUED-TITLE', type: 'feature', problem: 'p', fix: 'f', why: 'w' }) + '\n');
+    const spage = work(pdata, 'standup-page', 41);
+    fs.writeFileSync(spage, fs.readFileSync(template, 'utf8').replace('#APPEND-NEW-ENTRIES-ABOVE', () => [
+      pageLine({ date: twoDaysAgo, ticket: 'WREN-1', repo: 'Wren', title: 'Export fixed', type: 'bug', fix: 'f' }),
+      pageLine({ date: twoDaysAgo, ticket: 'OSP-1', repo: 'Osprey', title: 'Merger page', type: 'feature', fix: 'f' }),
+      '#APPEND-NEW-ENTRIES-ABOVE'].join('\n')));
+    const plain = JSON.stringify(digest(root, '--data-dir', pdata));
+    const markers = ['OSPREY-SECRET-PROMPT', 'OSPREY-GONE-PROMPT', 'OSPREY-COMMIT-SUBJECT', 'OSPREY-NOTE-TODAY', 'OSPREY-QUEUED-TITLE', 'gone-osprey-folder', 'osprey-roots-missing', 'OSP-5-by-hand'];
+    ok('without a project, the digest of that day holds the other project in every place it can be', () => { for (const m of markers) assert.ok(plain.includes(m), m); assert.ok(JSON.parse(plain).notesOtherDays.some((d) => d.date === twoDaysAgo)); });
+    const picked = JSON.parse(node(['--standup', spage, '--data-dir', pdata, '--project', 'wren']));
+    const reposFile = work(pdata, 'standup-repos', 41);
+    ok('a standup for one project writes the names it shows under that project to a file of the same run', () => { assert.equal(picked.reposFile, reposFile); assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), picked.repos); assert.ok(picked.repos.some((r) => r.toLowerCase() === 'wren')); });
+    ok('a standup with no project writes no such file', () => { const page2 = work(pdata, 'standup-page', 42); fs.copyFileSync(spage, page2); const all = JSON.parse(node(['--standup', page2, '--data-dir', pdata])); assert.equal(all.reposFile, undefined); assert.ok(!fs.existsSync(work(pdata, 'standup-repos', 42))); });
+    const f = digest(root, '--data-dir', pdata, '--repos-file', reposFile);
+    const ftext = JSON.stringify(f);
+    ok('with the file, the digest holds nothing of the other project: no prompt, folder, commit, note, queued entry or warning', () => { for (const m of markers) assert.ok(!ftext.includes(m), m); assert.ok(!/osprey/i.test(ftext), ftext.match(/.{0,60}osprey.{0,60}/i)?.[0]); });
+    ok('the project\'s own session, outside commit and note are kept, whatever the letter case', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['WREN']); });
+    ok('queued entries are left out, with a note that the standup gives the project\'s own', () => { assert.deepEqual(f.pending, []); assert.match(f.pendingNote, /project/); });
+    ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
+    ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
+    const ln = JSON.parse(node(['--data-dir', pdata, '--list-notes', '--repos-file', reposFile]));
+    ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['WREN']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
+    const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
+    const emptyFile = work(pdata, 'standup-repos', 43); fs.writeFileSync(emptyFile, '[]');
+    const e = digest(root, '--data-dir', pdata, '--repos-file', emptyFile);
+    ok('an empty list shows nothing, never everything', () => { assert.deepEqual(e.groups, []); assert.deepEqual(e.otherCommits, []); assert.deepEqual(e.userNotes, []); assert.ok(!/osprey|wren/i.test(JSON.stringify(e))); });
+    const misnamed = path.join(pdata, 'repos.json'); fs.writeFileSync(misnamed, '["Wren"]');
+    const badJson = work(pdata, 'standup-repos', 44); fs.writeFileSync(badJson, '["Wren"');
+    const notList = work(pdata, 'standup-repos', 45); fs.writeFileSync(notList, '{"repos":["Wren"]}');
+    const notNames = work(pdata, 'standup-repos', 46); fs.writeFileSync(notNames, '["Wren", 7]');
+    const outside = path.join(tmp, `standup-repos-${runOf(47)}.json`); fs.writeFileSync(outside, '["Wren"]');
+    for (const [what, file] of [['a file of another name', misnamed], ['a file that is not JSON', badJson], ['JSON that is not a list', notList], ['a list with something other than names', notNames], ['a file outside the data folder', outside]]) {
+      ok(`${what} is refused, and nothing is printed`, () => { for (const args of [['--root', root, '--data-dir', pdata, '--repos-file', file], ['--data-dir', pdata, '--list-notes', '--repos-file', file]]) { const r = refused(args); assert.ok(r, 'not refused'); assert.equal(r.out, ''); } });
+    }
+    ok('--repos-file needs the data folder', () => assert.ok(refused(['--root', root, '--repos-file', reposFile])));
+    const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
+    ok('the standup skill passes the file to both session readings and to the notes, and leaves no filtering to Claude', () => {
+      assert.match(standupSkill.replace(/\s+/g, ' '), /add `--repos-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-repos-<run>\.json"` to every command in this step/);
+      const step2 = standupSkill.slice(standupSkill.indexOf('## 2.'), standupSkill.indexOf('## 3.'));
+      assert.match(step2, /--date <to>/); assert.match(step2, /once\s+more for `lastDay`/); assert.match(step2, /--list-notes/);
+      assert.ok(!/keep only groups and items whose `repo`/.test(standupSkill)); assert.ok(!/keep only notes whose `repo`/.test(standupSkill));
+      assert.match(standupSkill, /delete `standup-repos-<run>\.json` from `\$\{CLAUDE_PLUGIN_DATA\}`/);
+    });
   }
 
   console.log(`\n${passed} checks passed`);
