@@ -2,6 +2,7 @@
 import { REDACT_INPUT_CHARS, cut } from './shared.mjs';
 import { settle } from './redact.mjs';
 import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry } from './entries.mjs';
+import { realDate } from './dates.mjs';
 
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
 const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
@@ -67,6 +68,31 @@ export function dataLines(html) {
  * page built here finds nothing more to take out. A line that cannot be read is never dropped: it is kept as a
  * note, redacted as text.
  */
+/**
+ * The number of entries the page itself shows at its top ("N entries"), counted from the lines of its data block
+ * by the page's own rules, the same in every released template: a line that reads as a JSON object, with a real
+ * date no later than tomorrow, and one per day and ticket (an issue number such as #12 also per repository, and
+ * no ticket per title). The person compares it with the live page before an update is published: the copy of the
+ * data block is made by hand, and a copy that lost lines gives a smaller number. Every other count of the rebuild
+ * comes from the copy itself, so it cannot show that.
+ */
+export function shownCount(lines) {
+  const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+  const t = new Date(), horizon = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
+  const keys = new Set();
+  for (const l of lines) {
+    if (l.note) continue;
+    let o = null;
+    try { o = JSON.parse(l.text.replace(/,$/, '')); } catch { continue; }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
+    const date = str(o.date), d = realDate(date);
+    if (!d || d > horizon) continue;
+    const ticket = str(o.ticket);
+    keys.add(date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
+  }
+  return keys.size;
+}
+
 export function rebuildPage(oldHtml, templateHtml) {
   const lines = dataLines(oldHtml);
   if (lines === null) throw new Error('This page has no Work Log data block');
@@ -138,7 +164,7 @@ export function rebuildPage(oldHtml, templateHtml) {
   const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
   const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
   return {
-    html, linesIn: lines.length - notes, entries: entries.length, unreadable, superseded, redacted, changed, details,
+    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines), unreadable, superseded, redacted, changed, details,
     notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
   };
 }

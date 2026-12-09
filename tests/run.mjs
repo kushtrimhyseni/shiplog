@@ -1269,6 +1269,25 @@ try {
       ok('the page shows the later of two lines for the same work', () => assert.deepEqual(fixed.ALL.map((e) => e.title), ['Corrected wording']));
       const twelve = shown([{ date: d0, ticket: '#12', repo: 'frontend', title: 'Front' }, { date: d0, ticket: '#12', repo: 'billing-api', title: 'Billing' }]);
       ok('the page keeps the same issue number in two repositories apart', () => assert.deepEqual(twelve.ALL.map((e) => e.title), ['Front', 'Billing']));
+      {
+        // The rebuild's shownEntries is the number at the top of the page, so the person can compare the copy with
+        // the live page. Lines where the page and the rebuild judge differently are in the block on purpose.
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1), later = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 9);
+        const day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const block = [
+          { date: d0, ticket: 'ACME-1', repo: 'Kestrel', title: 'First wording' }, { date: d0, ticket: 'acme-1', repo: 'Kestrel', title: 'Corrected wording' },
+          { date: d0, ticket: '#12', repo: 'frontend', title: 'Front' }, { date: d0, ticket: '#12', repo: 'Billing-API', title: 'Billing' },
+          { date: d0, ticket: '', title: 'Rotate ' + S.gh }, { date: d0, ticket: '', title: 'Rotate ' + S.gh.slice(0, -1) + 'Z' },
+          { date: d0, ticket: '', title: ' Same title ' }, { date: d0, title: 'same TITLE' },
+          JSON.stringify({ date: d0, ticket: 'NT-1' }), JSON.stringify({ date: day(tomorrow), ticket: 'T-1', title: 'Tomorrow' }),
+          JSON.stringify({ date: day(later), ticket: 'T-2', title: 'Next week' }), JSON.stringify({ date: '2026-02-30', ticket: 'BAD-1', title: 'No such day' }),
+          '{"date": broken', '# a note line', '[1, 2]', JSON.stringify({ date: d0, ticket: 'ACME-9', title: 'Trailing comma' }) + ',',
+        ].map((e) => (typeof e === 'string' ? e : pageLine(e)));
+        const asPage = (lines) => page.replace(marker, () => [...lines, marker].join('\n'));
+        const r = rebuildPage(asPage(block), page);
+        ok('the rebuild counts the entries exactly as the page shows them at its top', () => { assert.equal(r.shown, shown(block).ALL.length); assert.notEqual(r.shown, r.entries); });
+        ok('a copy that lost a line shows fewer entries than the page, though its own numbers add up', () => { const short = rebuildPage(asPage(block.slice(2)), page); assert.equal(short.shown, r.shown - 1); assert.equal(short.entries + short.unreadable.length + short.superseded.length, short.linesIn); });
+      }
       const two = shown([{ date: d0, ticket: 'K-1', repo: 'Kestrel', title: 'Kestrel work' }, { date: d0, ticket: 'J-1', repo: 'Juniper', title: 'Juniper work' }, '# a note line', '{"date": broken']);
       two.state.project = 'Kestrel';
       const copied = two.copyBody();
@@ -1417,7 +1436,7 @@ try {
       const oldFile = work(rdata, 'page-old'), newFile = work(rdata, 'page-new');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
-      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'lineDetails', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'shownEntries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'lineDetails', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
@@ -2448,6 +2467,7 @@ try {
       ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
       ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
+      ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); assert.match(skill, /If the user cannot look at the page now, say that this comparison was not made/); });
       ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }

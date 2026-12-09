@@ -400,12 +400,22 @@ To update:
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html" --out "${CLAUDE_PLUGIN_DATA}/page-new-<run>.html"
    ```
 
-   It reports `linesIn`, `entries`, `unreadableLines`, `supersededLines`,
+   It reports `linesIn`, `entries`, `shownEntries`, `unreadableLines`, `supersededLines`,
    `redactedLines`, `changedLines`, `lineDetails` and `unreadableNotesKept`. Check that
    `entries` plus the number of unreadable lines plus the number of
    superseded lines equals `linesIn`, and tell the user the numbers. If they
    do not add up, do not publish: queue any approved entry that is not
-   posted and verified yet, as described below, then stop.
+   posted and verified yet, as described below, then stop. These numbers
+   all come from the copy, so they cannot show that the copy lost a line.
+   That is what `shownEntries` is for: the number of entries the page shows
+   at its top, worked out from the copy by the page's own rules. Ask the user
+   what the top of their Work Log reads now, such as "214 entries, the last
+   on …", and compare. If the numbers differ, the copy is missing lines: do
+   not publish. Save the block again as in step 1 and run the command again,
+   once. If they still differ, tell the user both numbers, queue any approved
+   entry that is not posted and verified yet, as described below, then stop.
+   If the user cannot look at the page now, say that this comparison was not
+   made, and go on.
    `supersededLines` lists earlier
    lines of an entry that was posted again with the same date and ticket:
    the page showed only the later line, and the earlier one is left out of
