@@ -15,7 +15,9 @@ export function cleanEntry(obj) {
   const out = { date: String(obj.date), ticket: '' };
   for (const [f, max] of Object.entries(TEXT_FIELDS)) {
     if (obj[f] === undefined || obj[f] === null) continue;
-    const text = tidy(obj[f]);
+    let text = tidy(obj[f]);
+    // Half of a two-part character in a ticket id breaks the link a page builds from it: it becomes U+FFFD.
+    if (f === 'ticket') text = text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
     if (text || f === 'ticket') out[f] = wholeChars(text, max);
   }
   if (!out.title) throw new Error('An entry needs a title');
