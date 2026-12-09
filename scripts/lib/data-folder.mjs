@@ -49,6 +49,11 @@ export function withLock(dataDir, fn) {
   try { return fn(); } finally { try { fs.rmSync(file); } catch { /* already gone */ } lockHeld = null; }
 }
 export function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+/** A Claude Code plugin data folder (…/plugins/data/<plugin>), not a folder given by hand for a test or by mistake. */
+function isPluginDataFolder(dataDir) {
+  const full = path.resolve(dataDir);
+  return path.basename(path.dirname(full)) === 'data' && path.basename(path.dirname(path.dirname(full))) === 'plugins';
+}
 /** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
 export function tightenDataFolder(dataDir) {
   if (!dataDir || !posix) return;
@@ -57,9 +62,8 @@ export function tightenDataFolder(dataDir) {
   // with its own file tool and the default permissions. The folder itself is made private, so that nobody
   // else can open them either. Only a Claude Code plugin data folder (…/plugins/data/<plugin>) is changed:
   // a folder given by hand for a test, or by mistake, keeps its permissions.
-  const full = path.resolve(dataDir);
-  if (path.basename(path.dirname(full)) === 'data' && path.basename(path.dirname(path.dirname(full))) === 'plugins') {
-    try { fs.chmodSync(full, PRIVATE.dir); } catch { /* not ours to change */ }
+  if (isPluginDataFolder(dataDir)) {
+    try { fs.chmodSync(path.resolve(dataDir), PRIVATE.dir); } catch { /* not ours to change */ }
   }
 }
 
@@ -160,9 +164,12 @@ export function sweepWorkFiles(dataDir) {
   let items;
   try { items = fs.readdirSync(dataDir, { withFileTypes: true }); } catch { return; }
   const now = Date.now();
+  // The old names are plain (page-old.html, note-draft.txt): in a folder given by hand they can be someone's own
+  // files, so they are removed in a plugin data folder only. A name with a run id is the plugin's anywhere.
+  const oldNames = isPluginDataFolder(dataDir);
   for (const d of items) {
     if (!d.isFile()) continue;                                    // a link or a folder is never a working file
-    const mine = WORK.old.some((re) => re.test(d.name)) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
+    const mine = (oldNames && WORK.old.some((re) => re.test(d.name))) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
     if (!mine) continue;
     const full = path.join(dataDir, d.name);
     try { if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) fs.rmSync(full); } catch { /* another run removed it */ }
