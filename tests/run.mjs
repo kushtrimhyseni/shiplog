@@ -1968,6 +1968,9 @@ try {
   hides('AWS key ' + S.aws + ' here', '' + S.aws + '');
   hides('postgres://admin:hunter2pass@db.example:5432/app', 'hunter2pass');
   hides('mysql://root:p@ss@word@db.example/shop', 'p@ss@word');
+  // An address may give a password and no user name. Redis addresses are usually written this way.
+  hides('redis://:hunter22x@cache:6379/0', 'hunter22x');
+  hides('amqp://:s3cretpw9@mq/vhost', 's3cretpw9');
   hides('git clone https://abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@code.example/org/p', 'abcdefghijklmnopqrstuvwxyz0123456789');
   hides('Authorization: Bearer abc.def.ghi-123456789', 'abc.def.ghi-123456789');
   hides('DB_PASSWORD="s3cr3t value with spaces"', 'value with spaces');
@@ -2043,6 +2046,8 @@ try {
   hides('token=' + 'sk' + '_live_' + 'abcdefgh12345678-moresecret', 'moresecret');
   const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
+  keeps('open sqlite://:memory: for the test');
+  keeps('GET http://localhost:3000/x@y returned 404');
   keeps('The Authorization: header is missing on the retry');
   keeps('docker run -u 1000:1000 node:22 npm test');
   keeps('the token: it expires after 15 minutes');
