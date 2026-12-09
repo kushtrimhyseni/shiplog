@@ -1543,28 +1543,36 @@ try {
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
     {
       // Several runs queue at the same moment, as when posting fails in two windows at once.
+      // Several rounds, as the race between taking and giving back the lock depends on timing.
       const many = path.join(tmp, 'queue-many'); fs.mkdirSync(many);
+      const ROUNDS = 5, RUNS = 8;
       const start = (i) => new Promise((done) => {
         const f = work(many, 'approved', i);
         fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-' + (100 + i), title: 'queued at once ' + i }]));
-        const p = spawn(process.execPath, [script, '--data-dir', many, '--queue-entries', f], { stdio: 'ignore' });
-        p.on('exit', (code) => done(code));
+        const p = spawn(process.execPath, [script, '--data-dir', many, '--queue-entries', f], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let err = '';
+        p.stderr.on('data', (d) => { err += d; });
+        p.on('close', (code) => done({ code, err: err.trim() }));
       });
-      const codes = await Promise.all(Array.from({ length: 8 }, (_, i) => start(i)));
+      const failed = [];
+      for (let round = 0; round < ROUNDS; round++) {
+        const runs = await Promise.all(Array.from({ length: RUNS }, (_, i) => start(round * RUNS + i)));
+        for (const r of runs) if (r.code !== 0) failed.push(`round ${round}: exit ${r.code}: ${r.err}`);
+      }
       const left = node(['--data-dir', many, '--format-pending']).trim().split('\n').filter(Boolean).length;
-      ok('entries queued by several runs at once are all kept', () => { assert.deepEqual(codes, Array(8).fill(0)); assert.equal(left, 8); });
+      ok('entries queued by several runs at once are all kept', () => { assert.deepEqual(failed, []); assert.equal(left, ROUNDS * RUNS); });
       ok('no lock is left behind', () => assert.ok(!fs.existsSync(path.join(many, '.lock'))));
       // A lock left by a run that was killed is old: it is taken over.
       const lock = path.join(many, '.lock');
       fs.writeFileSync(lock, ''); const old = new Date(Date.now() - 5 * 60 * 1000); fs.utimesSync(lock, old, old);
-      ok('a lock left behind long ago does not block the next run', () => assert.equal(JSON.parse(node(['--data-dir', many, '--queue-entries', work(many, 'approved', 0)])).pendingCount, 8));
+      ok('a lock left behind long ago does not block the next run', () => assert.equal(JSON.parse(node(['--data-dir', many, '--queue-entries', work(many, 'approved', 0)])).pendingCount, ROUNDS * RUNS));
       // A lock held right now makes a run wait, and give up without changing anything if it is not freed.
       fs.writeFileSync(lock, '');
       const t0 = Date.now();
       let held = null;
       const heldDone = work(many, 'queue-done'); fs.copyFileSync(work(many, 'approved', 0), heldDone);
       try { node(['--data-dir', many, '--queue-drop', heldDone]); } catch (e) { held = String(e.stderr); }
-      ok('a run that cannot get the lock waits, then stops and says so, having changed nothing', () => { assert.ok(held && held.includes('Another shiplog command'), held); assert.ok(Date.now() - t0 >= 2000); assert.equal(node(['--data-dir', many, '--format-pending']).trim().split('\n').length, 8); });
+      ok('a run that cannot get the lock waits, then stops and says so, having changed nothing', () => { assert.ok(held && held.includes('Another shiplog command'), held); assert.ok(Date.now() - t0 >= 2000); assert.equal(node(['--data-dir', many, '--format-pending']).trim().split('\n').length, ROUNDS * RUNS); });
       ok('and leaves the other run\'s lock alone', () => assert.ok(fs.existsSync(lock)));
       fs.rmSync(lock);
       // A command that stops with an error gives the lock back.
