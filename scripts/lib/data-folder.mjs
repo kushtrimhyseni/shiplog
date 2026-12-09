@@ -29,14 +29,19 @@ export function withLock(dataDir, fn) {
   ensureDir(dataDir);
   const file = path.join(dataDir, LOCK.name);
   const started = Date.now();
+  let denied = null;
   for (;;) {
     try { fs.closeSync(fs.openSync(file, 'wx', PRIVATE.file)); break; } catch (e) {
-      if (e.code !== 'EEXIST') fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
+      // Windows answers EPERM, not EEXIST, while another run is deleting its lock: wait for that one too.
+      if (e.code !== 'EEXIST' && (posix || e.code !== 'EPERM')) fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
+      denied = e.code === 'EPERM' ? e : null;
     }
+    // Checked before every new try, so that a lock that cannot be read cannot keep a run going.
+    if (Date.now() - started > LOCK.waitMs) fail(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
+    // lstat: a lock that is a link is judged by the link itself, and removed as one.
     let age = null;
-    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }   // freed meanwhile: try again at once
+    try { age = Date.now() - fs.lstatSync(file).mtimeMs; } catch { if (!denied) continue; }   // freed meanwhile: try again at once
     if (age > LOCK.staleMs) { try { fs.rmSync(file); } catch { /* another run took it over */ } continue; }
-    if (Date.now() - started > LOCK.waitMs) fail('Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK.stepMs);
   }
   // Given back on every way out, an error that ends the run included.
