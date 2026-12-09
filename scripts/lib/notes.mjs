@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, projectName, wholeChars, capList } from './shared.mjs';
+import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, wholeChars, capList } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { replacePrivate, withLock, appendPrivate, workFileId, dataFile } from './data-folder.mjs';
 import { redact, settle } from './redact.mjs';
 import { setAsideDamaged } from './queue.mjs';
-import { repoRoot, remoteName } from './git.mjs';
+import { repoRoot, rootName } from './git.mjs';
 
 /* ---------------------------------------------------------------- notes */
 
@@ -87,7 +87,7 @@ export function addNote(dataDir, file, useGit) {
     let cwd = null;
     try { cwd = process.cwd(); } catch { /* the folder was removed */ }
     const info = cwd ? repoRoot(cwd) : {};
-    if (info.root) repo = remoteName(info.root) || projectName(path.basename(info.root));
+    if (info.root) repo = rootName(info.root);
   }
   const note = { date, time: hm(now), text, repo };
   // Counted and added in one step, so that a run clearing the day's notes at the same moment cannot lose it.

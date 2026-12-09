@@ -1,9 +1,8 @@
 // shiplog digest: Commits from git: own work, rewrites, pushes and work outside the sessions.
-import path from 'node:path';
-import { LIMITS, OUTSIDE, hm, projectName, cut, clip } from './shared.mjs';
+import { LIMITS, OUTSIDE, hm, cut, clip } from './shared.mjs';
 import { redact } from './redact.mjs';
 import { ticketInfo } from './tickets.mjs';
-import { gitState, git, gitOk, safeBranch, remoteName } from './git.mjs';
+import { gitState, git, gitOk, safeBranch, rootName } from './git.mjs';
 
 const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
 
@@ -196,8 +195,6 @@ function pushedState(root, ref) {
  * `covered` holds "root\0branch" for the branches the sessions already account for, `listed` the commits
  * already shown for them.
  */
-/** A repository named as everywhere else: by its remote, or by its folder. */
-export const rootName = (root) => remoteName(root) || projectName(path.basename(root) || root);
 
 export function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) {
   const out = [];

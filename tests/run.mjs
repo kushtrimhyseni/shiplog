@@ -849,6 +849,8 @@ try {
   /* ============================================================ projects */
   section('projects');
   {
+    // Notes, sessions and commits are matched to a project by this name: all three must take it from the one rule in git.mjs.
+    ok('a repository is named by one rule, which notes, sessions and commits all call', () => { for (const m of ['notes', 'build', 'commits']) { const src = fs.readFileSync(path.join(here, '..', 'scripts', 'lib', m + '.mjs'), 'utf8'); assert.match(src, /rootName\(/, m); assert.doesNotMatch(src, /remoteName|basename\(info\.root|basename\(m\.cwd/, m); } });
     // The project is the repository's name on GitHub or GitLab, whatever the folder it was cloned into is called.
     const project = (folder, url) => { const r = makeRepo(folder); if (url) sh(r, 'remote', 'add', 'origin', url); commit(r, 'work in ' + folder); return r; };
     const web = project('projects/web', 'https://deploy:ghp_notarealtoken123@github.com/acme/Kestrel.git');
