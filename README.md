@@ -233,7 +233,8 @@ tool printed. The script passes Claude a reduced summary only:
 
 - your own prompts, cut to 240 characters each
 - the last two notes Claude wrote per branch
-- git commands that were run, and the subjects, short ids and times of that
+- which git operations were run (such as `git commit`, `git push` or
+  `gh pr create`), without the rest of the command, and the subjects, short ids and times of that
   day's commits
 - names of edited files and branches, and the full folder path of each
   repository, which includes your account name and the folders above it

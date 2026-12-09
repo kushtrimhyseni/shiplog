@@ -147,7 +147,7 @@ try {
       const ld = digest(lroot);
       ok('a project reached through a link keeps its file paths', () => { assert.equal(ld.groups.length, 1); assert.deepEqual([...ld.groups[0].filesEdited].sort(), ['packages/api/routes.js', 'src/deep/a.js']); });
     }
-    ok('records git commands', () => assert.equal(g.gitCommands.length, 1));
+    ok('records the git operations run, one for each', () => assert.deepEqual(g.gitCommands, ['git commit', 'git push']));
     ok('keeps Claude\'s closing note', () => assert.ok(g.closingNotes[0].includes('left join')));
     ok('finds the commit made on the branch', () => { assert.equal(g.git.commits.length, 1); assert.ok(g.git.commits[0].subject.includes('ACME-7244')); assert.equal(g.git.commitScope, 'branch-history'); });
     ok('does not call it pushed when there is no remote', () => { assert.equal(g.evidence, 'committed'); assert.ok(g.note.includes('not known to be fully pushed')); });
@@ -2475,6 +2475,36 @@ try {
       assert.match(step2, /--date <to>/); assert.match(step2, /once\s+more for `lastDay`/); assert.match(step2, /--list-notes/);
       assert.ok(!/keep only groups and items whose `repo`/.test(standupSkill)); assert.ok(!/keep only notes whose `repo`/.test(standupSkill));
       assert.match(standupSkill, /delete `standup-repos-<run>\.json` from `\$\{CLAUDE_PLUGIN_DATA\}`/);
+    });
+  }
+
+  section('git commands are kept as the operation only');
+  {
+    // A shell command can hold a client's folder, a commit message or other text beside the git operation. Only
+    // the operation is kept: what ran, not what it was run with.
+    const repo = makeRepo('ops-repo');
+    const B = 'feature/OPS-1-ops';
+    sh(repo, 'checkout', '-q', '-b', B); commit(repo, 'OPS-1 work');
+    const say1 = 'echo ' + 'x'.repeat(200) + ' && git push';
+    const root = sessions('git-ops', { '-ops/a.jsonl': [
+      user(at(9, 0), repo, B, 'ship it'),
+      bash(at(9, 1), repo, B, 'cd /home/dev/clients/acme-confidential && git push origin ' + B),
+      bash(at(9, 2), repo, B, 'git -C /home/dev/clients/other-folder commit -m "client merger terms"'),
+      bash(at(9, 3), repo, B, 'GIT_TRACE=1 git   merge --no-ff topic'),
+      bash(at(9, 4), repo, B, 'gh pr create --title "Merger for Client Co" --body "private details"'),
+      bash(at(9, 5), repo, B, "git commit -m \"$(cat <<'EOF'\nheredoc client words\nEOF\n)\""),
+      bash(at(9, 6), repo, B, say1),
+      bash(at(9, 7), repo, B, 'glab mr create --title "mr private title"')
+    ] });
+    const d = digest(root);
+    const g = group(d, 'ops-repo', B);
+    const text = JSON.stringify(d);
+    ok('only the operations are kept, each once', () => assert.deepEqual([...g.gitCommands].sort(), ['gh pr create', 'git commit', 'git merge', 'git push', 'glab mr create']));
+    ok('no folder, message, title or other text of the command is kept', () => { for (const t of ['acme-confidential', 'other-folder', 'merger terms', 'Client Co', 'private details', 'heredoc client words', 'xxxxxxxxxx', 'mr private title', 'GIT_TRACE', '--no-ff', 'origin']) assert.ok(!text.includes(t), t); });
+    ok('a push placed after the first 160 characters of a command still counts as a push', () => {
+      const late = digest(sessions('git-ops-late', { '-late/a.jsonl': [user(at(10, 0), repo, B, 'push it'), bash(at(10, 1), repo, B, say1)] }));
+      assert.deepEqual(group(late, 'ops-repo', B).gitCommands, ['git push']);
+      assert.match(group(late, 'ops-repo', B).note || '', /A push or pull request command ran/);
     });
   }
 

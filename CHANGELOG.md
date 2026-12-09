@@ -145,6 +145,12 @@ Fixed, from a security audit:
   warning that names another folder is counted, not shown. The page's entries
   and settings are still read whole, as before, so other projects' posted
   entries still reach the conversation.
+- A day's summary keeps only the git operations a session ran, such as
+  `git commit`, `git push` or `gh pr create`. It used to keep the first 160
+  characters of the whole shell command, so a folder (`cd ~/clients/...`), a
+  commit message or other text before or after the operation could reach the
+  conversation. A push written after the first 160 characters of a long
+  command was missed; it now counts.
 
 ## 1.2.1
 
