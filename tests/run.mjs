@@ -957,6 +957,17 @@ try {
       const away = path.join(tmp, 'notes-away'); fs.mkdirSync(away);
       fs.writeFileSync(work(away, 'note-draft'), 'a draft in some other folder');
       ok('a draft of the right name in another folder is refused and left where it is', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', work(away, 'note-draft'), '--no-git'])); assert.ok(fs.existsSync(work(away, 'note-draft'))); });
+      // A draft that is a second name for a file elsewhere is refused, as every other command refuses one.
+      const outside = path.join(away, 'outside.txt'); fs.writeFileSync(outside, 'a file outside the data folder');
+      const linkedDraft = work(d2, 'note-draft', 7);
+      fs.linkSync(outside, linkedDraft);
+      ok('a draft that is a hard link to a file elsewhere is refused, and saves nothing', () => { let err = ''; try { node(['--data-dir', d2, '--add-note', linkedDraft, '--no-git']); } catch (e) { err = String(e.stderr); } assert.match(err, /another name on disk/); assert.ok(!fs.existsSync(path.join(d2, 'notes.jsonl'))); assert.ok(fs.existsSync(outside)); });
+      fs.rmSync(linkedDraft);
+      if (process.platform !== 'win32') {
+        fs.symlinkSync(outside, linkedDraft);
+        ok('a draft that is a symbolic link is refused, and saves nothing', () => { let err = ''; try { node(['--data-dir', d2, '--add-note', linkedDraft, '--no-git']); } catch (e) { err = String(e.stderr); } assert.match(err, /not a plain file/); assert.ok(!fs.existsSync(path.join(d2, 'notes.jsonl'))); assert.ok(fs.existsSync(outside)); });
+        fs.rmSync(linkedDraft);
+      }
       const plainNote = add2('Paired with a colleague on the export');
       ok('a note stored as written says nothing about redaction', () => assert.equal(plainNote.redacted, undefined));
       ok('the notes file itself cannot be fed back in as a note', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'notes.jsonl'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'notes.jsonl'), 'utf8').trim().split('\n').length, 1); });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, projectName, wholeChars, capList } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { replacePrivate, withLock, appendPrivate, workFileId } from './data-folder.mjs';
+import { replacePrivate, withLock, appendPrivate, workFileId, dataFile } from './data-folder.mjs';
 import { redact, settle } from './redact.mjs';
 import { setAsideDamaged } from './queue.mjs';
 import { repoRoot, remoteName } from './git.mjs';
@@ -68,17 +68,10 @@ export function notesOtherDays(notes, label) {
  * The project is the repository of the folder the command runs in, named as for sessions.
  */
 export function addNote(dataDir, file, useGit) {
-  if (!dataDir) fail('--add-note needs --data-dir');
-  let real, here, there;
-  try {
-    real = fs.realpathSync(file);
-    here = fs.statSync(path.dirname(real), { bigint: true });
-    there = fs.statSync(dataDir, { bigint: true });
-  } catch (e) { fail(`Could not read the note: ${e.message}`); }
   // The file is read and then removed, so it can only be this run's draft: never the settings, the queue, the
-  // notes or the draft of another run. The folder is compared by identity on disk, as a name can be spelled in
-  // more than one way.
-  if (here.dev !== there.dev || here.ino !== there.ino) fail(`The note must be a draft in the data folder ${dataDir}. Nothing was saved.`);
+  // notes or the draft of another run. Like every file the script reads for Claude, it must be a plain file
+  // directly in the data folder, with no other name on disk: a link could lead to a file anywhere.
+  const real = dataFile(dataDir, file, '--add-note');
   workFileId(real, 'note-draft', '--add-note');
   let raw;
   try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
