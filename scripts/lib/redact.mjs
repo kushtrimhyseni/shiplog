@@ -62,8 +62,8 @@ const SECRET_RULES = [
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[redacted]'],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, '[redacted]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '[redacted]'],
-  // user:password@host, where the password may itself contain @
-  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@]+:[^\s/]*@/gi, '$1[redacted]@'],
+  // user:password@host, where the password may itself contain @. The user name may be empty: redis://:password@host
+  [/\b([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@]*:[^\s/]*@/gi, '$1[redacted]@'],
   // a bare token in front of the host name of a web address
   [/\b(https?:\/\/)[^\s/:@]{16,}@/gi, '$1[redacted]@'],
   // With a scheme word the next word is the credential. Without one, only a value that looks like a token is
