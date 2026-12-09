@@ -1843,6 +1843,26 @@ try {
     // Every git command the script runs is named where the script and the README say what it runs.
     const gitCalls = new Set([...parser.matchAll(/\bgit(?:Ok)?\(\w+, \['([a-z-]+)'/g)].map((m) => m[1]));
     const readme = fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8');
+    // The script promises no network code and only read-only git (its header and PRIVACY.md). Its code is in many
+    // modules, and one new import or command in any of them would break that, so the joined source is checked.
+    const imports = [...parser.matchAll(/\bfrom\s+'([^'.][^']*)'|\brequire\(\s*'([^']+)'/g)].map((m) => m[1] || m[2]);
+    ok('the script loads nothing that can reach the network', () => {
+      assert.ok(imports.length >= 7);
+      for (const name of imports) assert.ok(['node:fs', 'node:os', 'node:path', 'node:url', 'node:crypto', 'node:readline', 'node:child_process'].includes(name), name);
+      assert.ok(!/\bimport\s*\(|\bfetch\s*\(|\bWebSocket\b|\bXMLHttpRequest\b|\bcreateRequire\b|process\.binding|\beval\s*\(|new Function\b/.test(parser));
+    });
+    ok('the only program the script starts is git, from one module', () => {
+      for (const f of [script, ...modules]) assert.equal(fs.readFileSync(f, 'utf8').includes('child_process'), path.basename(f) === 'git.mjs', f);
+      const starts = [...parser.matchAll(/(?<![.\w])(?:execFileSync|execFile|spawnSync|spawn|execSync|exec|fork)\s*\(/g)].map((m) => parser.slice(m.index, m.index + 20));
+      assert.deepEqual(starts, ["execFileSync('git', "]);
+    });
+    ok('every git command the script runs only reads', () => {
+      const calls = [...parser.matchAll(/(?<![\w.])git(?:Ok)?\(\s*[\w.]+\s*,\s*\[\s*'([a-z-]+)'(?:\s*,\s*'([^']*)')?/g)];
+      // Every call names its command as written text; the two that do not are git() itself and gitOk(), which passes its arguments on.
+      assert.equal([...parser.matchAll(/(?<![\w.])git(?:Ok)?\(/g)].length, calls.length + 2);
+      const reads = ['log', 'diff-tree', 'merge-base', 'for-each-ref', 'rev-parse', 'rev-list', 'symbolic-ref', 'config'];
+      for (const [, cmd, first] of calls) { assert.ok(reads.includes(cmd), cmd); if (cmd === 'config') assert.ok(['--get', '--get-regexp'].includes(first), 'config ' + first); if (cmd === 'symbolic-ref') assert.equal(first, '--short'); }
+    });
     ok('the script and the README name every git command the script runs', () => {
       assert.ok(gitCalls.size >= 7, [...gitCalls].join());
       for (const cmd of gitCalls) { assert.ok(parser.slice(0, parser.indexOf('*/')).includes(cmd), 'script header: ' + cmd); assert.ok(readme.includes('`' + cmd), 'README: ' + cmd); }
