@@ -1,11 +1,11 @@
 // shiplog digest: Building the printed groups, and keeping the output inside the budget.
 import fs from 'node:fs';
 import path from 'node:path';
-import { IDLE_GAP_MS, OUTPUT_BUDGET, LIMITS, hm, projectName, cut, clip, capList } from './shared.mjs';
+import { IDLE_GAP_MS, OUTPUT_BUDGET, LIMITS, hm, cut, clip, capList } from './shared.mjs';
 import { redact } from './redact.mjs';
 import { projectOf } from './standup.mjs';
 import { ticketInfo } from './tickets.mjs';
-import { gitState, repoRoot, remoteName } from './git.mjs';
+import { gitState, repoRoot, rootName } from './git.mjs';
 import { PUSH_CMD, COMMIT_CMD, newGroup } from './sessions.mjs';
 import { gitEvidence } from './commits.mjs';
 
@@ -83,7 +83,7 @@ export function buildGroups(rawGroups, day, opts, warnings) {
     const item = {
       // The name the repository has on GitHub or GitLab, so that a project cloned into a folder of another
       // name, on any machine, is still one project. Without a remote, the folder's name.
-      repo: (m.isRepo && opts.git && remoteName(m.cwd)) || projectName(path.basename(m.cwd) || m.cwd),
+      repo: rootName(m.cwd, m.isRepo && opts.git),
       path: cut(m.cwd, 400),
       branch: m.branch ? cut(m.branch, 200) : null,
       ticket: info.ticket,

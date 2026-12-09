@@ -102,3 +102,8 @@ export function remoteName(root) {
   remoteNames.set(root, name);
   return name;
 }
+/**
+ * A repository's name: its remote's, else its folder's. A standup for one project matches notes, sessions and
+ * commits by it, so all three take it from here. Without git, or outside a repository, the folder's name.
+ */
+export const rootName = (root, useGit = true) => (useGit && remoteName(root)) || projectName(path.basename(root) || root);
