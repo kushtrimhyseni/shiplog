@@ -1916,7 +1916,7 @@ try {
 
     {
       // A killed run leaves its working files behind. A day later they belong to no run and are removed.
-      const sd = path.join(tmp, 'work-sweep'); fs.mkdirSync(sd);
+      const sd = path.join(tmp, 'sweep-home', '.claude', 'plugins', 'data', 'shiplog-sweep'); fs.mkdirSync(sd, { recursive: true });
       const dayOld = (f) => { const t = new Date(Date.now() - 25 * 60 * 60 * 1000); fs.lutimesSync(f, t, t); };
       const make = (name, text = 'left behind') => { const f = path.join(sd, name); fs.writeFileSync(f, text); dayOld(f); return f; };
       const oldNames = ['note-draft.txt', 'standup-page.html', 'standup-aliases.json', 'standup-project.txt', 'page-old.html', 'page-new.html', 'approved-2026-12-01-ab12cd.json', 'queue-done-ab12cd.json', 'declaration-ab12cd.json'];
@@ -1938,6 +1938,13 @@ try {
       ok('nothing else in the data folder is removed, however old', () => assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []));
       ok('a folder with the name of a working file is kept, with what it holds', () => assert.ok(fs.existsSync(path.join(folder, 'inner.txt'))));
       if (linked) ok('a link with the name of a working file is kept, and so is the file it points to', () => { assert.ok(fs.lstatSync(link).isSymbolicLink()); assert.equal(fs.readFileSync(target, 'utf8'), 'kept'); });
+      // A folder given by hand as --data-dir can hold files of the old plain names that are someone's own.
+      const byHand = path.join(tmp, 'work-sweep-by-hand'); fs.mkdirSync(byHand);
+      const own = oldNames.map((name) => { const f = path.join(byHand, name); fs.writeFileSync(f, 'my own file'); dayOld(f); return f; });
+      const run = path.join(byHand, path.basename(work(byHand, 'page-old', 7))); fs.writeFileSync(run, 'left behind'); dayOld(run);
+      node(['--data-dir', byHand, '--list-notes']);
+      ok('in a folder that is not a plugin data folder, files of the old plain names are kept, however old', () => assert.deepEqual(own.filter((f) => !fs.existsSync(f)), []));
+      ok('and a working file named with a run id is still removed there', () => assert.ok(!fs.existsSync(run)));
     }
 
     {
