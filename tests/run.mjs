@@ -1575,6 +1575,16 @@ try {
       ok('a run that cannot get the lock waits, then stops and says so, having changed nothing', () => { assert.ok(held && held.includes('Another shiplog command'), held); assert.ok(Date.now() - t0 >= 2000); assert.equal(node(['--data-dir', many, '--format-pending']).trim().split('\n').length, ROUNDS * RUNS); });
       ok('and leaves the other run\'s lock alone', () => assert.ok(fs.existsSync(lock)));
       fs.rmSync(lock);
+      // A lock that is a link to nothing cannot be read. A run used to try again at once, with no end.
+      if (process.platform !== 'win32') {
+        const linked = (args) => { const t = Date.now(); const r = spawnSync(process.execPath, [script, '--data-dir', many, ...args], { encoding: 'utf8', timeout: 15000 }); return { ...r, ms: Date.now() - t }; };
+        fs.symlinkSync(path.join(many, 'nowhere'), lock);
+        const fresh = linked(['--queue-drop', heldDone]);
+        ok('a lock that is a link to nothing makes a run wait, then stop and say so', () => { assert.ok(!fresh.error, 'still running after 15 s'); assert.match(fresh.stderr, /Another shiplog command/); assert.ok(fresh.ms < 10000, String(fresh.ms)); });
+        fs.rmSync(lock); fs.symlinkSync(path.join(many, 'nowhere'), lock); fs.lutimesSync(lock, old, old);
+        const stale = linked(['--queue-entries', work(many, 'approved', 0)]);
+        ok('such a link left behind long ago is taken over like any old lock, and removed', () => { assert.ok(!stale.error, 'still running after 15 s'); assert.equal(JSON.parse(stale.stdout).pendingCount, ROUNDS * RUNS); assert.throws(() => fs.lstatSync(lock)); });
+      }
       // A command that stops with an error gives the lock back.
       fs.writeFileSync(path.join(many, 'notes.jsonl'), Array.from({ length: 30 }, (_, i) => JSON.stringify({ date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`, time: '09:00', text: 'note ' + i, repo: null })).join('\n') + '\n');
       fs.writeFileSync(work(many, 'note-draft'), 'one too many');
