@@ -5,6 +5,39 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.2.4
+
+`main` carried the number 1.2.3 after that release was tagged, while the
+changes below were added. This release raises it, so that
+`claude plugin update` installs them for everyone, including those who
+installed from `main` in between.
+
+Fixed, from a review of the whole plugin:
+
+- `/shiplog:today` now queues the approved entries whenever it stops before
+  they are posted and verified. Before, when the page had no data block, the
+  marker line was missing or there twice, or a page update failed its check,
+  the run stopped and the entries stayed in a working file of the run. Since
+  1.2.3 such a file is deleted when it is more than a day old, so the entries
+  were gone after a day; 1.2.3 said that entries that could not be posted
+  are in the queue, and in these cases they were not. This is a change to
+  the instructions of the command. The script is as it was. A run that ends
+  with no chance to queue, such as a window closed in the middle of the
+  post, still leaves the entries in the working file only.
+- Redaction now hides a password in an address with no user name, such as
+  `redis://:password@host`. Before, such an address reached the digest, the
+  notes, the standup and the page as it was. Queued entries and notes are
+  redacted again when they are read. A page keeps text that was already
+  posted until it is rebuilt, and earlier versions of the artifact may keep
+  it after that: change a password that was posted.
+
+Changed, with nothing different in what the plugin does:
+
+- The script is now an entry file, `scripts/digest.mjs`, and 16 modules in
+  `scripts/lib/`. The code was moved, not rewritten: the commands, what they
+  print and the files they read and write are the same.
+  `git diff v1.2.3..v1.2.4` is large for that reason.
+
 ## 1.2.3
 
 `main` carried the number 1.2.2 while these fixes were added, and 1.2.2 was
