@@ -1753,7 +1753,10 @@ try {
 
   section('the skills and the script agree');
   {
-    const parser = fs.readFileSync(script, 'utf8');
+    // The script's text: the entry file first (its header comment opens it), then its modules in scripts/lib.
+    const lib = path.join(here, '..', 'scripts', 'lib');
+    const modules = fs.existsSync(lib) ? fs.readdirSync(lib).filter((f) => f.endsWith('.mjs')).sort().map((f) => path.join(lib, f)) : [];
+    const parser = [script, ...modules].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const named = new Set();
     for (const f of ['today', 'note', 'standup']) {
       const text = fs.readFileSync(path.join(here, '..', 'skills', f, 'SKILL.md'), 'utf8');
