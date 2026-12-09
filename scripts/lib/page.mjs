@@ -1,5 +1,5 @@
 // shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
-import { REDACT_INPUT_CHARS, cut } from './shared.mjs';
+import { REDACT_INPUT_CHARS } from './shared.mjs';
 import { settle } from './redact.mjs';
 import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry } from './entries.mjs';
 import { realDate } from './dates.mjs';
