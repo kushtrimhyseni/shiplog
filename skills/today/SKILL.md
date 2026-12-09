@@ -342,7 +342,8 @@ new Work Log. Change the saved address only when the user says so.
    `<script>` element with the id `worklog-data`. Its last line is a marker
    that reads `#APPEND-NEW-ENTRIES-ABOVE`. If the block is missing, or the
    marker is missing from a page that is up to date, or the marker appears
-   more than once, stop and tell the user. Do not repair the page yourself.
+   more than once, queue the entries as described below, then stop and tell
+   the user. Do not repair the page yourself.
 2. Check for duplicates by searching the block for the entry's date. An entry
    is a duplicate when a line has the same `date` and the same `ticket`. For an
    issue number such as `#12` the `repo` must match too. When the ticket is
@@ -390,7 +391,9 @@ To update:
    page is not needed, since the new page comes from the bundled template.
    Copy every line of the block exactly: never retype, reword or leave out
    one. Every page this plugin has made has that element. If a page has none,
-   it is not a Work Log page the plugin can read: stop and tell the user.
+   it is not a Work Log page the plugin can read: queue any approved entry
+   that is not posted and verified yet, as described below, then stop and
+   tell the user.
 2. Rebuild it on the bundled template:
 
    ```bash
@@ -401,7 +404,9 @@ To update:
    `redactedLines`, `changedLines` and `unreadableNotesKept`. Check that
    `entries` plus the number of unreadable lines plus the number of
    superseded lines equals `linesIn`, and tell the user the numbers. If they
-   do not add up, stop and do not publish. `supersededLines` lists earlier
+   do not add up, do not publish: queue any approved entry that is not
+   posted and verified yet, as described below, then stop.
+   `supersededLines` lists earlier
    lines of an entry that was posted again with the same date and ticket:
    the page showed only the later line, and the earlier one is left out of
    the new page. `redactedLines` lists entries, and lines kept as notes, in
@@ -417,8 +422,10 @@ To update:
 3. Publish `page-new-<run>.html` to the same artifact. Then verify what was
    published: read the page back, save its data block over
    `page-old-<run>.html` as in step 1, and run the same command again. It must report the same `entries`, no superseded line, no redacted line and no unreadable line.
-   If it reports anything else, tell the user what it reported and stop:
-   do not repair the page by hand, and do not publish a second time.
+   If it reports anything else, tell the user what it reported, queue any
+   approved entry that is not posted and verified yet, as described below,
+   and stop: do not repair the page by hand, and do not publish a second
+   time.
    Then delete `page-old-<run>.html` and
    `page-new-<run>.html`: they are this run's working files. The script reads and writes only files directly
    in the plugin's data folder, and refuses any other path.
@@ -455,8 +462,10 @@ removed by the plugin.
 
 ### If the post cannot be made
 
-When artifacts are not available in this session, publishing is refused, or
-the verification fails, do not lose the work. Queue what was approved:
+When artifacts are not available in this session, publishing is refused, the
+verification fails, or this step stops for any other reason before the
+approved entries are posted and verified, do not lose the work. Queue what
+was approved:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<run>.json"
@@ -467,6 +476,10 @@ will offer them again. If the command reports `redactedEntries`, secret
 redaction changed those entries on the way into the queue: say which ones. If the command reports `unreadableQueueLines`, say that
 this many damaged lines of the queue were moved to `pending-unreadable.txt` in
 the plugin's data folder, where the user can still read them.
+
+When no new entry was approved in this run, there is no
+`approved-<run>.json` and nothing to queue: the entries that were queued
+before stay queued.
 
 ### Tidy the queue
 
