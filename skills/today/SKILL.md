@@ -536,7 +536,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 read in step 1, separated by commas. Only those notes are removed, and running
 the same command again removes nothing more. If the answer has `leftThatDay`,
 that many notes were written after the digest was read: say so, and that the
-next run for that day offers them.
+next run for that day offers them. When `userNotes` was empty, skip this step:
+the command needs at least one id, and refuses to run without `--ids`.
 
 Do not clear them when the run stops before that, for example when the user
 leaves without approving anything: the next run for that day offers them

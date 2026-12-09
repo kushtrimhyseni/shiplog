@@ -939,7 +939,9 @@ try {
     ok('a note keeps its id from one reading to the next', () => assert.deepEqual(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.map((n) => n.id), d.userNotes.map((n) => n.id)));
     const listed = JSON.parse(node(['--data-dir', data, '--list-notes']));
     ok('listing shows the day\'s notes in full', () => { assert.equal(listed.date, today); assert.equal(listed.notes.length, 4); assert.deepEqual(listed.notesOtherDays, [{ date: yday, count: 1 }]); });
-    const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today']));
+    // A note saved in another window while the draft was shown must stay, so the whole day cannot be cleared at once.
+    ok('clearing notes without --ids is refused, and removes nothing', () => { assert.throws(() => node(['--data-dir', data, '--clear-notes', 'today']), /needs --ids/); assert.throws(() => node(['--data-dir', data, '--clear-notes', 'today', '--ids', ' , '])); assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.length, 4); });
+    const cleared = JSON.parse(node(['--data-dir', data, '--clear-notes', 'today', '--ids', listed.notes.map((n) => n.id).join(',')]));
     ok('clearing a day removes that day\'s notes and nothing else', () => {
       assert.equal(cleared.cleared, 4); assert.equal(cleared.remaining, 1);
       assert.equal(JSON.parse(node(['--data-dir', data, '--list-notes'])).notes.length, 0);

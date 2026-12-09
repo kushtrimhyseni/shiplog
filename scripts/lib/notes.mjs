@@ -122,7 +122,7 @@ function endsMidLine(file) {
 }
 
 /**
- * Remove one day's notes, after they were posted, queued or dropped. With `ids`, only those notes: the ones a
+ * Remove one day's notes, after they were posted, queued or dropped: only those with these `ids`, the ones a
  * run was shown. A note written while its draft was on screen stays and is offered next time, and clearing
  * the same ids again removes nothing. Unreadable lines are set aside, not lost.
  */
@@ -130,7 +130,7 @@ export function clearNotes(dataDir, label, ids) {
   if (!dataDir) fail('--clear-notes needs --data-dir');
   return withLock(dataDir, () => {
     const notes = readNotes(dataDir);
-    const keep = notes.filter((n) => n.date !== label || (ids && !ids.has(n.id)));
+    const keep = notes.filter((n) => n.date !== label || !ids.has(n.id));
     const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
     const file = notesFile(dataDir);
     if (keep.length) replacePrivate(file, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
