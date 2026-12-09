@@ -151,6 +151,13 @@ Fixed, from a security audit:
   commit message or other text before or after the operation could reach the
   conversation. A push written after the first 160 characters of a long
   command was missed; it now counts.
+- A note, a standup or an end-of-day run no longer writes its first file in
+  a data folder that other accounts on the machine can open. The command that
+  gives a run its id made the plugin's folder private but never checked that
+  it worked, and left a folder outside `~/.claude/plugins/data/` as it was.
+  Now it checks the folder on macOS and Linux and, when another account could
+  open it, stops without an id and says to run `chmod 700` on it. A data
+  folder set up by hand that others can open now gets this error.
 
 ## 1.2.1
 

@@ -2508,6 +2508,32 @@ try {
     });
   }
 
+  section('a run writes nothing in a data folder others can open');
+  {
+    // Claude writes a run's working files, the note draft before redaction among them, with its own file tool and
+    // the default permissions. Only a folder no other account can open keeps them private, so --run-id checks it.
+    const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
+    const skills = ['note', 'standup', 'today'].map((n) => [n, fs.readFileSync(path.join(here, '..', 'skills', n, 'SKILL.md'), 'utf8').replace(/\s+/g, ' ')]);
+    ok('every skill that asks for a run id stops when the folder is not private, and writes nothing', () => { for (const [n, text] of skills) assert.match(text, /If it fails because the data folder is not private, write nothing there: show its message, which says how to fix it, and stop\./, n); });
+    if (!windows) {
+      const mode = (dir) => fs.statSync(dir).mode & 0o777;
+      const open = path.join(tmp, 'open-data'); fs.mkdirSync(open); fs.chmodSync(open, 0o755);
+      const r = refused(['--data-dir', open, '--run-id']);
+      ok('a folder others can open is refused, with the command that fixes it, and no id is printed', () => { assert.ok(r, 'not refused'); assert.equal(r.out, ''); assert.match(r.err, /^shiplog: The data folder .* can be opened by other accounts/); assert.ok(r.err.includes(`chmod 700 "${open}"`)); });
+      ok('a folder given by hand keeps its permissions', () => assert.equal(mode(open), 0o755));
+      for (const m of [0o750, 0o701, 0o710]) {
+        fs.chmodSync(open, m);
+        ok(`a folder at ${m.toString(8)} is refused too`, () => assert.ok(refused(['--data-dir', open, '--run-id'])));
+      }
+      fs.chmodSync(open, 0o700);
+      ok('once made private, it gives an id', () => assert.match(JSON.parse(node(['--data-dir', open, '--run-id'])).run, /^[0-9a-f]{12}$/));
+      const plugin = path.join(tmp, 'home', '.claude', 'plugins', 'data', 'shiplog-test'); fs.mkdirSync(plugin, { recursive: true }); fs.chmodSync(plugin, 0o755);
+      ok('the plugin\'s own data folder is made private first, and then gives an id', () => { assert.match(JSON.parse(node(['--data-dir', plugin, '--run-id'])).run, /^[0-9a-f]{12}$/); assert.equal(mode(plugin), 0o700); });
+      const fresh = path.join(tmp, 'fresh-data', 'inner');
+      ok('a folder that is not there yet is made private and gives an id', () => { fs.mkdirSync(path.dirname(fresh)); assert.match(JSON.parse(node(['--data-dir', fresh, '--run-id'])).run, /^[0-9a-f]{12}$/); assert.equal(mode(fresh), 0o700); });
+    }
+  }
+
   console.log(`\n${passed} checks passed`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

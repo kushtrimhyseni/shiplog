@@ -287,7 +287,8 @@ What protects you:
   must be a plain file directly in the plugin's data folder: any other path,
   and any link, is refused. The data folder, with the settings, the queue, the
   notes and the working files of a run, is readable by your user account only
-  on macOS and Linux.
+  on macOS and Linux. A run that would write there first checks this, and
+  stops when another account could open the folder.
 - git runs without a shell, with the settings that could make a repository
   run a program switched off, and with only the environment variables it needs.
 - The Work Log page shows every entry as text, never as markup, and loads
