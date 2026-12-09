@@ -1,5 +1,5 @@
 // shiplog digest: Standup lines from the page, by project.
-import { ymd, ALIAS_LIMIT, isPlainMap, clip } from './shared.mjs';
+import { ymd, ALIAS_LIMIT, isPlainMap, clip, tidy } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { entryKey, redactEntry } from './entries.mjs';
 import { dataLines } from './page.mjs';
@@ -18,7 +18,9 @@ export function projectOf(e, aliases = NO_ALIASES) {
 }
 
 const NO_ALIASES = new Map();
-const aliasText = (v) => (typeof v === 'string' && v.trim() && v.trim().length <= ALIAS_LIMIT.name ? v.trim() : '');
+// Spaces inside a name are joined into one, as in the name asked for: "Juniper  Web" saved with two spaces is
+// shown as "Juniper Web" on the page, and is found by that name.
+const aliasText = (v) => (typeof v === 'string' && tidy(v) && tidy(v).length <= ALIAS_LIMIT.name ? tidy(v) : '');
 
 /**
  * The project names from the page's settings document, checked as the page checks them: a filed name to the

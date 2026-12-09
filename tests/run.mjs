@@ -1104,7 +1104,7 @@ try {
       const settings = work(ad, 'standup-aliases');
       const write = (doc) => fs.writeFileSync(settings, JSON.stringify(doc));
       const run = (...args) => JSON.parse(node(['--standup', apage, '--data-dir', ad, '--date', '2026-12-05', ...args]));
-      write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk' }, links: {}, locale: 'en-US' });
+      write({ v: 1, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper', BETA: 'Kestrel', 'Owl-app': 'Owl', 'Hawk-x': 'Hawk', 'Kite-x': ' Kite  Eye ' }, links: {}, locale: 'en-US' });
       const all = run('--aliases', settings);
       ok('entries are named by the page\'s project names, also those filed by their ticket\'s letters', () => assert.deepEqual(all.entries.map((e) => [e.ticket, e.project]), [['#12', 'Juniper'], ['#12', 'Juniper'], ['ACME-1', 'Kestrel'], ['BETA-2', 'Kestrel']]));
       ok('without a project asked for, there is no list of repositories', () => assert.equal(all.repos, undefined));
@@ -1114,6 +1114,7 @@ try {
       ok('a name merged with the letters of tickets lists those letters', () => assert.deepEqual(run('--aliases', settings, '--project', 'Kestrel').repos, ['BETA', 'Kestrel']));
       const raw = run('--aliases', settings, '--project', 'Juniper-web');
       ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
+      ok('a name saved with two spaces in it is found by the name the page shows', () => { for (const asked of ['Kite Eye', 'Kite  Eye']) { const k = run('--aliases', settings, '--project', asked); assert.equal(k.unknownProject, undefined, asked); assert.deepEqual(k.repos, ['Kite Eye', 'Kite-x']); } });
       ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
       const qfile = work(ad, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
