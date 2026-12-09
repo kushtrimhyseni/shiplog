@@ -221,6 +221,16 @@ function tightenDataFolder(dataDir) {
   }
 }
 
+/** Why no other account may be kept out of the data folder, or null when only this user can open it. Windows: folder permissions decide. */
+function notPrivate(dataDir) {
+  if (!posix) return null;
+  let st;
+  try { st = fs.statSync(dataDir); } catch { return `The data folder ${dataDir} could not be checked. Nothing was written.`; }
+  const own = typeof process.getuid !== 'function' || st.uid === process.getuid();
+  if (own && (st.mode & 0o077) === 0) return null;
+  return `The data folder ${dataDir} can be opened by other accounts on this machine${own ? '' : ', and it belongs to another account'}, so nothing is written there. Make it private with: chmod 700 "${dataDir}". Nothing was written.`;
+}
+
 /**
  * A file the script reads or writes for Claude must sit directly in the plugin's data folder, and be a plain file:
  * not a link, and not in a folder below or beside it. The folder is compared by identity on disk, as a name can be
@@ -2209,6 +2219,9 @@ async function main() {
     // Asked for before a run writes its first working file, so the folder is there, and private, by then.
     ensureDir(args.dataDir);
     tightenDataFolder(args.dataDir);
+    // Claude writes the working files with its own file tool and the default permissions: no id for a folder others can open.
+    const open = notPrivate(args.dataDir);
+    if (open) fail(open);
     process.stdout.write(JSON.stringify({ run: newRunId() }, null, 2) + '\n');
     return;
   }

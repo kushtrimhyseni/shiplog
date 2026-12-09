@@ -274,9 +274,11 @@ run's own:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --run-id
 ```
 
-It prints `run`. Get it once, and use that value, exactly as printed, wherever
-`<run>` stands below. Never make one up, and never use the id of an earlier
-run. Never read, overwrite or delete a working file this run did not write.
+If it fails because the data folder is not private, write nothing there: show
+its message, which says how to fix it, and stop. It prints `run`. Get it once,
+and use that value, exactly as printed, wherever `<run>` stands below.
+Never make one up, and never use the id of an earlier run. Never read,
+overwrite or delete a working file this run did not write.
 
 ### Write the approved entries to a file
 

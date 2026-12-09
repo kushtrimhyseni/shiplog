@@ -120,10 +120,14 @@ agreement with Anthropic, not by this policy.
   macOS and Linux the plugin makes that folder, and the files it writes there,
   readable by your user account only. It does so each time one of its commands
   runs. A note, a standup and an end-of-day run each ask for their id
-  before they write their first file there, and that command makes the
-  folder, private. That they ask first is an instruction Claude follows: a
-  file written there before any command had run would have your system's
-  default permissions. Uninstalling the plugin removes them, as
+  before they write their first file there. That command makes the folder
+  private, then checks it: if another account can still open it, or it
+  belongs to another account, the command stops without an id, says how to
+  fix it (`chmod 700` and the folder), and Claude writes nothing there. That
+  they ask first is an instruction Claude follows: a file written there
+  before any command had run would have your system's default permissions.
+  On Windows, the folder's own permissions decide and are not checked.
+  Uninstalling the plugin removes them, as
   described under "Your control" below.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to

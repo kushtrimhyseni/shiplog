@@ -35,8 +35,10 @@ could not be read. Then stop.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --run-id
    ```
 
-   It prints `run`. Use that value, exactly as printed, wherever `<run>`
-   stands below. Never make one up, and never use the id of an earlier run.
+   If it fails because the data folder is not private, write nothing there:
+   show its message, which says how to fix it, and stop. It prints `run`.
+   Use that value, exactly as printed, wherever `<run>` stands below.
+   Never make one up, and never use the id of an earlier run.
 2. Use your file-writing tool, not a shell command, to write the text exactly
    as given to `${CLAUDE_PLUGIN_DATA}/note-draft-<run>.txt`. The text never
    goes into a shell command. Then save it, from the folder this session works
