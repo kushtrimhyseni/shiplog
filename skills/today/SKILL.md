@@ -34,7 +34,7 @@ The output is one JSON object:
 - `pending`: entries approved on an earlier run that could not be posted.
 - `groups`: one item per repository and branch touched that day, with the
   repository's name (`repo`), the ticket id found in the branch name, the
-  user's prompts (truncated and redacted), Claude's closing notes, files edited, git commands run, and
+  user's prompts (truncated and redacted), Claude's closing notes, files edited, the git operations run (`gitCommands`, such as `git push`), and
   `git.commits`.
 - `otherCommits`: branches with commits made that day on this machine but no
   Claude Code session that day, including those in the repositories under the

@@ -1361,6 +1361,18 @@ function humanText(content) {
 }
 
 const GIT_CMD = /(?:^|[\s;&|(])(?:git\s+(?:-C\s+\S+\s+)?(?:commit|push|merge|rebase|cherry-pick|tag|revert)\b|gh\s+pr\s+(?:create|merge|ready)\b|glab\s+mr\s+(?:create|merge)\b)/;
+/**
+ * The git operations a shell command runs, each once, and nothing it runs them with: `git push`, `gh pr create`.
+ * A command can hold a client's folder, a commit message or other text beside the operation, so none of it is kept.
+ */
+function gitOps(command) {
+  const out = [];
+  for (const m of command.matchAll(new RegExp(GIT_CMD.source, 'g'))) {
+    const op = m[0].replace(/^[\s;&|(]/, '').replace(/\s+-C\s+\S+/, '').split(/\s+/).join(' ');
+    if (!out.includes(op)) out.push(op);
+  }
+  return out;
+}
 const PUSH_CMD = /\bgit\s+(?:-C\s+\S+\s+)?push\b|\bgh\s+pr\s+(?:create|merge)\b|\bglab\s+mr\s+(?:create|merge)\b/;
 const COMMIT_CMD = /\bgit\s+(?:-C\s+\S+\s+)?commit\b/;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -1485,8 +1497,9 @@ async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
           if (g.notes.length > 40) g.notes.splice(0, 20);
         } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
           stats.toolUses++;
-          if (c.name === 'Bash' && typeof c.input.command === 'string' && GIT_CMD.test(c.input.command.slice(0, 2000))) {
-            if (g.gitCommands.length < 60) g.gitCommands.push(clip(redact(c.input.command), 160));
+          const ops = c.name === 'Bash' && typeof c.input.command === 'string' ? gitOps(c.input.command.slice(0, 2000)) : [];
+          if (ops.length) {
+            for (const op of ops) if (g.gitCommands.length < 60) g.gitCommands.push(op);
           } else if (EDIT_TOOLS.has(c.name)) {
             const p = c.input.file_path || c.input.notebook_path;
             if (typeof p === 'string' && p) g.files.add(p);

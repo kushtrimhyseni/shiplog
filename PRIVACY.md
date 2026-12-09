@@ -56,7 +56,8 @@ conversation in the same way as any other command output:
 
 - your own prompts from that day, shortened to 240 characters each
 - the last two notes Claude wrote for each branch
-- the git commands that were run, and the subjects, short ids and times of
+- which git operations were run (such as `git commit`, `git push` or
+  `gh pr create`), without the rest of the command, and the subjects, short ids and times of
   that day's commits
 - the names of edited files and branches, and the full folder path of each
   repository, which includes your account name and the names of the folders
