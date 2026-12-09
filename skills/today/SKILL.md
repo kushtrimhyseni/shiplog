@@ -401,7 +401,7 @@ To update:
    ```
 
    It reports `linesIn`, `entries`, `unreadableLines`, `supersededLines`,
-   `redactedLines`, `changedLines` and `unreadableNotesKept`. Check that
+   `redactedLines`, `changedLines`, `lineDetails` and `unreadableNotesKept`. Check that
    `entries` plus the number of unreadable lines plus the number of
    superseded lines equals `linesIn`, and tell the user the numbers. If they
    do not add up, do not publish: queue any approved entry that is not
@@ -415,7 +415,11 @@ To update:
    both lists. `changedLines` lists entries that were
    written by hand in a form the page does not store, such as a text longer
    than a field allows: they are carried over shortened. Tell the user which
-   lines, so that they can compare them with the saved copy of the old page. A line that could not be read is kept in the
+   lines. `lineDetails` gives the date, ticket and title of each entry in
+   these three lists, after redaction: name every line by those, not by its
+   number alone, since the copy of the old page is deleted at the end of this
+   update. The earlier version of the artifact still shows a shortened entry
+   as it was. A line that could not be read is kept in the
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
