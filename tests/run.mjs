@@ -1768,6 +1768,12 @@ try {
     const review = today.indexOf('## 4. Show the draft and wait');
     const runs = [...today.matchAll(/^node .*--format-pending\s*$/gm)].map((m) => m.index);
     ok('the queued entries are read once, before the user reviews them, so what is posted is what was shown', () => { assert.ok(review > 0); assert.equal(runs.length, 1); assert.ok(runs[0] < review); });
+    // A stop between writing the approved entries and posting them must queue them first: a later run removes
+    // approved-<run>.json after a day, and the queue is the only place the next run reads.
+    const posting = today.slice(today.indexOf('### Write the approved entries to a file'), today.indexOf('### If the post cannot be made'));
+    const stops = posting.split(/\n\s*\n|\n(?=\s*(?:\d+\.|-) )/).filter((part) => /\bstop\b/.test(part));
+    ok('every place where the post stops early queues the approved entries first', () => { assert.ok(stops.length >= 5, String(stops.length)); for (const part of stops) assert.match(part, /\bqueue\b/, part.trim().slice(0, 80)); });
+    ok('the skill queues on any stop before the entries are posted and verified', () => assert.match(today.slice(today.indexOf('### If the post cannot be made')).replace(/\s+/g, ' '), /stops for any other reason before the approved entries are posted and verified/));
     // The page's settings: only the owner may write them, and nothing but the database is asked for.
     const settingsStep = today.slice(today.indexOf('### Page settings'), today.indexOf('## 6. Report'));
     const blocks = [...settingsStep.matchAll(/```json\s*([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
