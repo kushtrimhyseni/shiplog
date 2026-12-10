@@ -441,8 +441,11 @@ To update:
    all come from the copy, so they cannot show that the copy lost a line.
    That is what `shownEntries` is for: the number of entries the page shows
    at its top, worked out from the copy by the page's own rules. Ask the user
-   what the top of their Work Log reads now, such as "214 entries, the last
-   on … check 231-3fa9c012", and compare. A page whose `worklog-template`
+   what that line of their Work Log reads now, and name its place, since "the
+   top line" alone is not clear: the line beside the title "Work Log" (below
+   the title on a narrow screen such as a phone) that begins with the number
+   of entries, such as "214 entries, the last on … check 231-3fa9c012". Then
+   compare. A page whose `worklog-template`
    number is 12 or higher shows a check value there, after the word "check":
    the number of lines in its data block, and a sum over every character of
    them. `pageCheck` is the same value, worked out from the copy. The browser
