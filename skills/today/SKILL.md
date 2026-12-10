@@ -438,14 +438,21 @@ To update:
    lines into the page, or the page has been open for a while, ask the user to
    reload the page first. Compare the two check values character by character,
    and the number of entries with `shownEntries`. A page with a lower
-   number shows no check value: compare the number of entries alone. If the
-   numbers differ, the copy is missing lines: do not publish. If the check
+   number shows no check value: compare the number of entries alone. The
+   number is the one you read from the page's `<meta>` tag when you opened
+   it, never `fromVersion`: the copy holds the data block alone, so
+   `fromVersion` is empty. If the numbers differ, the copy is missing lines:
+   do not publish. If the check
    values differ, the copy lost or changed a line, such as a correction
    posted in an earlier run, which leaves the number of entries as it was: do
    not publish either. Save the block again as in step 1 and run the command
    again, once. If they still differ, tell the user both numbers, and both
    check values when the page shows one, queue any approved entry that is not
    posted and verified yet, as described below, then stop.
+   When the page's number is 12 or higher and the user sees no check value,
+   their browser shows the page as it was before an update: ask them to
+   reload it. If there is still none, do not publish, and go on as for a user
+   who cannot look at the page.
    If the user cannot look at the page now, do not publish: no other check
    can show that the copy lost a line posted in an earlier run. Say that the
    update was not made because the comparison could not be, and that the next
@@ -607,8 +614,9 @@ page can use that database only when the artifact declares it.
 
 Do this last in this step, after the queue and the notes are tidied, and only
 when this run created the page, updated it, or made a verified post to it,
-and the page's `worklog-template` number now equals the bundled one. An
-older page has no Settings button: leave it alone until it is updated.
+and the page's `worklog-template` number now equals the bundled one. Leave
+an older page alone until it is updated: one from before template 11 has no
+Settings button.
 
 1. Read the artifact's declaration with the `read_declaration` tool of the
    claude-artifacts server. If the tool is listed but not loaded, load it
