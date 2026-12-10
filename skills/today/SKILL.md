@@ -389,9 +389,21 @@ update needs its own yes.
 
 To update:
 
-1. Find the page's data block: the `<script>` element with the id
-   `worklog-data`, from its opening tag to its closing `</script>`. Save that
-   element alone, with your file-writing tool, to
+1. Save a copy of the page as `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`.
+   Download it when you can: call the artifact tool `read_file` with
+   `paths: ["index.html"]`. It saves the page as a file and names that file
+   in its result. Copy the file, unchanged and whole, with this command, then
+   delete the downloaded file:
+
+   ```bash
+   node -e "require('fs').copyFileSync(process.argv[1], process.argv[2])" "<downloaded file>" "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html"
+   ```
+
+   Never read the downloaded page into the conversation to write it out
+   again. When `read_file` is not there, refuses `paths`, or names no saved
+   file, copy by hand instead: find the page's data block, the `<script>`
+   element with the id `worklog-data`, from its opening tag to its closing
+   `</script>`. Save that element alone, with your file-writing tool, to
    `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`. The rest of the old
    page is not needed, since the new page comes from the bundled template.
    Copy every line of the block exactly: never retype, reword or leave out
@@ -413,7 +425,7 @@ To update:
    left out as a duplicate, queued or dropped. The script then refuses a copy
    that does not show each of them for its day and ticket: a copy that lost a
    line posted to correct an entry shows the earlier line, and has the same
-   number of entries as the page. If it refuses, save the block again as in
+   number of entries as the page. If it refuses, save the copy again as in
    step 1 and run the command again, once. If it refuses again, tell the user
    what it said, queue any approved entry that is not posted and verified yet,
    as described below, then stop. With `--posted` it also reports
@@ -440,12 +452,12 @@ To update:
    and the number of entries with `shownEntries`. A page with a lower
    number shows no check value: compare the number of entries alone. The
    number is the one you read from the page's `<meta>` tag when you opened
-   it, never `fromVersion`: the copy holds the data block alone, so
-   `fromVersion` is empty. If the numbers differ, the copy is missing lines:
+   it, never `fromVersion`: a copy of the data block alone has none, and a
+   downloaded page gives that same number. If the numbers differ, the copy is missing lines:
    do not publish. If the check
    values differ, the copy lost or changed a line, such as a correction
    posted in an earlier run, which leaves the number of entries as it was: do
-   not publish either. Save the block again as in step 1 and run the command
+   not publish either. Save the copy again as in step 1 and run the command
    again, once. If they still differ, tell the user both numbers, and both
    check values when the page shows one, queue any approved entry that is not
    posted and verified yet, as described below, then stop.
@@ -478,9 +490,9 @@ To update:
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
 3. Publish `page-new-<run>.html` to the same artifact. Then verify what was
-   published: read the page back, save its data block over
-   `page-old-<run>.html` as in step 1, and compare it with the page that was
-   built:
+   published: read the page back, save a new copy over
+   `page-old-<run>.html` as in step 1, downloaded again when you can and the
+   download deleted, and compare it with the page that was built:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --same-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html"

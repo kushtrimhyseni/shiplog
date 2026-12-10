@@ -113,7 +113,8 @@ agreement with Anthropic, not by this policy.
   note is stored. While an end-of-day run is in progress there is a working
   file holding the day's approved entries, deleted when the entries are
   posted or queued; when the page is moved to a newer template, a copy of
-  its entries, the rebuilt page and, when the same run posted entries before
+  the whole page (of its entries alone when Claude copies them by hand), the
+  rebuilt page and, when the same run posted entries before
   that, a file holding the lines it posted, all deleted once the published
   page has been read back and compared with the rebuilt one; and when a
   run checks who may change the page's settings, for that moment a copy of
@@ -137,6 +138,12 @@ agreement with Anthropic, not by this policy.
   On Windows, the folder's own permissions decide and are not checked.
   Uninstalling the plugin removes them, as
   described under "Your control" below.
+  To copy the page, Claude downloads it when its artifact tool can: the tool
+  saves the page in Claude's own scratch folder first, and Claude copies it
+  to the data folder and deletes the download at once. The same happens when
+  the published page is read back. The plugin's commands do not look in that
+  folder, so a run that stops between a download and its deletion can leave
+  a copy of the whole page there.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
   share it. Each entry holds a date, a ticket id, a repository name, a

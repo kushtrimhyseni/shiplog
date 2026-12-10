@@ -222,7 +222,9 @@ When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude run
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
-to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
+to run, so nothing else from your shell is passed to it. When your page is moved to a newer template,
+Claude also copies the page it downloaded into the plugin's data folder with a one-line Node.js command
+(`fs.copyFileSync`), so that no line of it is retyped. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See
 [PRIVACY.md](PRIVACY.md).
 
