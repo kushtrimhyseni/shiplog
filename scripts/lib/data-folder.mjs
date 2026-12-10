@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fail, ALIAS_LIMIT } from './shared.mjs';
+import { fail, tidy, ALIAS_LIMIT } from './shared.mjs';
 
 /* ---------------------------------------------------------------- the data folder */
 
@@ -178,8 +178,20 @@ export function readRepos(dataDir, file) {
   let list;
   try { list = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
   if (!Array.isArray(list) || list.length > ALIAS_LIMIT.count || !list.every((n) => typeof n === 'string')) fail(`--repos-file: ${file} must hold the list of repository names that --standup wrote. Nothing was read.`);
-  const names = new Set(list.map((n) => n.toLowerCase()));
-  return (repo) => typeof repo === 'string' && names.has(repo.toLowerCase());
+  // Compared exactly, as the page compares project names: it tells Acme from ACME, and they can be two clients.
+  // A repository whose name differs from a wanted one only in capitals or spaces is left out. It is remembered
+  // in `near`, under the wanted name, so that the run can say how many were left out for that reason.
+  const names = new Set(list);
+  const loose = (name) => tidy(name).toLowerCase();
+  const close = new Map(list.map((n) => [loose(n), n]));
+  const keep = (repo) => {
+    if (typeof repo !== 'string') return false;
+    if (names.has(repo)) return true;
+    if (close.has(loose(repo))) keep.near.set(repo, close.get(loose(repo)));
+    return false;
+  };
+  keep.near = new Map();
+  return keep;
 }
 
 /**

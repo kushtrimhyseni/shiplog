@@ -228,6 +228,8 @@ async function main() {
       writePrivate(file, JSON.stringify(out.repos) + '\n');
       out.reposFile = file;
     }
+    // The file holds the names as the page has them, for comparing. Printed, they are tidied like every other name.
+    if (out.repos) out.repos = [...new Set(out.repos.map(tidy))];
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
@@ -399,6 +401,8 @@ async function main() {
     aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo));
     const left = perItem.length - aboutFolders.length;
     if (left) warnings.push(`${left} warning(s) naming folders were left out, as a standup for one project was asked for. A digest without --repos-file shows them.`);
+    // Said without the names that were left out: they can be another project's.
+    if (keep.near.size) warnings.push(`${keep.near.size} repository name(s) on this machine differ only in capitals or spaces from ${[...new Set([...keep.near.values()].map(tidy))].join(', ')}, and were left out with their sessions, commits and notes. The Work Log tells such names apart, so they can be another project. To count one as this project, show it under this project's name in the Work Log's Settings (project names).`);
   }
   const result = {
     date: day.label,

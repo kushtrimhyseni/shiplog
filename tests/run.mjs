@@ -1146,12 +1146,12 @@ try {
       ok('without a project asked for, there is no list of repositories', () => assert.equal(all.repos, undefined));
       const jun = run('--aliases', settings, '--project', 'juniper');
       ok('a merged name gives the work of every repository shown under it, #12 in each kept apart', () => assert.deepEqual(jun.entries.map((e) => e.title).sort(), ['Api issue twelve', 'Web issue twelve']));
-      ok('a merged name lists each repository shown under it, for sessions and notes', () => assert.deepEqual(jun.repos, ['juniper', 'Juniper-api', 'Juniper-web']));
+      ok('a merged name lists each repository shown under it, for sessions and notes', () => assert.deepEqual(jun.repos, ['Juniper', 'Juniper-api', 'Juniper-web']));
       ok('a name merged with the letters of tickets lists those letters', () => assert.deepEqual(run('--aliases', settings, '--project', 'Kestrel').repos, ['BETA', 'Kestrel']));
       const raw = run('--aliases', settings, '--project', 'Juniper-web');
       ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
       ok('a name saved with two spaces in it is found by the name the page shows', () => { for (const asked of ['Kite Eye', 'Kite  Eye']) { const k = run('--aliases', settings, '--project', asked); assert.equal(k.unknownProject, undefined, asked); assert.deepEqual(k.repos, ['Kite Eye', 'Kite-x']); } });
-      ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
+      ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['Hawk', 'Hawk-x']); });
       const qfile = work(ad, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
       node(['--data-dir', ad, '--queue-entries', qfile]);
@@ -1183,6 +1183,36 @@ try {
       const pout = work(tmp, 'standup-project');
       fs.writeFileSync(pout, 'Kestrel');
       ok('--project-file reads no file outside the data folder', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pout]) !== null));
+    }
+    {
+      // The page tells acme from ACME: two projects, and they can be two clients. A standup takes the name as it was
+      // typed when the page shows that name. A name that differs from the page's only in capitals or spaces is taken
+      // only when it can mean one project.
+      const cd = path.join(tmp, 'standup-case'); fs.mkdirSync(cd);
+      const cpage = work(cd, 'standup-page'), settings = work(cd, 'standup-aliases'), reposFile = work(cd, 'standup-repos');
+      const at = (ticket, repo, title) => pageLine({ date: '2026-12-03', ticket, repo, title, type: 'bug' });
+      fs.writeFileSync(cpage, pageWith([at('A-1', 'acme', 'LOWER-CLIENT work'), at('B-1', 'ACME', 'UPPER-CLIENT work'), at('K-1', 'Kestrel', 'Kestrel work'), at('W-1', 'Juniper-web', 'Juniper work'), at('T-1', 'Two Spaces', 'Spaces work')]));
+      fs.writeFileSync(settings, JSON.stringify({ aliases: { 'Juniper-web': 'Juniper  Web', 'acme-api': 'acme', 'ACME-api': 'ACME', 'Two  Spaces': 'Merged' } }));
+      const qfile = work(cd, 'approved');
+      fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'A-2', repo: 'acme', title: 'LOWER-CLIENT queued' }, { date: '2026-12-04', ticket: 'B-2', repo: 'ACME', title: 'UPPER-CLIENT queued' }]));
+      node(['--data-dir', cd, '--queue-entries', qfile]);
+      const raw = (...args) => node(['--standup', cpage, '--data-dir', cd, '--date', '2026-12-05', '--since', '2026-12-01', '--aliases', settings, ...args]);
+      const run = (...args) => JSON.parse(raw(...args));
+      const titles = (r) => [...r.entries, ...(r.pending || [])].map((e) => e.title);
+      const lower = run('--project', 'acme'), upper = run('--project', 'ACME');
+      ok('a project asked for by its exact name gives its own work only, not that of a name that differs in capitals', () => { assert.deepEqual(titles(lower), ['LOWER-CLIENT work', 'LOWER-CLIENT queued']); assert.deepEqual(titles(upper), ['UPPER-CLIENT work', 'UPPER-CLIENT queued']); });
+      ok('and its own repositories only', () => { assert.deepEqual(lower.repos, ['acme', 'acme-api']); assert.deepEqual(upper.repos, ['ACME', 'ACME-api']); assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), upper.repos); });
+      fs.rmSync(reposFile);
+      const either = raw('--project', 'Acme');
+      ok('a name that could mean either is not guessed: the answer names both, and holds no work of either', () => { const a = JSON.parse(either); assert.equal(a.ambiguousProject, true); assert.deepEqual(a.projects, ['ACME', 'acme']); assert.deepEqual(a.entries, []); assert.equal(a.pending, undefined); assert.equal(a.repos, undefined); assert.equal(a.unknownProject, undefined); assert.ok(!/CLIENT/.test(either)); });
+      ok('and no list of repositories is written for it', () => { assert.equal(JSON.parse(either).reposFile, undefined); assert.ok(!fs.existsSync(reposFile)); });
+      ok('a name that differs only in capitals from one project is that project, named as the page names it', () => { const k = run('--project', 'kestrel'); assert.equal(k.project, 'Kestrel'); assert.deepEqual(titles(k), ['Kestrel work']); assert.deepEqual(k.repos, ['Kestrel']); });
+      const two = run('--project', 'juniper web');
+      ok('a name the page keeps with two spaces is found by the name it shows, and printed with one', () => { assert.equal(two.project, 'Juniper Web'); assert.deepEqual(two.entries.map((e) => [e.title, e.project]), [['Juniper work', 'Juniper Web']]); assert.deepEqual(two.repos, ['Juniper Web', 'Juniper-web']); });
+      ok('the list for comparing keeps that name as the page has it, so a repository with the one-space name is not taken for it', () => assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), ['Juniper  Web', 'Juniper-web']));
+      ok('a name in the settings is compared as the page compares it: with two spaces, it does not rename an entry filed with one', () => assert.deepEqual(run().entries.filter((e) => e.ticket === 'T-1').map((e) => e.project), ['Two Spaces']));
+      const skill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+      ok('the standup skill asks which project is meant, and never picks one', () => { assert.match(skill, /`ambiguousProject` and `projects`/); assert.match(skill, /ask which one is meant/); assert.match(skill, /Never pick one yourself/); assert.match(skill, /do steps 3 to 6 again/); });
     }
   }
 
@@ -2653,7 +2683,9 @@ try {
     const rootsGone = path.join(tmp, 'osprey-roots-missing'); fs.mkdirSync(rootsGone);
     node(['--data-dir', pdata, '--set', 'repoRoots=' + rootsGone]); fs.rmSync(rootsGone, { recursive: true });
     fs.writeFileSync(path.join(pdata, 'notes.jsonl'), [
-      { date: today, time: '09:30', text: 'WREN-NOTE called the client about the export', repo: 'WREN' },
+      { date: today, time: '09:30', text: 'WREN-NOTE called the client about the export', repo: 'Wren' },
+      // A name that differs only in capitals is another project on the page, so it can be another client's.
+      { date: today, time: '09:40', text: 'CAPITALS-NOTE filed under a name in capitals', repo: 'WREN' },
       { date: today, time: '10:30', text: 'OSPREY-NOTE-TODAY the merger is confidential', repo: 'Osprey' },
       { date: twoDaysAgo, time: '10:30', text: 'OSPREY-NOTE-OLD never logged', repo: 'Osprey' }
     ].map((n) => JSON.stringify(n)).join('\n') + '\n');
@@ -2673,13 +2705,15 @@ try {
     const f = digest(root, '--data-dir', pdata, '--repos-file', reposFile);
     const ftext = JSON.stringify(f);
     ok('with the file, the digest holds nothing of the other project: no prompt, folder, commit, note, queued entry or warning', () => { for (const m of markers) assert.ok(!ftext.includes(m), m); assert.ok(!/osprey/i.test(ftext), ftext.match(/.{0,60}osprey.{0,60}/i)?.[0]); });
-    ok('the project\'s own session, outside commit and note are kept, whatever the letter case', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['WREN']); });
+    ok('the project\'s own session, outside commit and note are kept', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['Wren']); });
+    ok('a repository whose name differs only in capitals is left out, and the digest says so without naming it', () => { assert.ok(!ftext.includes('CAPITALS-NOTE')); const said = f.warnings.filter((w) => /differs? only in capitals/.test(w)); assert.equal(said.length, 1, JSON.stringify(f.warnings)); assert.match(said[0], /^1 repository name\(s\)/); assert.ok(said[0].includes('Wren') && !said[0].includes('WREN'), said[0]); });
+    ok('a digest with nothing left out for that reason does not say so', () => assert.ok(!plain.includes('only in capitals')));
     ok('queued entries are left out, with a note that the standup gives the project\'s own', () => { assert.deepEqual(f.pending, []); assert.match(f.pendingNote, /project/); });
     ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
     ok('a warning about a folder of the project\'s own is kept', () => assert.ok(f.warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own')), JSON.stringify(f.warnings)));
     ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
     const ln = JSON.parse(node(['--data-dir', pdata, '--list-notes', '--repos-file', reposFile]));
-    ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['WREN']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
+    ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['Wren']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
     const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
     const emptyFile = work(pdata, 'standup-repos', 43); fs.writeFileSync(emptyFile, '[]');
     const e = digest(root, '--data-dir', pdata, '--repos-file', emptyFile);
