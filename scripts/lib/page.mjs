@@ -1,5 +1,5 @@
 // shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
-import { REDACT_INPUT_CHARS } from './shared.mjs';
+import { REDACT_INPUT_CHARS, clip, capList } from './shared.mjs';
 import { settle } from './redact.mjs';
 import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry, asThePageReadsIt } from './entries.mjs';
 import { realDate } from './dates.mjs';
@@ -98,7 +98,16 @@ export function shownCount(lines) {
   return keys.size;
 }
 
-export function rebuildPage(oldHtml, templateHtml) {
+/** An entry named to the person: its day, its ticket and its title, after redaction. */
+const named = (e) => `${e.date} ${e.ticket || 'no ticket'}: ${clip(e.title, 80)}`;
+
+/**
+ * `posted` holds the lines this run put on the page before the copy was made, when it did. The copy is made by
+ * hand, and one that holds an entry but lost the correction posted after it shows as many entries as the page
+ * does: no count can tell. So each posted line must be the one the copy shows for its day and ticket. A copy
+ * that fails that is not complete, and no page is built from it.
+ */
+export function rebuildPage(oldHtml, templateHtml, posted = null) {
   const lines = dataLines(oldHtml);
   if (lines === null) throw new Error('This page has no Work Log data block');
   if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
@@ -164,6 +173,12 @@ export function rebuildPage(oldHtml, templateHtml) {
     if (at === undefined) { place.set(item.key, kept.length); kept.push(item); }
     else { superseded.push(kept[at].n); kept[at] = item; }
   }
+  // Of two posted lines for the same work, the page shows the later. Each goes through the steps a line of the
+  // copy went through above, so that the two are compared in one form.
+  const latest = new Map();
+  for (const obj of posted ?? []) { const e = redactEntry(asThePageReadsIt(obj)).entry; latest.set(entryKey(e), e); }
+  const lost = [...latest].filter(([key, e]) => place.get(key) === undefined || kept[place.get(key)].text !== pageLine(e)).map(([, e]) => named(e));
+  if (lost.length) throw new Error(`The copy of the page does not show ${lost.length} line(s) that this run posted: ${capList(lost, 5, 'lines').join('; ')}. The copy is not complete, so no page was built from it.`);
   const entries = kept.filter((k) => k.key !== undefined);
   const redacted = kept.filter((k) => k.redacted).map((k) => k.n).sort((x, y) => x - y), changed = entries.filter((k) => k.cut).map((k) => k.n).sort((x, y) => x - y);
   const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
@@ -171,5 +186,25 @@ export function rebuildPage(oldHtml, templateHtml) {
   return {
     html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines), unreadable, superseded, redacted, changed, details,
     notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
+    posted: posted ? latest.size : undefined,
   };
+}
+
+/**
+ * Whether a page read back after publishing is the page that was built: the same entry lines and kept notes, in
+ * the same order. Counting its entries again would not see a line that changed, or one that took another's place.
+ * Gives the number of lines, and for a page that differs, where it does: in the words of the built page only,
+ * since what the other page holds at that place is not known.
+ */
+export function samePage(builtHtml, readHtml) {
+  const built = dataLines(builtHtml), read = dataLines(readHtml);
+  if (built === null) throw new Error('The page that was built has no Work Log data block');
+  if (read === null) throw new Error('The page that was read back has no Work Log data block');
+  const about = (l) => { if (l.note) return 'a line kept as a note'; try { return named(JSON.parse(l.text)); } catch { return 'a line that cannot be read'; } };
+  const at = built.findIndex((l, i) => !read[i] || read[i].text !== l.text);
+  let differs = null;
+  if (at >= 0 && at < read.length) differs = `Line ${at + 1} of its data block differs: the page that was built has ${about(built[at])} there.`;
+  else if (at >= 0) differs = `It holds ${read.length} line(s), and the page that was built ${built.length}: the first one missing is ${about(built[at])}.`;
+  else if (read.length > built.length) differs = `It holds ${read.length} line(s), and the page that was built ${built.length}.`;
+  return { lines: built.length, differs };
 }

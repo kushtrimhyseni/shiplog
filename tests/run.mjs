@@ -46,7 +46,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html' };
+const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -1535,6 +1535,56 @@ try {
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
+    {
+      // The copy of the page that an update is built from is made by hand. A copy that holds an entry but lost the
+      // correction posted after it shows as many entries as the page does, and the rebuild would bring the earlier
+      // wording back. So the rebuild is told which lines this run posted, and refuses a copy that does not show them.
+      const pd = path.join(tmp, 'rebuild-posted'); fs.mkdirSync(pd);
+      const oldFile = work(pd, 'page-old'), newFile = work(pd, 'page-new'), postedFile = work(pd, 'posted');
+      const first = { date: '2026-12-03', ticket: 'ACME-7', repo: 'Kestrel', title: 'First wording', type: 'bug', fix: 'EARLIER-TEXT that was corrected' };
+      const corrected = { ...first, title: 'Corrected wording', fix: 'The fix as it should read' };
+      const fresh = { date: '2026-12-04', ticket: 'ACME-8', repo: 'Kestrel', title: 'New work', type: 'feature' };
+      const third = { date: '2026-12-05', ticket: 'ACME-9', repo: 'Kestrel', title: 'Third', type: 'chore' };
+      const blockOf = (...entries) => '<script type="application/x-ndjson" id="worklog-data">\n' + entries.map(pageLine).join('\n') + '\n' + marker + '\n</script>\n';
+      const run = (...args) => spawnSync(process.execPath, [script, '--data-dir', pd, ...args], { encoding: 'utf8' });
+      const rebuild = (...extra) => run('--rebuild-page', oldFile, '--out', newFile, ...extra);
+      // The lines as they were inserted: what --format-entries printed, as a list.
+      fs.writeFileSync(postedFile, '[' + [corrected, fresh].map(pageLine).join(',\n') + ']');
+      fs.writeFileSync(oldFile, blockOf(first, corrected, fresh));
+      const whole = rebuild('--posted', postedFile);
+      ok('a copy that shows every line this run posted is rebuilt, and the answer says how many were looked for', () => { assert.equal(whole.status, 0, whole.stderr); const r = JSON.parse(whole.stdout); assert.equal(r.postedLines, 2); assert.equal(r.entries, 2); assert.ok(!fs.readFileSync(newFile, 'utf8').includes('EARLIER-TEXT')); });
+      const shownWhole = JSON.parse(whole.stdout).shownEntries;
+      for (const [what, copy, ticket] of [['lost the correction this run posted, and still holds the earlier line', blockOf(first, fresh), 'ACME-7'], ['lost a new line this run posted', blockOf(first, corrected), 'ACME-8'], ['holds the correction above the earlier line, so that the earlier one is shown', blockOf(corrected, first, fresh), 'ACME-7']]) {
+        fs.rmSync(newFile, { force: true }); fs.writeFileSync(oldFile, copy);
+        const r = rebuild('--posted', postedFile);
+        ok(`a copy that ${what} is refused, and no page is built from it`, () => { assert.equal(r.status, 2); assert.match(r.stderr, /^shiplog: The copy of the page does not show 1 line\(s\) that this run posted/); assert.ok(r.stderr.includes(ticket), r.stderr); assert.ok(!r.stderr.includes('EARLIER-TEXT')); assert.ok(!fs.existsSync(newFile)); });
+      }
+      fs.writeFileSync(oldFile, blockOf(first, fresh));
+      const untold = rebuild();
+      ok('not told what was posted, the rebuild cannot see that loss: the copy shows as many entries as the page', () => { assert.equal(untold.status, 0, untold.stderr); const r = JSON.parse(untold.stdout); assert.equal(r.shownEntries, shownWhole); assert.equal(r.postedLines, undefined); assert.ok(fs.readFileSync(newFile, 'utf8').includes('EARLIER-TEXT')); });
+      ok('the lines posted are read from a file of the same run only', () => { const other = work(pd, 'posted', 2); fs.copyFileSync(postedFile, other); fs.rmSync(newFile); const r = rebuild('--posted', other); assert.equal(r.status, 2); assert.match(r.stderr, /--posted: the file is not of the same run/); assert.ok(!fs.existsSync(newFile)); });
+
+      // After publishing, the page read back must be the page that was built, line for line: the entries and the
+      // lines kept as notes, in their order. Counting the entries again would not see a line that changed.
+      fs.writeFileSync(oldFile, blockOf(corrected, fresh, third).replace(marker, () => '{"date":"2026-12-05","title":"cut off\n' + marker));
+      assert.equal(rebuild().status, 0);
+      const built = fs.readFileSync(newFile, 'utf8');
+      const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(built)[0];
+      const [one, two] = [pageLine(corrected), pageLine(fresh)];
+      const same = (readBack) => { fs.writeFileSync(oldFile, readBack); return run('--same-page', oldFile); };
+      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, lines: 4 }); } });
+      for (const [what, readBack, said] of [
+        ['one line changed', block.replace('New work', 'New w0rk'), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
+        ['one line missing', block.replace(two + '\n', ''), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
+        ['two lines in the other order', block.replace(one, '\u0000').replace(two, () => one).replace('\u0000', () => two), /Line 1 of its data block differs.*2026-12-03 ACME-7/],
+        ['a line kept as a note missing', block.replace(/# UNREADABLE LINE KEPT[^\n]*\n/, ''), /It holds 3 line\(s\), and the page that was built 4.*kept as a note/],
+        ['one line more at its end', block.replace(marker, () => pageLine({ date: '2026-12-06', ticket: 'ACME-10', title: 'SLIPPED-IN line' }) + '\n' + marker), /It holds 5 line\(s\), and the page that was built 4/],
+      ]) {
+        const r = same(readBack);
+        ok(`a page read back with ${what} is not the page that was built, and the run says where`, () => { assert.notEqual(readBack, block); assert.equal(r.status, 2); assert.match(r.stderr, /^shiplog: The published page is not the page that was built\./); assert.match(r.stderr, said); assert.ok(!/w0rk|SLIPPED-IN/.test(r.stderr), r.stderr); assert.equal(r.stdout, ''); });
+      }
+      ok('the page read back is compared with the page built in the same run, and with no other', () => { const other = work(pd, 'page-old', 2); fs.writeFileSync(other, block); const r = run('--same-page', other); assert.equal(r.status, 2); assert.match(r.stderr, /--same-page: .*page-new-000000000002\.html does not exist/); });
+    }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
@@ -1789,8 +1839,15 @@ try {
     const outsidePage = work(tmp, 'standup-page', 9);
     fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
-    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--settings-rule']) {
-      const isPage = flag === '--standup' || flag === '--rebuild-page';
+    {
+      // --posted goes with --rebuild-page: the page is inside the folder, the list of posted lines is not.
+      const inPage = work(data, 'page-old', 7);
+      fs.writeFileSync(inPage, '<script type="application/x-ndjson" id="worklog-data">\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
+      ok('--posted reads no file outside the data folder, and prints nothing of it', () => { const err = refused(['--data-dir', data, '--rebuild-page', inPage, '--out', work(data, 'page-new', 7), '--posted', outsideEntries]); assert.ok(err !== null, 'not refused'); assert.match(err, /^shiplog: --posted: /); assert.ok(!err.includes('my-secret')); assert.ok(!fs.existsSync(work(data, 'page-new', 7))); });
+      fs.rmSync(inPage);
+    }
+    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--same-page', '--settings-rule']) {
+      const isPage = flag === '--standup' || flag === '--rebuild-page' || flag === '--same-page';
       const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
       const elsewhere = isPage ? outsidePage : outsideEntries;
       ok(`${flag} reads no file outside the data folder, and prints nothing of it`, () => { const err = refused(['--data-dir', data, flag, elsewhere, ...extra]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
@@ -2135,6 +2192,8 @@ try {
         ['declaration', '--settings-rule', (f) => ['--data-dir', td, '--settings-rule', f], declaration],
         ['page-old', '--rebuild-page', (f) => ['--data-dir', td, '--rebuild-page', f, '--out', pageNew], pageOld],
         ['page-new', '--out', (f) => ['--data-dir', td, '--rebuild-page', pageOld, '--out', f], null],
+        ['posted', '--posted', (f) => ['--data-dir', td, '--rebuild-page', pageOld, '--out', pageNew, '--posted', f], approved],
+        ['page-old', '--same-page', (f) => ['--data-dir', td, '--same-page', f], pageOld],
       ];
       for (const [kind, flag, args, source] of options) {
         for (const name of wrongNames(kind)) {
@@ -2649,8 +2708,10 @@ try {
       ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
       ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
-      ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); assert.match(skill, /If the user cannot look at the page now, say that this comparison was not made/); });
-      ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
+      ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); });
+      ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
+      ok('the skill tells the rebuild which lines this run posted, in a file of this run that it removes', () => { assert.match(skill, /`\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json`/); assert.match(skill, /add `--posted "\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json"`/); assert.match(skill, /delete `page-old-<run>\.html`, `page-new-<run>\.html` and `posted-<run>\.json`/); });
+      ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.ok(!/run the same command again/.test(skill)); });
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
   }

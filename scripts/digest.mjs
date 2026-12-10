@@ -40,7 +40,7 @@ import { realDate, resolveDay } from './lib/dates.mjs';
 import { ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
 import { parseDays, configState, loadConfig, checkPattern, saveSetting } from './lib/config.mjs';
 import { pageLine, readEntriesFile } from './lib/entries.mjs';
-import { TEMPLATE_VERSION, rebuildPage } from './lib/page.mjs';
+import { TEMPLATE_VERSION, rebuildPage, samePage } from './lib/page.mjs';
 import { cleanAliases, standupFrom } from './lib/standup.mjs';
 import { settingsRule } from './lib/settings-rule.mjs';
 import { readPending, dropQueued, clearQueue, queueEntries } from './lib/queue.mjs';
@@ -83,6 +83,8 @@ function parseArgs(argv) {
     else if (a === '--format-pending') out.formatPending = true;
     else if (a === '--rebuild-page') out.rebuildPage = next();
     else if (a === '--out') out.out = next();
+    else if (a === '--posted') out.posted = next();
+    else if (a === '--same-page') out.samePage = next();
     else if (a === '--template-version') out.templateVersion = true;
     else if (a === '--run-id') out.runId = true;
     else if (a === '--add-note') out.addNote = next();
@@ -137,6 +139,10 @@ function printHelp() {
     '                                      SETTINGS is the page\'s settings document: projects are named as the page shows them.',
     '                                      With a project, the repositories shown under it go to standup-repos-RUN.json',
     '  --rebuild-page PAGE --out NEW       put the entries of a Work Log page onto the bundled template, redacted, and\n                                      without the earlier lines of corrected entries',
+    '      [--posted LINES]                LINES is posted-RUN.json: the lines this run put on the page before. PAGE must show',
+    '                                      each of them for its day and ticket, or it is not a whole copy and nothing is built',
+    '  --same-page PAGE                    PAGE is page-old-RUN.html, read back after publishing: check that its lines are those',
+    '                                      of page-new-RUN.html, in the same order',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
     '',
@@ -163,15 +169,36 @@ async function main() {
     const from = dataFile(args.dataDir, args.rebuildPage, '--rebuild-page');
     const to = dataFile(args.dataDir, args.out, '--out', true);
     // The copy of the page and the page built from it are one run's files: never another window's.
-    workFileId(to, 'page-new', '--out', workFileId(from, 'page-old', '--rebuild-page'));
+    const run = workFileId(from, 'page-old', '--rebuild-page');
+    workFileId(to, 'page-new', '--out', run);
     // The new page is written only as an .html file, so it can never take the place of the settings, the queue or the notes.
     if (!/\.html?$/i.test(to)) fail('--out must name an .html file in the data folder');
     if (to === from) fail('--out must be a different file from the page being rebuilt');
+    // The lines this run posted before it made the copy: the copy must show each of them.
+    let posted = null;
+    if (args.posted !== undefined) {
+      const file = dataFile(args.dataDir, args.posted, '--posted');
+      workFileId(file, 'posted', '--posted', run);
+      posted = readEntriesFile(file, true);
+    }
     let result;
-    try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8')); }
+    try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8'), posted); }
     catch (e) { fail(e.message); }
     writePrivate(to, result.html);
-    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, shownEntries: result.shown, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, lineDetails: result.details, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, shownEntries: result.shown, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, lineDetails: result.details, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to, postedLines: result.posted }, null, 2) + '\n');
+    return;
+  }
+  if (args.samePage) {
+    // The page read back after publishing is saved over the copy of the old page. It is compared with the page
+    // this run built, which is found by the run's id: no other page can be given in its place.
+    const read = dataFile(args.dataDir, args.samePage, '--same-page');
+    const run = workFileId(read, 'page-old', '--same-page');
+    const built = dataFile(args.dataDir, path.join(path.dirname(read), `page-new-${run}${WORK.kinds['page-new']}`), '--same-page');
+    let result;
+    try { result = samePage(fs.readFileSync(built, 'utf8'), fs.readFileSync(read, 'utf8')); }
+    catch (e) { fail(e.message); }
+    if (result.differs) fail(`The published page is not the page that was built. ${result.differs}`);
+    process.stdout.write(JSON.stringify({ ok: true, same: true, lines: result.lines }, null, 2) + '\n');
     return;
   }
   if (args.settingsRule) {

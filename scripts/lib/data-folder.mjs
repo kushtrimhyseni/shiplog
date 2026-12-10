@@ -138,7 +138,7 @@ export const WORK = {
   id: /^[0-9a-f]{12}$/,
   kinds: {
     'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
-    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html',
+    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [
