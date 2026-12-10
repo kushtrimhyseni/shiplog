@@ -71,7 +71,7 @@ export function dataLines(html) {
 /**
  * The number of entries the page itself shows at its top ("N entries"), counted from the lines of its data block
  * by the page's own rules, the same in every released template: a line that reads as a JSON object, with a real
- * date no later than tomorrow, and one per day and ticket (an issue number such as #12 also per repository, and
+ * date no later than tomorrow and fields that are text or numbers, and one per day and ticket (an issue number such as #12 also per repository, and
  * no ticket per title). The person compares it with the live page before an update is published: the copy of the
  * data block is made by hand, and a copy that lost lines gives a smaller number. Every other count of the rebuild
  * comes from the copy itself, so it cannot show that.
@@ -82,13 +82,18 @@ export function shownCount(lines) {
   const keys = new Set();
   for (const l of lines) {
     if (l.note) continue;
-    let o = null;
-    try { o = JSON.parse(l.text.replace(/,$/, '')); } catch { continue; }
-    if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
-    const date = str(o.date), d = realDate(date);
-    if (!d || d > horizon) continue;
-    const ticket = str(o.ticket);
-    keys.add(date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
+    // The page turns every field of a line into text, and its hours into a number. It skips a line where one of
+    // them cannot be turned, so such a line is not counted here either, and it does not stop the count.
+    try {
+      const o = JSON.parse(l.text.replace(/,$/, ''));
+      if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
+      const date = str(o.date), d = realDate(date);
+      if (!d || d > horizon) continue;
+      for (const f of [...ENTRY_TEXT, 'type']) str(o[f]);
+      Number(o.hours);
+      const ticket = str(o.ticket);
+      keys.add(date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
+    } catch { continue; }
   }
   return keys.size;
 }

@@ -1302,6 +1302,21 @@ try {
         });
         ok('the standup reads such a correction as the page shows it', () => assert.deepEqual(standupFrom(asPage(byHand), day(tomorrow), null).entries.map((e) => [e.ticket, e.title]).sort(), [['HX-1', 'Corrected by hand'], ['HX-2', '(no title)']]));
         ok('the rebuild counts the entries exactly as the page shows them at its top', () => { assert.equal(r.shown, shown(block).ALL.length); const ahead = rebuildPage(asPage([pageLine({ date: day(later), ticket: 'T-2', title: 'Next week' })]), page); assert.equal(ahead.entries, 1); assert.equal(ahead.shown, 0); });
+        {
+          // A field the page cannot turn into text or a number: the page skips that line and says so. The count
+          // skips it too, and the rebuild keeps the line as a note, as it keeps any line it cannot read.
+          const good = pageLine({ date: d0, ticket: 'OK-1', title: 'Readable' });
+          for (const field of ['date', 'ticket', 'type', 'hours', 'repo', 'title', 'problem', 'fix', 'why']) {
+            for (const value of [{ toString: 1 }, [{ toString: 1 }]]) {
+              const bad = JSON.stringify({ date: d0, ticket: 'BAD-1', title: 'Not readable', [field]: value });
+              ok(`a line whose ${field} is ${Array.isArray(value) ? 'a list' : 'an object'} that is not text does not stop the update, and is counted as the page counts it`, () => {
+                const r = rebuildPage(asPage([good, bad]), page);
+                assert.equal(shown([good, bad]).ALL.length, 1); assert.equal(r.shown, 1);
+                assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 1); assert.ok(r.html.includes('Readable'));
+              });
+            }
+          }
+        }
         ok('a copy that lost a line shows fewer entries than the page, though its own numbers add up', () => { const short = rebuildPage(asPage(block.slice(2)), page); assert.equal(short.shown, r.shown - 1); assert.equal(short.entries + short.unreadable.length + short.superseded.length, short.linesIn); });
       }
       const two = shown([{ date: d0, ticket: 'K-1', repo: 'Kestrel', title: 'Kestrel work' }, { date: d0, ticket: 'J-1', repo: 'Juniper', title: 'Juniper work' }, '# a note line', '{"date": broken']);
