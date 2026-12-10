@@ -420,7 +420,7 @@ To update:
    `postedLines`, the number of lines it looked for. When this run inserted no
    line, leave `--posted` out.
 
-   It reports `linesIn`, `entries`, `shownEntries`, `unreadableLines`, `supersededLines`,
+   It reports `linesIn`, `entries`, `shownEntries`, `pageCheck`, `unreadableLines`, `supersededLines`,
    `redactedLines`, `changedLines`, `lineDetails` and `unreadableNotesKept`. Check that
    `entries` plus the number of unreadable lines plus the number of
    superseded lines equals `linesIn`, and tell the user the numbers. If they
@@ -430,10 +430,22 @@ To update:
    That is what `shownEntries` is for: the number of entries the page shows
    at its top, worked out from the copy by the page's own rules. Ask the user
    what the top of their Work Log reads now, such as "214 entries, the last
-   on …", and compare. If the numbers differ, the copy is missing lines: do
-   not publish. Save the block again as in step 1 and run the command again,
-   once. If they still differ, tell the user both numbers, queue any approved
-   entry that is not posted and verified yet, as described below, then stop.
+   on … check 231-3fa9c012", and compare. A page whose `worklog-template`
+   number is 12 or higher shows a check value there, after the word "check":
+   the number of lines in its data block, and a sum over every character of
+   them. `pageCheck` is the same value, worked out from the copy. The browser
+   works its value out when it loads the page, so when this run inserted
+   lines into the page, or the page has been open for a while, ask the user to
+   reload the page first. Compare the two check values character by character,
+   and the number of entries with `shownEntries`. A page with a lower
+   number shows no check value: compare the number of entries alone. If the
+   numbers differ, the copy is missing lines: do not publish. If the check
+   values differ, the copy lost or changed a line, such as a correction
+   posted in an earlier run, which leaves the number of entries as it was: do
+   not publish either. Save the block again as in step 1 and run the command
+   again, once. If they still differ, tell the user both numbers, and both
+   check values when the page shows one, queue any approved entry that is not
+   posted and verified yet, as described below, then stop.
    If the user cannot look at the page now, do not publish: no other check
    can show that the copy lost a line posted in an earlier run. Say that the
    update was not made because the comparison could not be, and that the next

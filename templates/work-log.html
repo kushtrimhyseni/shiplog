@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="11">
+<meta name="worklog-template" content="12">
 <title>Work Log</title>
 <style>
 /* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
@@ -122,6 +122,7 @@ button, input, select { font: inherit; color: inherit; }
 .top h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
 .top .meta { color: var(--ink-2); font-size: 13px; }
 .top .meta b { color: var(--ink); font-weight: 600; }
+.top .meta .check { margin-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Filter row */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
@@ -519,6 +520,24 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     });
     return rows;
   }
+  /* The check value of the data block: the number of its lines, and a sum over their characters. The plugin works
+     out the same value from its copy of this page before it builds an update, and the person compares the two: a
+     copy that lost or changed a line gives another value. It reads the lines an update carries over, trimmed: every
+     line that is not a note, and each note that keeps a line an update could not read. The plugin of every later
+     version gives this value for this block, so the rule here is never changed in a page that is already out. */
+  var KEPT_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
+  function checkValue(text) {
+    var h = 0x811c9dc5, n = 0;
+    text.split('\n').forEach(function (line) {
+      var t = line.trim();
+      if (!t || (t.charAt(0) === '#' && t.indexOf(KEPT_NOTE) !== 0)) return;
+      n++;
+      /* Each character and then a line break, so that two lines never sum up like one long line. */
+      for (var i = 0; i <= t.length; i++) h = Math.imul(h ^ (i < t.length ? t.charCodeAt(i) : 10), 16777619);
+    });
+    return n + '-' + ('0000000' + (h >>> 0).toString(16)).slice(-8);
+  }
+  var CHECK = (function () { var node = document.getElementById('worklog-data'); return node ? checkValue(node.textContent) : ''; })();
 
   var now = new Date();
   var TODAY = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -1402,6 +1421,13 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       meta.appendChild(document.createTextNode(', the last on ' + fmtMed(LATEST)));
     } else {
       meta.textContent = 'Nothing logged yet';
+    }
+    /* Shown with nothing logged too: the data block can hold lines that the page does not show as entries. */
+    if (CHECK) {
+      var check = el('span', 'check', 'check ' + CHECK);
+      check.title = 'The shiplog plugin compares this value with its copy of the page before it updates the page.';
+      meta.appendChild(document.createTextNode(' '));   /* so that the line, copied as text, keeps the two apart */
+      meta.appendChild(check);
     }
 
     /* With nothing logged there is nothing to chart: the page is the note on how to start. */

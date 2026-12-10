@@ -104,6 +104,20 @@ export function shownCount(lines) {
   return keys.size;
 }
 
+/**
+ * The check value of a data block, as a page on template 12 or later shows it beside its entry count: the number of
+ * lines an update carries over (what `dataLines` gives), and a sum over their characters (FNV-1a, 32 bits, over the
+ * text as JavaScript holds it, with a line break after each line). The page works it out from the live page and this
+ * from the copy, and the person compares the two. The copy is made by hand: one that lost or changed any line gives
+ * another value, also when it shows as many entries. A page keeps showing the value of its own template, so this must
+ * give the same value for the same block in every later version.
+ */
+function pageCheck(lines) {
+  let h = 0x811c9dc5;
+  for (const { text } of lines) for (let i = 0; i <= text.length; i++) h = Math.imul(h ^ (i < text.length ? text.charCodeAt(i) : 10), 16777619);
+  return `${lines.length}-${(h >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 /** An entry named to the person: its day, its ticket and its title, after redaction. */
 const named = (e) => `${e.date} ${e.ticket || 'no ticket'}: ${clip(e.title, 80)}`;
 
@@ -190,7 +204,7 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
   const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
   const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
   return {
-    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines), unreadable, superseded, redacted, changed, details,
+    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines), check: pageCheck(lines), unreadable, superseded, redacted, changed, details,
     notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
     posted: posted ? latest.size : undefined,
   };

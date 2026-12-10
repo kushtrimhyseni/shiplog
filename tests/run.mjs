@@ -1328,7 +1328,7 @@ try {
       const shown = (entries) => {
         const text = entries.map((e) => (typeof e === 'string' ? e : pageLine(e))).join('\n');
         const document = { getElementById: (id) => (id === 'worklog-data' ? { textContent: text } : null) };
-        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText, settingsFrom: settingsFrom, settingsPatch: settingsPatch, writeSettings: writeSettings, fmtMed: fmtMed, fmtDay: fmtDay, hnum: hnum };')(document);
+        return new Function('document', logic + '\nreturn { ALL: ALL, state: state, copyBody: copyBody, PROBLEMS: PROBLEMS, applySettings: applySettings, ticketLink: ticketLink, marks: function () { return MARK; }, readView: readView, startView: startView, viewText: viewText, settingsFrom: settingsFrom, settingsPatch: settingsPatch, writeSettings: writeSettings, fmtMed: fmtMed, fmtDay: fmtDay, hnum: hnum, CHECK: CHECK };')(document);
       };
       const d0 = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       ok('the page holds its data logic between the markers, and nothing that draws', () => { assert.ok(begin > 0 && end > begin); assert.ok(!/createElement|appendChild|addEventListener/.test(logic)); });
@@ -1364,6 +1364,23 @@ try {
         });
         ok('the standup reads such a correction as the page shows it', () => assert.deepEqual(standupFrom(asPage(byHand), day(tomorrow), null).entries.map((e) => [e.ticket, e.title]).sort(), [['HX-1', 'Corrected by hand'], ['HX-2', '(no title)']]));
         ok('the rebuild counts the entries exactly as the page shows them at its top', () => { assert.equal(r.shown, shown(block).ALL.length); const ahead = rebuildPage(asPage([pageLine({ date: day(later), ticket: 'T-2', title: 'Next week' })]), page); assert.equal(ahead.entries, 1); assert.equal(ahead.shown, 0); });
+        {
+          // Template 12: the page shows a check value of its data block, and the rebuild gives the value of its copy.
+          // The person compares the two, so a copy that lost or changed any line an update carries over is seen.
+          const check = (lines) => rebuildPage(asPage(lines), page).check;
+          const keptNote = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: {"date":"2026-12-05","title":"cut off';
+          const wide = '{"date":"2026-12-03","ticket":"ACME-1","title":"Zürich ✓ 日本 😀"},';
+          ok('the page and the rebuild give the same check value for a data block', () => { for (const b of [[], block, [...block, keptNote, '  ' + wide + '  ', '', '#not a kept note'], [wide, keptNote]]) assert.equal(shown(b).CHECK, check(b)); });
+          // Worked out apart from both, with whole numbers of any size. A page on template 12 keeps showing this
+          // value, so the script of every later version has to give it for the same block.
+          ok('the check value of a block is fixed, for this template and every later one', () => { for (const [b, value] of [[[], '0-811c9dc5'], [[wide, keptNote], '2-483fd585']]) { assert.equal(check(b), value); assert.equal(shown(b).CHECK, value); } });
+          ok('the check value reads the lines an update carries over, trimmed, and no other note or blank line', () => { for (const b of [[wide, '# a note', '', keptNote], ['   ' + wide + ' ', keptNote]]) assert.equal(check(b), '2-483fd585'); });
+          ok('a line that changed, moved, went missing or came twice gives another check value', () => {
+            for (const b of [[wide.replace('ACME-1', 'ACME-2'), keptNote], [keptNote, wide], [wide], [wide, keptNote, keptNote]]) { assert.notEqual(check(b), '2-483fd585'); assert.notEqual(check(b).split('-')[1], '483fd585'); }
+            assert.notEqual(check(['ab', 'c']), check(['a', 'bc']));
+          });
+          ok('the page is on template 12 or later, and shows the check value beside its entry count', () => { assert.ok(Number(/<meta name="worklog-template" content="(\d+)">/.exec(page)[1]) >= 12); assert.match(page, /el\('span', 'check', 'check ' \+ CHECK\)/); });
+        }
         {
           // A field the page cannot turn into text or a number: the page skips that line and says so. The count
           // skips it too, and the rebuild keeps the line as a note, as it keeps any line it cannot read.
@@ -1522,16 +1539,16 @@ try {
     const rebuilt = rebuildPage(old, page);
     ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
     ok('the data block alone rebuilds to the same page, so the whole old page need not be saved', () => { const only = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(old)[0]; assert.ok(only.length < old.length / 5); assert.equal(rebuildPage(only, page).html, rebuildPage(old, page).html); });
-    ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.ok(rebuilt.html.includes('UNREADABLE LINE KEPT')); });
+    ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.match(rebuilt.html, /^# UNREADABLE LINE KEPT/m); });
     const again = rebuildPage(rebuilt.html, page);
     ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
-    ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.ok(again.html.includes('UNREADABLE LINE KEPT')); });
+    ok('a line that could not be read is still there after a second rebuild', () => { assert.equal(again.notes, 1); assert.equal(again.linesIn, 2); assert.match(again.html, /^# UNREADABLE LINE KEPT/m); });
     {
       const rdata = path.join(tmp, 'rebuild-data'); fs.mkdirSync(rdata);
       const oldFile = work(rdata, 'page-old'), newFile = work(rdata, 'page-new');
       fs.writeFileSync(oldFile, old);
       const r = JSON.parse(node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', newFile]));
-      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'shownEntries', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'lineDetails', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
+      ok('the rebuild command reports what the instructions tell Claude to check', () => { assert.deepEqual(Object.keys(r), ['ok', 'out', 'linesIn', 'entries', 'shownEntries', 'pageCheck', 'unreadableLines', 'supersededLines', 'redactedLines', 'changedLines', 'lineDetails', 'unreadableNotesKept', 'fromVersion', 'toVersion']); assert.match(r.pageCheck, /^\d+-[0-9a-f]{8}$/); assert.equal(r.pageCheck, rebuilt.check); assert.equal(r.entries + r.unreadableLines.length + r.supersededLines.length, r.linesIn); assert.equal(r.toVersion, version); assert.equal(fs.readFileSync(newFile, 'utf8'), rebuilt.html); });
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
@@ -1562,6 +1579,7 @@ try {
       fs.writeFileSync(oldFile, blockOf(first, fresh));
       const untold = rebuild();
       ok('not told what was posted, the rebuild cannot see that loss: the copy shows as many entries as the page', () => { assert.equal(untold.status, 0, untold.stderr); const r = JSON.parse(untold.stdout); assert.equal(r.shownEntries, shownWhole); assert.equal(r.postedLines, undefined); assert.ok(fs.readFileSync(newFile, 'utf8').includes('EARLIER-TEXT')); });
+      ok('the check value sees that loss: the copy without the correction gives another value than the page', () => assert.notEqual(JSON.parse(untold.stdout).pageCheck, JSON.parse(whole.stdout).pageCheck));
       ok('the lines posted are read from a file of the same run only', () => { const other = work(pd, 'posted', 2); fs.copyFileSync(postedFile, other); fs.rmSync(newFile); const r = rebuild('--posted', other); assert.equal(r.status, 2); assert.match(r.stderr, /--posted: the file is not of the same run/); assert.ok(!fs.existsSync(newFile)); });
 
       // After publishing, the page read back must be the page that was built, line for line: the entries and the
@@ -2631,7 +2649,7 @@ try {
     {
       const html = pageOf(first, '{"date":"2026-12-01","ticket":"ACME-1","title":"cut off', second);
       const r = rebuildPage(html, page);
-      ok('a line that cannot be read is never taken for an earlier copy: it is kept as a note', () => { assert.deepEqual(r.unreadable, [lineOf(html, 'cut off')]); assert.ok(r.html.includes('UNREADABLE LINE KEPT')); assert.ok(r.html.includes('cut off')); assert.deepEqual(r.superseded, [lineOf(html, 'first wording')]); assert.equal(r.entries, 1); adds(r); });
+      ok('a line that cannot be read is never taken for an earlier copy: it is kept as a note', () => { assert.deepEqual(r.unreadable, [lineOf(html, 'cut off')]); assert.match(r.html, /^# UNREADABLE LINE KEPT/m); assert.ok(r.html.includes('cut off')); assert.deepEqual(r.superseded, [lineOf(html, 'first wording')]); assert.equal(r.entries, 1); adds(r); });
       // The page reads a date with a space around it, and so does the script: as the earlier copy, the line is replaced and reported.
       const spaced = pageOf('{"date":" 2026-12-01","ticket":"ACME-1","title":"spaced date"}', second);
       const rs = rebuildPage(spaced, page);
@@ -2723,6 +2741,7 @@ try {
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
       ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
       ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); });
+      ok('the skill compares the check value of a page on template 12 or later, read after a reload, and the count alone for an older page', () => { assert.match(skill, /`shownEntries`, `pageCheck`,/); assert.match(skill, /A page whose\s+`worklog-template`\s+number is 12 or higher shows a check value/); assert.match(skill, /ask the user to\s+reload the page first/); assert.match(skill, /If the check values differ,[^.]*: do\s+not publish/); assert.match(skill, /A page with a lower\s+number shows no check value: compare the number of entries alone/); });
       ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
       ok('the skill tells the rebuild which lines this run posted, in a file of this run that it removes', () => { assert.match(skill, /`\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json`/); assert.match(skill, /add `--posted "\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json"`/); assert.match(skill, /delete `page-old-<run>\.html`, `page-new-<run>\.html` and `posted-<run>\.json`/); });
       ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.match(skill, /It also checks that the marker line `#APPEND-NEW-ENTRIES-ABOVE` is there once, below every other line/); assert.ok(!/run the same command again/.test(skill)); });
