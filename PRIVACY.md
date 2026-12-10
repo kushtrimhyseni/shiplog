@@ -141,9 +141,12 @@ agreement with Anthropic, not by this policy.
   To copy the page, Claude downloads it when its artifact tool can: the tool
   saves the page in Claude's own scratch folder first, and Claude copies it
   to the data folder and deletes the download at once. The same happens when
-  the published page is read back. The plugin's commands do not look in that
-  folder, so a run that stops between a download and its deletion can leave
-  a copy of the whole page there.
+  the published page is read back. To publish the rebuilt page, Claude copies
+  it for that moment into a new folder there, since the artifact tool usually sends
+  no file from the plugin's data folder, and deletes that folder once the tool
+  has answered. The plugin's commands do not look in that folder, so a run
+  that stops between a copy and its deletion can leave a copy of the whole
+  page there.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
   share it. Each entry holds a date, a ticket id, a repository name, a

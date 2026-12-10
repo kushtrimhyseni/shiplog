@@ -489,7 +489,17 @@ To update:
    new page as a note, and later updates carry that note over. Tell the user
    about each one so that they can repair or remove it. Other notes on the
    old page are not carried over.
-3. Publish `page-new-<run>.html` to the same artifact. Then verify what was
+3. Publish `page-new-<run>.html` to the same artifact with the artifact tool
+   `publish_files`. That tool sends only files from a folder this session may
+   read, which the plugin's data folder usually is not: make a new folder named
+   `shiplog-publish-<run>` in your scratchpad, the temporary folder of this
+   session, copy `page-new-<run>.html` into it as `index.html` with the
+   command of step 1, and publish that file as `index.html`. Delete the
+   folder once the tool has answered, also when publishing fails. Never type
+   the page out into `publish_version` or any other tool: a page retyped can
+   lose or change a line. If the page cannot be published this way, tell the
+   user what the tool said, queue any approved entry that is not posted and
+   verified yet, as described below, then stop. Then verify what was
    published: read the page back, save a new copy over
    `page-old-<run>.html` as in step 1, downloaded again when you can and the
    download deleted, and compare it with the page that was built:

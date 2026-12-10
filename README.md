@@ -378,6 +378,11 @@ MCP server names included, and the folder it read.
   and builds nothing when its copy gives another value. A page on an older
   template shows no check value until it is updated once: for that update
   only the number of entries is compared.
+- Moving the page onto a new template reads the whole rebuilt page into the
+  conversation: Claude Code's artifact tool has Claude read a file it did not
+  write before it publishes it. The template alone is about 80 KB, so each
+  such update costs that much context. It happens only when a plugin update
+  changes the template.
 - The log lives inside one page. At about 500 bytes an entry, it reaches 1 MB
   after roughly 2,000 entries. Start a new Work Log artifact each year if you
   log heavily.
