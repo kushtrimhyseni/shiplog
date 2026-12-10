@@ -1,8 +1,7 @@
 // shiplog digest: Entries queued for the next post (pending.jsonl).
-import fs from 'node:fs';
 import path from 'node:path';
 import { fail } from './shared.mjs';
-import { ensureDir, readPrivate, replacePrivate, withLock, appendPrivate } from './data-folder.mjs';
+import { ensureDir, readPrivate, replacePrivate, withLock, appendPrivate, removePrivate } from './data-folder.mjs';
 import { entryKey, redactEntry } from './entries.mjs';
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
@@ -42,7 +41,7 @@ export function dropQueued(dataDir, entries) {
     const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
     const aside = setAsideDamaged(dataDir, queued.damaged);
     if (keep.length) replacePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
-    else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
+    else removePrivate(pendingFile(dataDir));
     return { dropped: queued.length - keep.length, count: keep.length, aside };
   });
 }
@@ -52,7 +51,7 @@ export function clearQueue(dataDir) {
   if (!dataDir) fail('--queue-clear needs --data-dir');
   return withLock(dataDir, () => {
     const aside = setAsideDamaged(dataDir, readPending(dataDir).damaged);
-    try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ }
+    removePrivate(pendingFile(dataDir));
     return aside;
   });
 }

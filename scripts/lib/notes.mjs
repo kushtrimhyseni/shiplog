@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, wholeChars, capList } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { readPrivate, replacePrivate, withLock, appendPrivate, workFileId, dataFile } from './data-folder.mjs';
+import { readPrivate, replacePrivate, withLock, appendPrivate, removePrivate, workFileId, dataFile } from './data-folder.mjs';
 import { redact, settle } from './redact.mjs';
 import { setAsideDamaged } from './queue.mjs';
 import { repoRoot, rootName } from './git.mjs';
@@ -132,7 +132,7 @@ export function clearNotes(dataDir, label, ids) {
     const aside = setAsideDamaged(dataDir, notes.damaged, 'notes-unreadable.txt');
     const file = notesFile(dataDir);
     if (keep.length) replacePrivate(file, keep.map((n) => JSON.stringify(n)).join('\n') + '\n');
-    else { try { fs.rmSync(file); } catch { /* there were no notes */ } }
+    else removePrivate(file);
     const out = { ok: true, date: label, cleared: notes.length - keep.length, remaining: keep.length };
     const leftThatDay = keep.filter((n) => n.date === label).length;
     if (leftThatDay) out.leftThatDay = leftThatDay;

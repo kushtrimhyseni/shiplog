@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
@@ -1715,6 +1715,29 @@ try {
       fs.writeFileSync(work(many, 'note-draft'), 'one too many');
       assert.throws(() => node(['--data-dir', many, '--add-note', work(many, 'note-draft'), '--no-git']));
       ok('a command that is refused gives the lock back', () => assert.ok(!fs.existsSync(lock)));
+    }
+    {
+      // A run that is paused for longer than a lock is believed loses its lock to another run. When it goes on, it
+      // must not write under that run's lock, and must not remove it. The lock is taken over here by hand, from
+      // inside the run, at the one moment that matters: after the lock was taken and before the write.
+      const od = path.join(tmp, 'lock-owner'); fs.mkdirSync(od);
+      const lock = path.join(od, '.lock'), kept = path.join(od, 'pending.jsonl');
+      const paused = path.join(tmp, 'paused-run.mjs');
+      fs.writeFileSync(paused, [
+        "import fs from 'node:fs';",
+        `import { withLock, replacePrivate, appendPrivate, removePrivate } from ${JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'lib', 'data-folder.mjs')).href)};`,
+        'const [dir, lock, file, write] = process.argv.slice(2);',
+        "const writes = { replace: () => replacePrivate(file, 'new\\n'), append: () => appendPrivate(file, 'new\\n'), remove: () => removePrivate(file), nothing: () => {} };",
+        "withLock(dir, () => { fs.writeFileSync(lock, 'another run'); writes[write](); });",
+      ].join('\n') + '\n');
+      const go = (write) => { fs.rmSync(lock, { force: true }); fs.writeFileSync(kept, 'old\n'); return spawnSync(process.execPath, [paused, od, lock, kept, write], { encoding: 'utf8' }); };
+      for (const write of ['replace', 'append', 'remove']) {
+        const r = go(write);
+        ok(`a run whose lock was taken over does not ${write} a file: it stops, and the file is as it was`, () => { assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /^shiplog: Another shiplog command took over/); assert.deepEqual(fs.readdirSync(od).sort(), ['.lock', 'pending.jsonl']); assert.equal(fs.readFileSync(kept, 'utf8'), 'old\n'); });
+        ok('and it leaves the other run\'s lock in place', () => assert.equal(fs.readFileSync(lock, 'utf8'), 'another run'));
+      }
+      const quiet = go('nothing');
+      ok('a run that ends without a write gives back only its own lock, not the one that replaced it', () => { assert.equal(quiet.status, 0, quiet.stderr); assert.equal(fs.readFileSync(lock, 'utf8'), 'another run'); });
     }
     const bad = (...args) => assert.throws(() => node(args));
     ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });
