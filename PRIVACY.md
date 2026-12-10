@@ -112,8 +112,8 @@ agreement with Anthropic, not by this policy.
   being saved there is its draft, as you typed it, which is deleted once the
   note is stored. While an end-of-day run is in progress there is a working
   file holding the day's approved entries, deleted when the entries are
-  posted or queued; when the page is moved to a newer template, a copy of
-  the whole page (of its entries alone when Claude copies them by hand), the
+  posted or queued; when the page is rebuilt (moved to a newer template, or
+  rebuilt without an earlier line), a copy of the whole page (of its entries alone when Claude copies them by hand), the
   rebuilt page and, when the same run posted entries before
   that, a file holding the lines it posted, all deleted once the published
   page has been read back and compared with the rebuilt one; and when a

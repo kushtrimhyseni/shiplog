@@ -392,7 +392,8 @@ To update:
 1. Save a copy of the page as `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`.
    Download it when you can: call the artifact tool `read_file` with
    `paths: ["index.html"]`. It saves the page as a file and names that file
-   in its result. Copy the file, unchanged and whole, with this command, then
+   in its result, after the words "saved to": use that path, not the
+   `artifact://` address. Copy the file, unchanged and whole, with this command, then
    delete the downloaded file:
 
    ```bash
