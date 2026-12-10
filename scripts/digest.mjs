@@ -280,19 +280,19 @@ async function main() {
     // Both are read before anything is saved or cleared: one that cannot be read stops the run here, not after
     // the other was written.
     const before = { config: loadConfig(args.dataDir), pending: readPending(args.dataDir).length };
-    // The file is checked before anything is saved or cleared, so that a refused name changes nothing.
-    let queueFile;
+    // The file is checked and read before anything is saved or cleared, so that a refused name, or a file that
+    // holds no entries, changes nothing.
+    let entries;
     if (args.queueEntries) {
-      queueFile = dataFile(args.dataDir, args.queueEntries, '--queue-entries');
-      workFileId(queueFile, 'approved', '--queue-entries');
+      const file = dataFile(args.dataDir, args.queueEntries, '--queue-entries');
+      workFileId(file, 'approved', '--queue-entries');
+      entries = readEntriesFile(file, true);
     }
     for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
     let aside = 0, redacted = [];
-    if (args.queueClear) { aside += clearQueue(args.dataDir); queued = 0; }
-    if (args.queueEntries) {
-      const entries = readEntriesFile(queueFile, true);
-      const r = queueEntries(args.dataDir, entries); queued = r.count; aside += r.aside; redacted = entries.redacted;
-    }
+    if (entries) {
+      const r = queueEntries(args.dataDir, entries, args.queueClear); queued = r.count; aside = r.aside; redacted = entries.redacted;
+    } else if (args.queueClear) { aside = clearQueue(args.dataDir); queued = 0; }
     const out = { ok: true, config: cfg ?? before.config, pendingCount: queued ?? before.pending };
     // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
     if (redacted.length) out.redactedEntries = redacted;

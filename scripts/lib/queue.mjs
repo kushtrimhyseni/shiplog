@@ -57,13 +57,17 @@ export function clearQueue(dataDir) {
   });
 }
 
-export function queueEntries(dataDir, entries) {
+/**
+ * Add entries to the queue. With `replace` they take the place of the queue: emptied and filled while holding
+ * the one lock, so an entry another run queues at that moment is never written between the two and then lost.
+ */
+export function queueEntries(dataDir, entries, replace = false) {
   if (!dataDir) fail('--queue-entries needs --data-dir');
   return withLock(dataDir, () => {
     // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
     const queued = readPending(dataDir);
     const byKey = new Map();
-    for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
+    for (const e of [...(replace ? [] : queued), ...entries]) byKey.set(entryKey(e), e);
     const all = [...byKey.values()];
     const aside = setAsideDamaged(dataDir, queued.damaged);
     replacePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');

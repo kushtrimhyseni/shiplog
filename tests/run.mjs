@@ -1646,6 +1646,27 @@ try {
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
     {
+      // --queue-clear with --queue-entries puts new entries in the place of the queue. The queue used to be emptied,
+      // and a setting saved, before the file of new entries was read: a file that was then refused left neither.
+      const rd = path.join(tmp, 'queue-replace'); fs.mkdirSync(rd);
+      const f = work(rd, 'approved');
+      fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-1', title: 'first' }, { date: '2026-12-04', ticket: 'ACME-2', title: 'second' }]));
+      node(['--data-dir', rd, '--queue-entries', f]);
+      const titles = () => node(['--data-dir', rd, '--format-pending']).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l).title);
+      const replace = () => spawnSync(process.execPath, [script, '--data-dir', rd, '--set', 'recordSessionTime=true', '--queue-clear', '--queue-entries', f], { encoding: 'utf8' });
+      for (const [what, text] of [['holds no entries', '[]'], ['is not valid JSON', '[{"date":'], ['holds a bad entry', '[{"date":"not-a-date","title":"x"}]']]) {
+        fs.writeFileSync(f, text);
+        const r = replace();
+        ok(`a replacement for the queue that ${what} is refused: the queue is as it was, and no setting is saved`, () => { assert.equal(r.status, 2, r.stderr); assert.deepEqual(titles(), ['first', 'second']); assert.ok(!fs.existsSync(path.join(rd, 'config.json'))); });
+      }
+      fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-05', ticket: 'ACME-3', title: 'third' }]));
+      const good = JSON.parse(replace().stdout);
+      ok('a good one takes the place of the queue, and the setting is saved with it', () => { assert.equal(good.pendingCount, 1); assert.deepEqual(titles(), ['third']); assert.equal(good.config.recordSessionTime, true); });
+      fs.appendFileSync(path.join(rd, 'pending.jsonl'), '{"date":"cut off while being wri\n');
+      const again = JSON.parse(replace().stdout);
+      ok('a line of the old queue that cannot be read is set aside, not lost with the queue', () => { assert.equal(again.pendingCount, 1); assert.equal(again.unreadableQueueLines, 1); assert.ok(fs.readFileSync(path.join(rd, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
+    }
+    {
       // Several runs queue at the same moment, as when posting fails in two windows at once.
       // Several rounds, as the race between taking and giving back the lock depends on timing.
       const many = path.join(tmp, 'queue-many'); fs.mkdirSync(many);
