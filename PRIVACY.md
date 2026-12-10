@@ -113,7 +113,9 @@ agreement with Anthropic, not by this policy.
   note is stored. While an end-of-day run is in progress there is a working
   file holding the day's approved entries, deleted when the entries are
   posted or queued; when the page is moved to a newer template, a copy of
-  its entries and the rebuilt page, deleted once it is published; and when a
+  its entries, the rebuilt page and, when the same run posted entries before
+  that, a file holding the lines it posted, all deleted once the published
+  page has been read back and compared with the rebuilt one; and when a
   run checks who may change the page's settings, for that moment a copy of
   what the page declares (its capabilities and database rules), deleted when
   the check is done. Each run asks the script for an id and names its

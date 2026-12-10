@@ -118,6 +118,10 @@ The answer has:
 - `entries` for those days, in date order: `date`, `ticket`, `project`,
   `title`, `type` and `fix`. `project` is the name the page shows, which
   can stand for several repositories.
+- `project` when a project was asked for: its name as the page shows it. The
+  page tells `Acme` from `ACME`: a name is taken as it was typed when the page
+  shows that name, and a name that differs from the page's only in capitals or
+  spaces is taken when it can mean one project. Use this name in the update.
 - `repos` and `reposFile` when a project was asked for: every repository
   and ticket prefix the page shows under that name, and the file of this run
   that holds them. Step 2 passes that file to the script.
@@ -133,6 +137,15 @@ The answer has:
   project of its own: `projects` lists the names the page shows. Say that there is no project by that name, list
   `projects`, and stop. If what was typed reads like a sentence, add that
   `/shiplog:note` records what was said.
+- `ambiguousProject` and `projects` when the page does not show the name as it
+  was typed, and more than one of its projects differs from that name only in
+  capitals or spaces. The page keeps such projects apart, and they can be two
+  clients, so the answer holds no work of any of them. List `projects`, say
+  that they differ only in capitals or spaces, ask which one is meant, and
+  stop. Never pick one yourself. When the user answers, do steps 3 to 6 again
+  with that name, exactly as `projects` gave it. If two of the names look the
+  same, they differ only in their spaces: say that one of them must be renamed
+  in the Work Log's Settings before either can be asked for.
 
 ## 2. Find what is still open
 

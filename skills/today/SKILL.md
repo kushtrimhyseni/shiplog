@@ -405,6 +405,21 @@ To update:
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --rebuild-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html" --out "${CLAUDE_PLUGIN_DATA}/page-new-<run>.html"
    ```
 
+   If this run inserted lines into the page before this update, the copy must
+   hold them. Save those lines, exactly as they were inserted, as a JSON array
+   with your file-writing tool to `${CLAUDE_PLUGIN_DATA}/posted-<run>.json`, and
+   add `--posted "${CLAUDE_PLUGIN_DATA}/posted-<run>.json"` to the command. Only
+   lines this run inserted and verified go into that file: never one that was
+   left out as a duplicate, queued or dropped. The script then refuses a copy
+   that does not show each of them for its day and ticket: a copy that lost a
+   line posted to correct an entry shows the earlier line, and has the same
+   number of entries as the page. If it refuses, save the block again as in
+   step 1 and run the command again, once. If it refuses again, tell the user
+   what it said, queue any approved entry that is not posted and verified yet,
+   as described below, then stop. With `--posted` it also reports
+   `postedLines`, the number of lines it looked for. When this run inserted no
+   line, leave `--posted` out.
+
    It reports `linesIn`, `entries`, `shownEntries`, `unreadableLines`, `supersededLines`,
    `redactedLines`, `changedLines`, `lineDetails` and `unreadableNotesKept`. Check that
    `entries` plus the number of unreadable lines plus the number of
@@ -419,8 +434,13 @@ To update:
    not publish. Save the block again as in step 1 and run the command again,
    once. If they still differ, tell the user both numbers, queue any approved
    entry that is not posted and verified yet, as described below, then stop.
-   If the user cannot look at the page now, say that this comparison was not
-   made, and go on.
+   If the user cannot look at the page now, do not publish: no other check
+   can show that the copy lost a line posted in an earlier run. Say that the
+   update was not made because the comparison could not be, and that the next
+   run offers it again. When the update was to take an earlier version of an
+   entry off the page, say that the earlier line is still in the page's HTML.
+   Queue any approved entry that is not posted and verified yet, as described
+   below, then stop.
    `supersededLines` lists earlier
    lines of an entry that was posted again with the same date and ticket:
    the page showed only the later line, and the earlier one is left out of
@@ -440,13 +460,21 @@ To update:
    old page are not carried over.
 3. Publish `page-new-<run>.html` to the same artifact. Then verify what was
    published: read the page back, save its data block over
-   `page-old-<run>.html` as in step 1, and run the same command again. It must report the same `entries`, no superseded line, no redacted line and no unreadable line.
-   If it reports anything else, tell the user what it reported, queue any
-   approved entry that is not posted and verified yet, as described below,
-   and stop: do not repair the page by hand, and do not publish a second
-   time.
-   Then delete `page-old-<run>.html` and
-   `page-new-<run>.html`: they are this run's working files. The script reads and writes only files directly
+   `page-old-<run>.html` as in step 1, and compare it with the page that was
+   built:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --same-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html"
+   ```
+
+   It compares the lines of that data block with those of this run's
+   `page-new-<run>.html`, one by one and in order. It must report `same`. If
+   it stops instead, it names the first line that differs: tell the user what
+   it said, queue any approved entry that is not posted and verified yet, as
+   described below, and stop: do not repair the page by hand, and do not
+   publish a second time.
+   Then delete `page-old-<run>.html`, `page-new-<run>.html` and
+   `posted-<run>.json`: they are this run's working files. The script reads and writes only files directly
    in the plugin's data folder, and refuses any other path.
 
 Never rebuild a page by hand.

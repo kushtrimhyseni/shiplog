@@ -1,8 +1,7 @@
 // shiplog digest: Entries queued for the next post (pending.jsonl).
-import fs from 'node:fs';
 import path from 'node:path';
 import { fail } from './shared.mjs';
-import { ensureDir, replacePrivate, withLock, appendPrivate } from './data-folder.mjs';
+import { ensureDir, readPrivate, replacePrivate, withLock, appendPrivate, removePrivate } from './data-folder.mjs';
 import { entryKey, redactEntry } from './entries.mjs';
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
@@ -16,9 +15,7 @@ export function readPending(dataDir) {
   const out = [];
   out.damaged = [];
   if (!dataDir) return out;
-  let text;
-  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
+  for (const line of (readPrivate(pendingFile(dataDir)) ?? '').split('\n')) {
     if (!line.trim()) continue;
     try { out.push(redactEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
   }
@@ -44,7 +41,7 @@ export function dropQueued(dataDir, entries) {
     const keep = queued.filter((e) => !done.has(JSON.stringify(e)));
     const aside = setAsideDamaged(dataDir, queued.damaged);
     if (keep.length) replacePrivate(pendingFile(dataDir), keep.map((e) => JSON.stringify(e)).join('\n') + '\n');
-    else { try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ } }
+    else removePrivate(pendingFile(dataDir));
     return { dropped: queued.length - keep.length, count: keep.length, aside };
   });
 }
@@ -54,18 +51,22 @@ export function clearQueue(dataDir) {
   if (!dataDir) fail('--queue-clear needs --data-dir');
   return withLock(dataDir, () => {
     const aside = setAsideDamaged(dataDir, readPending(dataDir).damaged);
-    try { fs.rmSync(pendingFile(dataDir)); } catch { /* nothing queued */ }
+    removePrivate(pendingFile(dataDir));
     return aside;
   });
 }
 
-export function queueEntries(dataDir, entries) {
+/**
+ * Add entries to the queue. With `replace` they take the place of the queue: emptied and filled while holding
+ * the one lock, so an entry another run queues at that moment is never written between the two and then lost.
+ */
+export function queueEntries(dataDir, entries, replace = false) {
   if (!dataDir) fail('--queue-entries needs --data-dir');
   return withLock(dataDir, () => {
     // The same date and ticket is the same work: the later wording replaces the queued one, as it does on the page.
     const queued = readPending(dataDir);
     const byKey = new Map();
-    for (const e of [...queued, ...entries]) byKey.set(entryKey(e), e);
+    for (const e of [...(replace ? [] : queued), ...entries]) byKey.set(entryKey(e), e);
     const all = [...byKey.values()];
     const aside = setAsideDamaged(dataDir, queued.damaged);
     replacePrivate(pendingFile(dataDir), all.map((e) => JSON.stringify(e)).join('\n') + '\n');

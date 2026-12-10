@@ -18,9 +18,13 @@ export function projectOf(e, aliases = NO_ALIASES) {
 }
 
 const NO_ALIASES = new Map();
-// Spaces inside a name are joined into one, as in the name asked for: "Juniper  Web" saved with two spaces is
-// shown as "Juniper Web" on the page, and is found by that name.
-const aliasText = (v) => (typeof v === 'string' && tidy(v) && tidy(v).length <= ALIAS_LIMIT.name ? tidy(v) : '');
+// A name from the page's settings in the form the page keeps it: trimmed, and nothing more. The page tells apart
+// names that differ in capitals or in the spaces inside them, and they can be two clients. So names are compared
+// in this form, and tidied only where they are printed.
+const aliasText = (v) => (typeof v === 'string' && v.trim() && v.trim().length <= ALIAS_LIMIT.name ? v.trim() : '');
+const byName = (a, b) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0; };
+/** Names as they are printed: "Juniper  Web", saved with two spaces, looks like "Juniper Web" on the page. */
+const printed = (names) => [...new Set(names.map(tidy))];
 
 /**
  * The project names from the page's settings document, checked as the page checks them: a filed name to the
@@ -45,7 +49,7 @@ const shiftDay = (label, n) => { const d = realDate(label); return ymd(new Date(
 const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
 /** An entry cut to what a standup line needs. */
 function standupLine(e, aliases) {
-  const o = { date: e.date, ticket: e.ticket, project: projectOf(e, aliases), title: clip(e.title, STANDUP.titleChars), type: e.type };
+  const o = { date: e.date, ticket: e.ticket, project: tidy(projectOf(e, aliases)), title: clip(e.title, STANDUP.titleChars), type: e.type };
   if (e.fix) o.fix = clip(e.fix, STANDUP.fixChars);
   return o;
 }
@@ -61,6 +65,11 @@ function standupLine(e, aliases) {
  * and project are given as `pending`. They are chosen here, from the whole queue, so that one project's
  * standup never holds another's work. `aliases` are the page's project names: a project is asked for, and
  * shown, by the name the page shows it under.
+ *
+ * The page tells Acme from ACME. So the name asked for is taken as it was typed when the page shows that name.
+ * A name that differs from the page's only in capitals or spaces is taken when it can mean one project, and
+ * when it can mean several the answer is `ambiguousProject` with their names, and no work of any of them.
+ * `repos` holds the names exactly as the page has them, for comparing: they are tidied only when printed.
  */
 export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [] } = {}) {
   const lines = dataLines(html);
@@ -75,8 +84,20 @@ export function standupFrom(html, today, project, { since = null, days = null, a
     // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
     byKey.set(entryKey(e), e);
   }
-  const want = project ? project.toLowerCase() : null;
-  const mine = (e) => !want || projectOf(e, aliases).toLowerCase() === want;
+  const all = [...byKey.values(), ...queued];
+  // The names the page shows: those of the entries, on the page and queued, and those the settings give.
+  let want = null, unknown = false;
+  if (project) {
+    const shown = [...new Set([...all.map((e) => projectOf(e, aliases)), ...aliases.values()])];
+    const loose = (name) => tidy(name).toLowerCase();
+    const found = shown.includes(project) ? [project] : shown.filter((name) => loose(name) === loose(project));
+    if (found.length > 1) return { today, project, entries: [], ambiguousProject: true, projects: printed(found.sort(byName)) };
+    // A name that matches nothing on the whole page, in the queue or among the page's names is a typing mistake,
+    // or not a project at all.
+    unknown = !found.length;
+    want = unknown ? project : found[0];
+  }
+  const mine = (e) => want === null || projectOf(e, aliases) === want;
   const before = [...byKey.values()].filter((e) => e.date < today && mine(e));
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
   let from = lastDay, to = lastDay, basis = 'last-logged-day';
@@ -91,24 +112,21 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   }
   // The page keeps entries in the order they were posted. A standup reads them day by day.
   const day = before.filter((e) => from !== null && e.date >= from).sort(byDate).map((e) => standupLine(e, aliases));
-  const out = { today, from, to, basis, lastDay, project: project || null, entries: day.slice(0, STANDUP.entries) };
-  if (want) {
+  const out = { today, from, to, basis, lastDay, project: want === null ? null : tidy(want), entries: day.slice(0, STANDUP.entries) };
+  if (want !== null) {
     // Every filed name shown under the project asked for, so that sessions, branches and notes, which know only
     // their repository, can be matched to it. The name itself counts too, unless the page shows it under another.
     const repos = new Set();
-    for (const [name, shown] of aliases) if (shown.toLowerCase() === want) repos.add(name);
-    for (const e of [...byKey.values(), ...queued]) if (mine(e)) repos.add(projectOf(e));
-    if (![...aliases].some(([name, shown]) => name.toLowerCase() === want && shown.toLowerCase() !== want)) repos.add(project);
-    out.repos = [...repos].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)).slice(0, ALIAS_LIMIT.count).map((name) => clip(name, ALIAS_LIMIT.name));
+    for (const [name, shown] of aliases) if (shown === want) repos.add(name);
+    for (const e of all) if (mine(e)) repos.add(projectOf(e));
+    if (!aliases.has(want) || aliases.get(want) === want) repos.add(want);
+    out.repos = [...repos].sort(byName).slice(0, ALIAS_LIMIT.count);
   }
-  // A name that matches nothing on the whole page, in the queue or among the page's names is a typing mistake,
-  // or not a project at all.
-  const all = [...byKey.values(), ...queued];
-  if (want && !all.some(mine) && ![...aliases.values()].some((shown) => shown.toLowerCase() === want)) {
+  if (unknown) {
     const count = new Map();
     for (const e of all) { const p = projectOf(e, aliases); count.set(p, (count.get(p) || 0) + 1); }
     out.unknownProject = true;
-    out.projects = [...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 20).map(([name]) => clip(name, 80));
+    out.projects = printed([...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 20).map(([name]) => name));
   }
   if (day.length > STANDUP.entries) out.entryCount = day.length;
   if (unreadable) out.unreadableLines = unreadable;

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
@@ -46,7 +46,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html' };
+const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -890,6 +890,38 @@ try {
     ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
     ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=false'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
   }
+  {
+    // A file that is there but cannot be read is not an empty file: taken for one, the next write would put a new
+    // file in its place. A folder under the file's name cannot be read on any system, and not because it is missing.
+    const run = (dir, args) => spawnSync(process.execPath, [script, '--data-dir', dir, ...args], { encoding: 'utf8' });
+    const queue = (dir) => { fs.writeFileSync(work(dir, 'approved'), JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-1', title: 'queued' }])); return ['--queue-entries', work(dir, 'approved')]; };
+    const note = (dir) => { fs.writeFileSync(work(dir, 'note-draft'), 'a call about the launch'); return ['--add-note', work(dir, 'note-draft'), '--no-git']; };
+    const set = () => ['--set', 'recordSessionTime=true'];
+    // One line that names the file, with no stack after it: the run stopped at the read, not at a write that went wrong.
+    const stopped = (r, name) => { assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /^shiplog: .+ could not be read .*Nothing was changed\.\n$/); assert.ok(r.stderr.includes(name), r.stderr); };
+    // `others` are commands that write another file and only report this one.
+    for (const [name, write, others] of [['pending.jsonl', queue, [set]], ['notes.jsonl', note, []], ['config.json', set, [queue]]]) {
+      const dir = path.join(tmp, 'unreadable-' + name);
+      fs.mkdirSync(path.join(dir, name), { recursive: true });
+      const own = write(dir), rest = others.map((other) => other(dir));
+      // Nothing is added to the data folder: no new file beside the old one, no half-written one, no lock.
+      const before = fs.readdirSync(dir).sort();
+      const same = () => { assert.deepEqual(fs.readdirSync(dir).sort(), before); assert.ok(fs.statSync(path.join(dir, name)).isDirectory()); };
+      ok(`${name} that cannot be read stops the command that writes it, and nothing is written`, () => { stopped(run(dir, own), name); same(); });
+      for (const args of rest) ok(`it also stops ${args[0]}, before that command has saved anything`, () => { stopped(run(dir, args), name); same(); });
+      ok('and it stops a digest, which would have shown the file as empty', () => { stopped(run(dir, ['--root', path.join(tmp, 'none')]), name); same(); });
+      fs.rmdirSync(path.join(dir, name));
+      ok('once it is gone the file reads as empty again, and the command works', () => { const r = run(dir, own); assert.equal(r.status, 0, r.stderr); assert.ok(fs.statSync(path.join(dir, name)).isFile()); });
+    }
+    if (!windows) {
+      // A link that leads back to itself cannot be read either. It was taken for an empty queue, and replaced.
+      const dir = path.join(tmp, 'unreadable-link'); fs.mkdirSync(dir);
+      const link = path.join(dir, 'pending.jsonl');
+      fs.symlinkSync(link, link);
+      const r = run(dir, queue(dir));
+      ok('a queue that is a link to itself is left as it is', () => { stopped(r, 'pending.jsonl'); assert.ok(fs.lstatSync(link).isSymbolicLink()); });
+    }
+  }
 
   /* ============================================================ notes */
   section('notes');
@@ -1114,12 +1146,12 @@ try {
       ok('without a project asked for, there is no list of repositories', () => assert.equal(all.repos, undefined));
       const jun = run('--aliases', settings, '--project', 'juniper');
       ok('a merged name gives the work of every repository shown under it, #12 in each kept apart', () => assert.deepEqual(jun.entries.map((e) => e.title).sort(), ['Api issue twelve', 'Web issue twelve']));
-      ok('a merged name lists each repository shown under it, for sessions and notes', () => assert.deepEqual(jun.repos, ['juniper', 'Juniper-api', 'Juniper-web']));
+      ok('a merged name lists each repository shown under it, for sessions and notes', () => assert.deepEqual(jun.repos, ['Juniper', 'Juniper-api', 'Juniper-web']));
       ok('a name merged with the letters of tickets lists those letters', () => assert.deepEqual(run('--aliases', settings, '--project', 'Kestrel').repos, ['BETA', 'Kestrel']));
       const raw = run('--aliases', settings, '--project', 'Juniper-web');
       ok('a repository shown under another name is not a project of its own', () => { assert.equal(raw.unknownProject, true); assert.ok(raw.projects.includes('Juniper')); assert.ok(!raw.projects.includes('Juniper-web')); assert.deepEqual(raw.repos, []); });
       ok('a name saved with two spaces in it is found by the name the page shows', () => { for (const asked of ['Kite Eye', 'Kite  Eye']) { const k = run('--aliases', settings, '--project', asked); assert.equal(k.unknownProject, undefined, asked); assert.deepEqual(k.repos, ['Kite Eye', 'Kite-x']); } });
-      ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['hawk', 'Hawk-x']); });
+      ok('a merged name with nothing logged yet is known, with its repositories', () => { const h = run('--aliases', settings, '--project', 'hawk'); assert.equal(h.unknownProject, undefined); assert.deepEqual(h.entries, []); assert.deepEqual(h.repos, ['Hawk', 'Hawk-x']); });
       const qfile = work(ad, 'approved');
       fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'O-1', repo: 'Owl-app', title: 'Queued owl work' }, { date: '2026-12-04', ticket: 'Q-9', repo: 'Quail', title: 'Only in the queue' }]));
       node(['--data-dir', ad, '--queue-entries', qfile]);
@@ -1151,6 +1183,36 @@ try {
       const pout = work(tmp, 'standup-project');
       fs.writeFileSync(pout, 'Kestrel');
       ok('--project-file reads no file outside the data folder', () => assert.ok(refusedWith(['--standup', apage, '--data-dir', ad, '--project-file', pout]) !== null));
+    }
+    {
+      // The page tells acme from ACME: two projects, and they can be two clients. A standup takes the name as it was
+      // typed when the page shows that name. A name that differs from the page's only in capitals or spaces is taken
+      // only when it can mean one project.
+      const cd = path.join(tmp, 'standup-case'); fs.mkdirSync(cd);
+      const cpage = work(cd, 'standup-page'), settings = work(cd, 'standup-aliases'), reposFile = work(cd, 'standup-repos');
+      const at = (ticket, repo, title) => pageLine({ date: '2026-12-03', ticket, repo, title, type: 'bug' });
+      fs.writeFileSync(cpage, pageWith([at('A-1', 'acme', 'LOWER-CLIENT work'), at('B-1', 'ACME', 'UPPER-CLIENT work'), at('K-1', 'Kestrel', 'Kestrel work'), at('W-1', 'Juniper-web', 'Juniper work'), at('T-1', 'Two Spaces', 'Spaces work')]));
+      fs.writeFileSync(settings, JSON.stringify({ aliases: { 'Juniper-web': 'Juniper  Web', 'acme-api': 'acme', 'ACME-api': 'ACME', 'Two  Spaces': 'Merged' } }));
+      const qfile = work(cd, 'approved');
+      fs.writeFileSync(qfile, JSON.stringify([{ date: '2026-12-04', ticket: 'A-2', repo: 'acme', title: 'LOWER-CLIENT queued' }, { date: '2026-12-04', ticket: 'B-2', repo: 'ACME', title: 'UPPER-CLIENT queued' }]));
+      node(['--data-dir', cd, '--queue-entries', qfile]);
+      const raw = (...args) => node(['--standup', cpage, '--data-dir', cd, '--date', '2026-12-05', '--since', '2026-12-01', '--aliases', settings, ...args]);
+      const run = (...args) => JSON.parse(raw(...args));
+      const titles = (r) => [...r.entries, ...(r.pending || [])].map((e) => e.title);
+      const lower = run('--project', 'acme'), upper = run('--project', 'ACME');
+      ok('a project asked for by its exact name gives its own work only, not that of a name that differs in capitals', () => { assert.deepEqual(titles(lower), ['LOWER-CLIENT work', 'LOWER-CLIENT queued']); assert.deepEqual(titles(upper), ['UPPER-CLIENT work', 'UPPER-CLIENT queued']); });
+      ok('and its own repositories only', () => { assert.deepEqual(lower.repos, ['acme', 'acme-api']); assert.deepEqual(upper.repos, ['ACME', 'ACME-api']); assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), upper.repos); });
+      fs.rmSync(reposFile);
+      const either = raw('--project', 'Acme');
+      ok('a name that could mean either is not guessed: the answer names both, and holds no work of either', () => { const a = JSON.parse(either); assert.equal(a.ambiguousProject, true); assert.deepEqual(a.projects, ['ACME', 'acme']); assert.deepEqual(a.entries, []); assert.equal(a.pending, undefined); assert.equal(a.repos, undefined); assert.equal(a.unknownProject, undefined); assert.ok(!/CLIENT/.test(either)); });
+      ok('and no list of repositories is written for it', () => { assert.equal(JSON.parse(either).reposFile, undefined); assert.ok(!fs.existsSync(reposFile)); });
+      ok('a name that differs only in capitals from one project is that project, named as the page names it', () => { const k = run('--project', 'kestrel'); assert.equal(k.project, 'Kestrel'); assert.deepEqual(titles(k), ['Kestrel work']); assert.deepEqual(k.repos, ['Kestrel']); });
+      const two = run('--project', 'juniper web');
+      ok('a name the page keeps with two spaces is found by the name it shows, and printed with one', () => { assert.equal(two.project, 'Juniper Web'); assert.deepEqual(two.entries.map((e) => [e.title, e.project]), [['Juniper work', 'Juniper Web']]); assert.deepEqual(two.repos, ['Juniper Web', 'Juniper-web']); });
+      ok('the list for comparing keeps that name as the page has it, so a repository with the one-space name is not taken for it', () => assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), ['Juniper  Web', 'Juniper-web']));
+      ok('a name in the settings is compared as the page compares it: with two spaces, it does not rename an entry filed with one', () => assert.deepEqual(run().entries.filter((e) => e.ticket === 'T-1').map((e) => e.project), ['Two Spaces']));
+      const skill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+      ok('the standup skill asks which project is meant, and never picks one', () => { assert.match(skill, /`ambiguousProject` and `projects`/); assert.match(skill, /ask which one is meant/); assert.match(skill, /Never pick one yourself/); assert.match(skill, /do steps 3 to 6 again/); });
     }
   }
 
@@ -1473,6 +1535,56 @@ try {
       ok('the template version command prints the bundled version', () => assert.equal(node(['--template-version']).trim(), version));
       ok('the rebuild refuses to overwrite the page it reads', () => assert.throws(() => node(['--data-dir', rdata, '--rebuild-page', oldFile, '--out', oldFile])));
     }
+    {
+      // The copy of the page that an update is built from is made by hand. A copy that holds an entry but lost the
+      // correction posted after it shows as many entries as the page does, and the rebuild would bring the earlier
+      // wording back. So the rebuild is told which lines this run posted, and refuses a copy that does not show them.
+      const pd = path.join(tmp, 'rebuild-posted'); fs.mkdirSync(pd);
+      const oldFile = work(pd, 'page-old'), newFile = work(pd, 'page-new'), postedFile = work(pd, 'posted');
+      const first = { date: '2026-12-03', ticket: 'ACME-7', repo: 'Kestrel', title: 'First wording', type: 'bug', fix: 'EARLIER-TEXT that was corrected' };
+      const corrected = { ...first, title: 'Corrected wording', fix: 'The fix as it should read' };
+      const fresh = { date: '2026-12-04', ticket: 'ACME-8', repo: 'Kestrel', title: 'New work', type: 'feature' };
+      const third = { date: '2026-12-05', ticket: 'ACME-9', repo: 'Kestrel', title: 'Third', type: 'chore' };
+      const blockOf = (...entries) => '<script type="application/x-ndjson" id="worklog-data">\n' + entries.map(pageLine).join('\n') + '\n' + marker + '\n</script>\n';
+      const run = (...args) => spawnSync(process.execPath, [script, '--data-dir', pd, ...args], { encoding: 'utf8' });
+      const rebuild = (...extra) => run('--rebuild-page', oldFile, '--out', newFile, ...extra);
+      // The lines as they were inserted: what --format-entries printed, as a list.
+      fs.writeFileSync(postedFile, '[' + [corrected, fresh].map(pageLine).join(',\n') + ']');
+      fs.writeFileSync(oldFile, blockOf(first, corrected, fresh));
+      const whole = rebuild('--posted', postedFile);
+      ok('a copy that shows every line this run posted is rebuilt, and the answer says how many were looked for', () => { assert.equal(whole.status, 0, whole.stderr); const r = JSON.parse(whole.stdout); assert.equal(r.postedLines, 2); assert.equal(r.entries, 2); assert.ok(!fs.readFileSync(newFile, 'utf8').includes('EARLIER-TEXT')); });
+      const shownWhole = JSON.parse(whole.stdout).shownEntries;
+      for (const [what, copy, ticket] of [['lost the correction this run posted, and still holds the earlier line', blockOf(first, fresh), 'ACME-7'], ['lost a new line this run posted', blockOf(first, corrected), 'ACME-8'], ['holds the correction above the earlier line, so that the earlier one is shown', blockOf(corrected, first, fresh), 'ACME-7']]) {
+        fs.rmSync(newFile, { force: true }); fs.writeFileSync(oldFile, copy);
+        const r = rebuild('--posted', postedFile);
+        ok(`a copy that ${what} is refused, and no page is built from it`, () => { assert.equal(r.status, 2); assert.match(r.stderr, /^shiplog: The copy of the page does not show 1 line\(s\) that this run posted/); assert.ok(r.stderr.includes(ticket), r.stderr); assert.ok(!r.stderr.includes('EARLIER-TEXT')); assert.ok(!fs.existsSync(newFile)); });
+      }
+      fs.writeFileSync(oldFile, blockOf(first, fresh));
+      const untold = rebuild();
+      ok('not told what was posted, the rebuild cannot see that loss: the copy shows as many entries as the page', () => { assert.equal(untold.status, 0, untold.stderr); const r = JSON.parse(untold.stdout); assert.equal(r.shownEntries, shownWhole); assert.equal(r.postedLines, undefined); assert.ok(fs.readFileSync(newFile, 'utf8').includes('EARLIER-TEXT')); });
+      ok('the lines posted are read from a file of the same run only', () => { const other = work(pd, 'posted', 2); fs.copyFileSync(postedFile, other); fs.rmSync(newFile); const r = rebuild('--posted', other); assert.equal(r.status, 2); assert.match(r.stderr, /--posted: the file is not of the same run/); assert.ok(!fs.existsSync(newFile)); });
+
+      // After publishing, the page read back must be the page that was built, line for line: the entries and the
+      // lines kept as notes, in their order. Counting the entries again would not see a line that changed.
+      fs.writeFileSync(oldFile, blockOf(corrected, fresh, third).replace(marker, () => '{"date":"2026-12-05","title":"cut off\n' + marker));
+      assert.equal(rebuild().status, 0);
+      const built = fs.readFileSync(newFile, 'utf8');
+      const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(built)[0];
+      const [one, two] = [pageLine(corrected), pageLine(fresh)];
+      const same = (readBack) => { fs.writeFileSync(oldFile, readBack); return run('--same-page', oldFile); };
+      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, lines: 4 }); } });
+      for (const [what, readBack, said] of [
+        ['one line changed', block.replace('New work', 'New w0rk'), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
+        ['one line missing', block.replace(two + '\n', ''), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
+        ['two lines in the other order', block.replace(one, '\u0000').replace(two, () => one).replace('\u0000', () => two), /Line 1 of its data block differs.*2026-12-03 ACME-7/],
+        ['a line kept as a note missing', block.replace(/# UNREADABLE LINE KEPT[^\n]*\n/, ''), /It holds 3 line\(s\), and the page that was built 4.*kept as a note/],
+        ['one line more at its end', block.replace(marker, () => pageLine({ date: '2026-12-06', ticket: 'ACME-10', title: 'SLIPPED-IN line' }) + '\n' + marker), /It holds 5 line\(s\), and the page that was built 4/],
+      ]) {
+        const r = same(readBack);
+        ok(`a page read back with ${what} is not the page that was built, and the run says where`, () => { assert.notEqual(readBack, block); assert.equal(r.status, 2); assert.match(r.stderr, /^shiplog: The published page is not the page that was built\./); assert.match(r.stderr, said); assert.ok(!/w0rk|SLIPPED-IN/.test(r.stderr), r.stderr); assert.equal(r.stdout, ''); });
+      }
+      ok('the page read back is compared with the page built in the same run, and with no other', () => { const other = work(pd, 'page-old', 2); fs.writeFileSync(other, block); const r = run('--same-page', other); assert.equal(r.status, 2); assert.match(r.stderr, /--same-page: .*page-new-000000000002\.html does not exist/); });
+    }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
     ok('a page in the first data format can be rebuilt too', () => { const r = rebuildPage(legacy, page); assert.equal(r.entries, 1); assert.equal(r.unreadable.length, 0); });
     ok('a page with no data block is refused', () => assert.throws(() => rebuildPage('<html></html>', page)));
@@ -1614,6 +1726,27 @@ try {
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
     {
+      // --queue-clear with --queue-entries puts new entries in the place of the queue. The queue used to be emptied,
+      // and a setting saved, before the file of new entries was read: a file that was then refused left neither.
+      const rd = path.join(tmp, 'queue-replace'); fs.mkdirSync(rd);
+      const f = work(rd, 'approved');
+      fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-1', title: 'first' }, { date: '2026-12-04', ticket: 'ACME-2', title: 'second' }]));
+      node(['--data-dir', rd, '--queue-entries', f]);
+      const titles = () => node(['--data-dir', rd, '--format-pending']).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l).title);
+      const replace = () => spawnSync(process.execPath, [script, '--data-dir', rd, '--set', 'recordSessionTime=true', '--queue-clear', '--queue-entries', f], { encoding: 'utf8' });
+      for (const [what, text] of [['holds no entries', '[]'], ['is not valid JSON', '[{"date":'], ['holds a bad entry', '[{"date":"not-a-date","title":"x"}]']]) {
+        fs.writeFileSync(f, text);
+        const r = replace();
+        ok(`a replacement for the queue that ${what} is refused: the queue is as it was, and no setting is saved`, () => { assert.equal(r.status, 2, r.stderr); assert.deepEqual(titles(), ['first', 'second']); assert.ok(!fs.existsSync(path.join(rd, 'config.json'))); });
+      }
+      fs.writeFileSync(f, JSON.stringify([{ date: '2026-12-05', ticket: 'ACME-3', title: 'third' }]));
+      const good = JSON.parse(replace().stdout);
+      ok('a good one takes the place of the queue, and the setting is saved with it', () => { assert.equal(good.pendingCount, 1); assert.deepEqual(titles(), ['third']); assert.equal(good.config.recordSessionTime, true); });
+      fs.appendFileSync(path.join(rd, 'pending.jsonl'), '{"date":"cut off while being wri\n');
+      const again = JSON.parse(replace().stdout);
+      ok('a line of the old queue that cannot be read is set aside, not lost with the queue', () => { assert.equal(again.pendingCount, 1); assert.equal(again.unreadableQueueLines, 1); assert.ok(fs.readFileSync(path.join(rd, 'pending-unreadable.txt'), 'utf8').includes('cut off while being wri')); });
+    }
+    {
       // Several runs queue at the same moment, as when posting fails in two windows at once.
       // Several rounds, as the race between taking and giving back the lock depends on timing.
       const many = path.join(tmp, 'queue-many'); fs.mkdirSync(many);
@@ -1663,6 +1796,29 @@ try {
       assert.throws(() => node(['--data-dir', many, '--add-note', work(many, 'note-draft'), '--no-git']));
       ok('a command that is refused gives the lock back', () => assert.ok(!fs.existsSync(lock)));
     }
+    {
+      // A run that is paused for longer than a lock is believed loses its lock to another run. When it goes on, it
+      // must not write under that run's lock, and must not remove it. The lock is taken over here by hand, from
+      // inside the run, at the one moment that matters: after the lock was taken and before the write.
+      const od = path.join(tmp, 'lock-owner'); fs.mkdirSync(od);
+      const lock = path.join(od, '.lock'), kept = path.join(od, 'pending.jsonl');
+      const paused = path.join(tmp, 'paused-run.mjs');
+      fs.writeFileSync(paused, [
+        "import fs from 'node:fs';",
+        `import { withLock, replacePrivate, appendPrivate, removePrivate } from ${JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'lib', 'data-folder.mjs')).href)};`,
+        'const [dir, lock, file, write] = process.argv.slice(2);',
+        "const writes = { replace: () => replacePrivate(file, 'new\\n'), append: () => appendPrivate(file, 'new\\n'), remove: () => removePrivate(file), nothing: () => {} };",
+        "withLock(dir, () => { fs.writeFileSync(lock, 'another run'); writes[write](); });",
+      ].join('\n') + '\n');
+      const go = (write) => { fs.rmSync(lock, { force: true }); fs.writeFileSync(kept, 'old\n'); return spawnSync(process.execPath, [paused, od, lock, kept, write], { encoding: 'utf8' }); };
+      for (const write of ['replace', 'append', 'remove']) {
+        const r = go(write);
+        ok(`a run whose lock was taken over does not ${write} a file: it stops, and the file is as it was`, () => { assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /^shiplog: Another shiplog command took over/); assert.deepEqual(fs.readdirSync(od).sort(), ['.lock', 'pending.jsonl']); assert.equal(fs.readFileSync(kept, 'utf8'), 'old\n'); });
+        ok('and it leaves the other run\'s lock in place', () => assert.equal(fs.readFileSync(lock, 'utf8'), 'another run'));
+      }
+      const quiet = go('nothing');
+      ok('a run that ends without a write gives back only its own lock, not the one that replaced it', () => { assert.equal(quiet.status, 0, quiet.stderr); assert.equal(fs.readFileSync(lock, 'utf8'), 'another run'); });
+    }
     const bad = (...args) => assert.throws(() => node(args));
     ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });
     ok('rejects a bad date and a bad pattern', () => { bad('--date', '2026-02-31'); bad('--root', tmp, '--pattern', '([a-z'); });
@@ -1683,8 +1839,15 @@ try {
     const outsidePage = work(tmp, 'standup-page', 9);
     fs.writeFileSync(outsidePage, '<script type="application/x-ndjson" id="worklog-data">\n' + pageLine(secretEntry) + '\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
     const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
-    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--settings-rule']) {
-      const isPage = flag === '--standup' || flag === '--rebuild-page';
+    {
+      // --posted goes with --rebuild-page: the page is inside the folder, the list of posted lines is not.
+      const inPage = work(data, 'page-old', 7);
+      fs.writeFileSync(inPage, '<script type="application/x-ndjson" id="worklog-data">\n#APPEND-NEW-ENTRIES-ABOVE\n</script>\n');
+      ok('--posted reads no file outside the data folder, and prints nothing of it', () => { const err = refused(['--data-dir', data, '--rebuild-page', inPage, '--out', work(data, 'page-new', 7), '--posted', outsideEntries]); assert.ok(err !== null, 'not refused'); assert.match(err, /^shiplog: --posted: /); assert.ok(!err.includes('my-secret')); assert.ok(!fs.existsSync(work(data, 'page-new', 7))); });
+      fs.rmSync(inPage);
+    }
+    for (const flag of ['--format-entries', '--queue-entries', '--queue-drop', '--standup', '--rebuild-page', '--same-page', '--settings-rule']) {
+      const isPage = flag === '--standup' || flag === '--rebuild-page' || flag === '--same-page';
       const extra = flag === '--rebuild-page' ? ['--out', path.join(data, 'page-new.html')] : [];
       const elsewhere = isPage ? outsidePage : outsideEntries;
       ok(`${flag} reads no file outside the data folder, and prints nothing of it`, () => { const err = refused(['--data-dir', data, flag, elsewhere, ...extra]); assert.ok(err !== null, 'not refused'); assert.ok(!err.includes('my-secret')); });
@@ -2029,6 +2192,8 @@ try {
         ['declaration', '--settings-rule', (f) => ['--data-dir', td, '--settings-rule', f], declaration],
         ['page-old', '--rebuild-page', (f) => ['--data-dir', td, '--rebuild-page', f, '--out', pageNew], pageOld],
         ['page-new', '--out', (f) => ['--data-dir', td, '--rebuild-page', pageOld, '--out', f], null],
+        ['posted', '--posted', (f) => ['--data-dir', td, '--rebuild-page', pageOld, '--out', pageNew, '--posted', f], approved],
+        ['page-old', '--same-page', (f) => ['--data-dir', td, '--same-page', f], pageOld],
       ];
       for (const [kind, flag, args, source] of options) {
         for (const name of wrongNames(kind)) {
@@ -2543,8 +2708,10 @@ try {
       ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
       ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
-      ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); assert.match(skill, /If the user cannot look at the page now, say that this comparison was not made/); });
-      ok('the skill verifies a rebuilt page by running the command on what was published', () => assert.match(skill, /run the same command again[^.]*\. It must report[^.]*no superseded line[^.]*no redacted line/));
+      ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); });
+      ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
+      ok('the skill tells the rebuild which lines this run posted, in a file of this run that it removes', () => { assert.match(skill, /`\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json`/); assert.match(skill, /add `--posted "\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json"`/); assert.match(skill, /delete `page-old-<run>\.html`, `page-new-<run>\.html` and `posted-<run>\.json`/); });
+      ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.ok(!/run the same command again/.test(skill)); });
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
   }
@@ -2577,7 +2744,9 @@ try {
     const rootsGone = path.join(tmp, 'osprey-roots-missing'); fs.mkdirSync(rootsGone);
     node(['--data-dir', pdata, '--set', 'repoRoots=' + rootsGone]); fs.rmSync(rootsGone, { recursive: true });
     fs.writeFileSync(path.join(pdata, 'notes.jsonl'), [
-      { date: today, time: '09:30', text: 'WREN-NOTE called the client about the export', repo: 'WREN' },
+      { date: today, time: '09:30', text: 'WREN-NOTE called the client about the export', repo: 'Wren' },
+      // A name that differs only in capitals is another project on the page, so it can be another client's.
+      { date: today, time: '09:40', text: 'CAPITALS-NOTE filed under a name in capitals', repo: 'WREN' },
       { date: today, time: '10:30', text: 'OSPREY-NOTE-TODAY the merger is confidential', repo: 'Osprey' },
       { date: twoDaysAgo, time: '10:30', text: 'OSPREY-NOTE-OLD never logged', repo: 'Osprey' }
     ].map((n) => JSON.stringify(n)).join('\n') + '\n');
@@ -2597,13 +2766,15 @@ try {
     const f = digest(root, '--data-dir', pdata, '--repos-file', reposFile);
     const ftext = JSON.stringify(f);
     ok('with the file, the digest holds nothing of the other project: no prompt, folder, commit, note, queued entry or warning', () => { for (const m of markers) assert.ok(!ftext.includes(m), m); assert.ok(!/osprey/i.test(ftext), ftext.match(/.{0,60}osprey.{0,60}/i)?.[0]); });
-    ok('the project\'s own session, outside commit and note are kept, whatever the letter case', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['WREN']); });
+    ok('the project\'s own session, outside commit and note are kept', () => { assert.ok(group(f, 'Wren')); assert.ok(f.otherCommits.some((o) => o.repo === 'Wren' && o.branch === 'feature/WREN-3-by-hand')); assert.deepEqual(f.userNotes.map((n) => n.repo), ['Wren']); });
+    ok('a repository whose name differs only in capitals is left out, and the digest says so without naming it', () => { assert.ok(!ftext.includes('CAPITALS-NOTE')); const said = f.warnings.filter((w) => /differs? only in capitals/.test(w)); assert.equal(said.length, 1, JSON.stringify(f.warnings)); assert.match(said[0], /^1 repository name\(s\)/); assert.ok(said[0].includes('Wren') && !said[0].includes('WREN'), said[0]); });
+    ok('a digest with nothing left out for that reason does not say so', () => assert.ok(!plain.includes('only in capitals')));
     ok('queued entries are left out, with a note that the standup gives the project\'s own', () => { assert.deepEqual(f.pending, []); assert.match(f.pendingNote, /project/); });
     ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
     ok('a warning about a folder of the project\'s own is kept', () => assert.ok(f.warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own')), JSON.stringify(f.warnings)));
     ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
     const ln = JSON.parse(node(['--data-dir', pdata, '--list-notes', '--repos-file', reposFile]));
-    ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['WREN']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
+    ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['Wren']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
     const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
     const emptyFile = work(pdata, 'standup-repos', 43); fs.writeFileSync(emptyFile, '[]');
     const e = digest(root, '--data-dir', pdata, '--repos-file', emptyFile);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { fail, ALIAS_LIMIT } from './shared.mjs';
+import { fail, tidy, ALIAS_LIMIT } from './shared.mjs';
 
 /* ---------------------------------------------------------------- the data folder */
 
@@ -14,24 +14,51 @@ function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } 
 export function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
 export function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
 /** Write a file aside and move it into place, so that a reader never sees half of it. */
-export function replacePrivate(file, text) { const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
+export function replacePrivate(file, text) { stopIfLockLost(); const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
+/**
+ * The text of a file the plugin keeps, or null when there is no such file. One that is there but cannot be read
+ * is not an empty one: a run that took it for empty would write a new file in its place. So the run stops.
+ */
+export function readPrivate(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    fail(`${file} could not be read (${e.code || e.message}). Nothing was changed.`);
+  }
+}
 
 /**
  * The settings, the queue and the notes are each read, changed and written back. Two runs doing that at the
  * same moment would lose one run's change, so every such change is made while holding one lock for the data
  * folder: a file that only one run can create. A run that cannot get it waits a little, then stops having
  * changed nothing. A lock older than any run lasts was left by a run that was killed, and is taken over.
+ *
+ * A run that was only paused that long loses its lock the same way. So the lock holds a token of the run that
+ * made it: a run gives back only a lock that still holds its own, and looks at it before every write.
  */
 const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, stepMs: 25 };
-let lockHeld = null;
-process.on('exit', () => { if (lockHeld) { try { fs.rmSync(lockHeld); } catch { /* already gone */ } } });
+let lockHeld = null;   // { file, token } while this run holds the lock
+function lockIsOurs() { try { return fs.readFileSync(lockHeld.file, 'utf8') === lockHeld.token; } catch { return false; } }
+function releaseLock() {
+  if (lockHeld && lockIsOurs()) { try { fs.rmSync(lockHeld.file); } catch { /* already gone */ } }
+  lockHeld = null;
+}
+process.on('exit', releaseLock);
+/**
+ * Before a write made while holding the lock: a run that lost its lock must not write over the run that has it.
+ * shortcut: the look and the write are two steps, so a takeover in the moment between them is not seen. Node has
+ * no file lock that the system keeps; use one when it does.
+ */
+function stopIfLockLost() {
+  if (lockHeld && !lockIsOurs()) fail('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
+}
 export function withLock(dataDir, fn) {
   ensureDir(dataDir);
   const file = path.join(dataDir, LOCK.name);
+  const token = randomBytes(8).toString('hex');
   const started = Date.now();
   let denied = null;
   for (;;) {
-    try { fs.closeSync(fs.openSync(file, 'wx', PRIVATE.file)); break; } catch (e) {
+    try { fs.writeFileSync(file, token, { flag: 'wx', mode: PRIVATE.file }); break; } catch (e) {
       // Windows answers EPERM, not EEXIST, while another run is deleting its lock: wait for that one too.
       if (e.code !== 'EEXIST' && (posix || e.code !== 'EPERM')) fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
       denied = e.code === 'EPERM' ? e : null;
@@ -45,10 +72,12 @@ export function withLock(dataDir, fn) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK.stepMs);
   }
   // Given back on every way out, an error that ends the run included.
-  lockHeld = file;
-  try { return fn(); } finally { try { fs.rmSync(file); } catch { /* already gone */ } lockHeld = null; }
+  lockHeld = { file, token };
+  try { return fn(); } finally { releaseLock(); }
 }
-export function appendPrivate(file, text) { fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+export function appendPrivate(file, text) { stopIfLockLost(); fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+/** Remove a file that holds nothing any more. */
+export function removePrivate(file) { stopIfLockLost(); try { fs.rmSync(file); } catch { /* not there */ } }
 /** A Claude Code plugin data folder (…/plugins/data/<plugin>), not a folder given by hand for a test or by mistake. */
 function isPluginDataFolder(dataDir) {
   const full = path.resolve(dataDir);
@@ -109,7 +138,7 @@ export const WORK = {
   id: /^[0-9a-f]{12}$/,
   kinds: {
     'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
-    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html',
+    approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [
@@ -149,8 +178,20 @@ export function readRepos(dataDir, file) {
   let list;
   try { list = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
   if (!Array.isArray(list) || list.length > ALIAS_LIMIT.count || !list.every((n) => typeof n === 'string')) fail(`--repos-file: ${file} must hold the list of repository names that --standup wrote. Nothing was read.`);
-  const names = new Set(list.map((n) => n.toLowerCase()));
-  return (repo) => typeof repo === 'string' && names.has(repo.toLowerCase());
+  // Compared exactly, as the page compares project names: it tells Acme from ACME, and they can be two clients.
+  // A repository whose name differs from a wanted one only in capitals or spaces is left out. It is remembered
+  // in `near`, under the wanted name, so that the run can say how many were left out for that reason.
+  const names = new Set(list);
+  const loose = (name) => tidy(name).toLowerCase();
+  const close = new Map(list.map((n) => [loose(n), n]));
+  const keep = (repo) => {
+    if (typeof repo !== 'string') return false;
+    if (names.has(repo)) return true;
+    if (close.has(loose(repo))) keep.near.set(repo, close.get(loose(repo)));
+    return false;
+  };
+  keep.near = new Map();
+  return keep;
 }
 
 /**

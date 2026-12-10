@@ -81,7 +81,10 @@ reads every project's sessions and notes on this machine, but prints only
 that project's into the conversation; Claude still reads the whole Work Log
 page, so other projects' posted entries are in the conversation too. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
-settings covers all of them. Nothing is posted or
+settings covers all of them. Capitals count, as they do on the page: `Acme`
+and `ACME` are two projects. A name typed with other capitals or spaces is
+taken when it can mean only one project; when it can mean more than one,
+Claude asks which. Nothing is posted or
 saved: the update is text for you to copy.
 
 ## What counts as finished
