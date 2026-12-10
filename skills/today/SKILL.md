@@ -468,8 +468,11 @@ To update:
    ```
 
    It compares the lines of that data block with those of this run's
-   `page-new-<run>.html`, one by one and in order. It must report `same`. If
-   it stops instead, it names the first line that differs: tell the user what
+   `page-new-<run>.html`, one by one and in order. It also checks that the
+   marker line `#APPEND-NEW-ENTRIES-ABOVE` is there once, below every other
+   line: without that the next entries could not be posted. It must report
+   `same`. If it stops instead, it names the first line that differs, or
+   says what is wrong with the marker: tell the user what
    it said, queue any approved entry that is not posted and verified yet, as
    described below, and stop: do not repair the page by hand, and do not
    publish a second time.

@@ -23,14 +23,20 @@ function dataBlockStart(html) {
   }
 }
 
-/** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
-export function dataLines(html) {
+/** The data block of a Work Log page: its text, and the number of the page's line it starts on. Or null. */
+function dataBlock(html) {
   const start = dataBlockStart(html);
   if (start < 0) return null;
   const end = html.indexOf('</script>', start);
   if (end < 0) return null;
-  const before = html.slice(0, start).split('\n').length;
-  const block = html.slice(start, end);
+  return { before: html.slice(0, start).split('\n').length, block: html.slice(start, end) };
+}
+
+/** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
+export function dataLines(html) {
+  const found = dataBlock(html);
+  if (!found) return null;
+  const { before, block } = found;
   // The first page format wrapped the entries in a script array with a comment block above it.
   const legacy = /^\s*window\.WORKLOG\s*=\s*\[\s*$/m.test(block);
   const out = [];
@@ -192,7 +198,8 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
 
 /**
  * Whether a page read back after publishing is the page that was built: the same entry lines and kept notes, in
- * the same order. Counting its entries again would not see a line that changed, or one that took another's place.
+ * the same order, and the marker once, below them. Counting its entries again would not see a line that changed,
+ * or one that took another's place.
  * Gives the number of lines, and for a page that differs, where it does: in the words of the built page only,
  * since what the other page holds at that place is not known.
  */
@@ -206,5 +213,14 @@ export function samePage(builtHtml, readHtml) {
   if (at >= 0 && at < read.length) differs = `Line ${at + 1} of its data block differs: the page that was built has ${about(built[at])} there.`;
   else if (at >= 0) differs = `It holds ${read.length} line(s), and the page that was built ${built.length}: the first one missing is ${about(built[at])}.`;
   else if (read.length > built.length) differs = `It holds ${read.length} line(s), and the page that was built ${built.length}.`;
+  // The marker is no entry line, so the comparison above does not see it. The next entries are put in its place:
+  // a page that has it not at all, or twice, takes none, and one with lines below it gets them in the wrong order.
+  if (!differs) {
+    const { before, block } = dataBlock(readHtml);
+    const markers = block.split('\n').flatMap((raw, i) => (raw.trim() === MARKER ? [before + i] : []));
+    const below = read.filter((l) => l.n > markers[0]).length;
+    if (markers.length !== 1) differs = `Its data block has ${markers.length ? `the marker line ${MARKER} ${markers.length} times` : `no marker line ${MARKER}`}: the next entries could not be posted to it.`;
+    else if (below) differs = `${below} line(s) of its data block stand below the marker line ${MARKER}: the next entries would be put above them.`;
+  }
   return { lines: built.length, differs };
 }

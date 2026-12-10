@@ -1583,6 +1583,20 @@ try {
         const r = same(readBack);
         ok(`a page read back with ${what} is not the page that was built, and the run says where`, () => { assert.notEqual(readBack, block); assert.equal(r.status, 2); assert.match(r.stderr, /^shiplog: The published page is not the page that was built\./); assert.match(r.stderr, said); assert.ok(!/w0rk|SLIPPED-IN/.test(r.stderr), r.stderr); assert.equal(r.stdout, ''); });
       }
+      // The marker is no entry line, so the comparison of the lines does not see it. A page without it as the one
+      // last line of its data block cannot take the next entries: the skill puts them in the marker's place.
+      const moved = (p, above) => p.replace(marker, () => '# the marker stood here').replace(above, () => marker + '\n' + above);
+      for (const [what, change, said] of [
+        ['its marker gone', (p) => p.replace(marker, () => '# the marker stood here'), /Its data block has no marker line #APPEND-NEW-ENTRIES-ABOVE: the next entries could not be posted/],
+        ['its marker twice', (p) => p.replace(marker, () => marker + '\n' + marker), /Its data block has the marker line #APPEND-NEW-ENTRIES-ABOVE 2 times: the next entries could not be posted/],
+        ['its marker above an entry line', (p) => moved(p, two), /3 line\(s\) of its data block stand below the marker line #APPEND-NEW-ENTRIES-ABOVE/],
+        ['its marker above a line kept as a note', (p) => moved(p, '# UNREADABLE LINE KEPT'), /1 line\(s\) of its data block stand below the marker line #APPEND-NEW-ENTRIES-ABOVE/],
+      ]) {
+        for (const [form, page] of [['its data block alone', block], ['the whole page', built]]) {
+          const readBack = change(page), r = same(readBack);
+          ok(`a page read back with ${what} is not the page that was built, though every line is the same (${form})`, () => { assert.notEqual(readBack, page); assert.equal(r.status, 2, r.stdout); assert.match(r.stderr, /^shiplog: The published page is not the page that was built\./); assert.match(r.stderr, said); assert.equal(r.stdout, ''); });
+        }
+      }
       ok('the page read back is compared with the page built in the same run, and with no other', () => { const other = work(pd, 'page-old', 2); fs.writeFileSync(other, block); const r = run('--same-page', other); assert.equal(r.status, 2); assert.match(r.stderr, /--same-page: .*page-new-000000000002\.html does not exist/); });
     }
     const legacy = '<script id="worklog-data">\n/*\n  notes\n*/\nwindow.WORKLOG = [\n{"date":"2026-12-01","ticket":"ACME-1","title":"Old format"},\n/*APPEND-NEW-ENTRIES-ABOVE*/\n];\n</script>';
@@ -2711,7 +2725,7 @@ try {
       ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/); assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); });
       ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
       ok('the skill tells the rebuild which lines this run posted, in a file of this run that it removes', () => { assert.match(skill, /`\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json`/); assert.match(skill, /add `--posted "\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json"`/); assert.match(skill, /delete `page-old-<run>\.html`, `page-new-<run>\.html` and `posted-<run>\.json`/); });
-      ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.ok(!/run the same command again/.test(skill)); });
+      ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.match(skill, /It also checks that the marker line `#APPEND-NEW-ENTRIES-ABOVE` is there once, below every other line/); assert.ok(!/run the same command again/.test(skill)); });
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
   }
