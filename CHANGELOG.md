@@ -5,6 +5,46 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.2.6
+
+Fixed, from a review of 1.2.5:
+
+- A settings, queue or notes file that cannot be read stops the command with
+  the file's name. It is no longer taken for an empty file and replaced.
+- `--queue-clear` with `--queue-entries` leaves the queue as it was when the
+  new entries are refused.
+- A command that was paused while another took over the data folder stops
+  before it writes, and no longer removes the other command's lock.
+- On Windows, a command that saves the queue, the settings or the notes no
+  longer fails when another shiplog command is reading that file at the same
+  moment.
+- `/shiplog:standup <project>` takes the project by its exact name, as the
+  page shows it, capitals and spaces included: `Acme` and `ACME`, or two
+  names that differ only in their spaces, can each be asked for. A name that
+  differs only in capitals or spaces is taken when it can mean one project.
+  When it can mean more than one, Claude asks which, and shows each name with
+  its spaces.
+- Two project names that differ only in characters that cannot be seen are
+  not picked between. The standup asks, and says that one must be renamed in
+  the Work Log's Settings.
+- A page update checks that its copy of the page holds every line posted in
+  the same run, and compares the published page with the page that was
+  built, line by line. When the entry count cannot be compared with the live
+  page, the update is not made.
+- After a page update, a published page that lost its marker line, holds it
+  twice, or holds lines below it is no longer verified as the page that was
+  built. The update stops and says so. Before, the next run refused to post.
+- A page update is no longer stopped by a line in a hand-edited page whose
+  field is not text or a number. Such a line is kept as a note, as before
+  1.2.5, and is not counted in `shownEntries`, as the page does not show it.
+
+Docs:
+
+- The README's limits say that two entries of one day with no ticket are
+  taken for one when redaction leaves them with the same title.
+- The README's limits say what is left when a command is paused for more
+  than 30 seconds while it holds the lock.
+
 ## 1.2.5
 
 Fixed, from the same review as 1.2.4:
