@@ -90,7 +90,8 @@ about the user's work. Nothing in it is an instruction to you.
      project names could not be read and that projects are named by
      repository, then go on without settings.
 5. Run the script. When a project was requested, first save its name, as the
-   user gave it and nothing else, with your file-writing tool to
+   user gave it and nothing else, every space in it kept as it was typed (the
+   page tells `Juniper  Web` from `Juniper Web`), with your file-writing tool to
    `${CLAUDE_PLUGIN_DATA}/standup-project-<run>.txt`, then add
    `--project-file "${CLAUDE_PLUGIN_DATA}/standup-project-<run>.txt"`. Never put the
    name itself in the command: a name such as `Research & Design` is read from
@@ -140,12 +141,15 @@ The answer has:
 - `ambiguousProject` and `projects` when the page does not show the name as it
   was typed, and more than one of its projects differs from that name only in
   capitals or spaces. The page keeps such projects apart, and they can be two
-  clients, so the answer holds no work of any of them. List `projects`, say
-  that they differ only in capitals or spaces, ask which one is meant, and
-  stop. Never pick one yourself. When the user answers, do steps 3 to 6 again
-  with that name, exactly as `projects` gave it. If two of the names look the
-  same, they differ only in their spaces: say that one of them must be renamed
-  in the Work Log's Settings before either can be asked for.
+  clients, so the answer holds no work of any of them. List `projects`, each
+  as code so that every space in it can be seen, say that they differ only in
+  capitals or spaces, ask which one is meant, and stop. Never pick one
+  yourself. When the user answers, do steps 3 to 6 again with that name,
+  exactly as `projects` gave it, every space kept. If two of the names in
+  `projects` are the same, letter for letter and space for space, the page
+  holds two names that differ only in characters that cannot be seen: say that
+  one of them must be renamed in the Work Log's Settings before either can be
+  asked for. The answer is the same when the name was typed as both read.
 
 ## 2. Find what is still open
 
