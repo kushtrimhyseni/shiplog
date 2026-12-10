@@ -369,7 +369,13 @@ MCP server names included, and the folder it read.
   `ticketPattern` if your ids do not look like `ACME-1234` or `#486`.
 - The page is a copy of the template taken when your Work Log was created.
   When a plugin update changes the template, the command offers to move your
-  entries onto the new one.
+  entries onto the new one. For that it works from a copy of the page that
+  Claude makes, and a copy can lose a line. So the page shows a check value
+  beside its entry count, such as `check 231-3fa9c012`: the number of lines
+  it holds and a sum over their text. The command asks you to read it out,
+  and builds nothing when its copy gives another value. A page on an older
+  template shows no check value until it is updated once: for that update
+  only the number of entries is compared.
 - The log lives inside one page. At about 500 bytes an entry, it reaches 1 MB
   after roughly 2,000 entries. Start a new Work Log artifact each year if you
   log heavily.
