@@ -13,8 +13,28 @@ const posix = process.platform !== 'win32';
 function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } catch { /* not there */ } } }
 export function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
 export function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
-/** Write a file aside and move it into place, so that a reader never sees half of it. */
-export function replacePrivate(file, text) { stopIfLockLost(); const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// What Windows answers when a file cannot be moved onto another because a program has that one open.
+const BUSY = { codes: ['EPERM', 'EACCES', 'EBUSY'], waitMs: 1000 };
+/**
+ * Write a file aside and move it into place, so that a reader never sees half of it. Windows refuses the move
+ * while another program has the file open, and a run that reads it has that for a moment. So there the move is
+ * tried again for a short time. A run that still cannot make it takes its unfinished copy away and stops.
+ */
+export function replacePrivate(file, text) {
+  stopIfLockLost();
+  const next = file + '.new', started = Date.now();
+  writePrivate(next, text);
+  for (;;) {
+    try { fs.renameSync(next, file); return; } catch (e) {
+      const busy = !posix && BUSY.codes.includes(e.code);
+      if (busy && Date.now() - started <= BUSY.waitMs) { pause(LOCK.stepMs); stopIfLockLost(); continue; }
+      try { fs.rmSync(next); } catch { /* nothing to take away */ }
+      if (busy) fail(`${file} could not be replaced, because another program kept it open (${e.code}). The file is as it was. Run this again.`);
+      throw e;
+    }
+  }
+}
 /**
  * The text of a file the plugin keeps, or null when there is no such file. One that is there but cannot be read
  * is not an empty one: a run that took it for empty would write a new file in its place. So the run stops.
@@ -69,7 +89,7 @@ export function withLock(dataDir, fn) {
     let age = null;
     try { age = Date.now() - fs.lstatSync(file).mtimeMs; } catch { if (!denied) continue; }   // freed meanwhile: try again at once
     if (age > LOCK.staleMs) { try { fs.rmSync(file); } catch { /* another run took it over */ } continue; }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK.stepMs);
+    pause(LOCK.stepMs);
   }
   // Given back on every way out, an error that ends the run included.
   lockHeld = { file, token };
