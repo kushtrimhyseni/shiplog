@@ -1213,6 +1213,31 @@ try {
       ok('a name in the settings is compared as the page compares it: with two spaces, it does not rename an entry filed with one', () => assert.deepEqual(run().entries.filter((e) => e.ticket === 'T-1').map((e) => e.project), ['Two Spaces']));
       const skill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
       ok('the standup skill asks which project is meant, and never picks one', () => { assert.match(skill, /`ambiguousProject` and `projects`/); assert.match(skill, /ask which one is meant/); assert.match(skill, /Never pick one yourself/); assert.match(skill, /do steps 3 to 6 again/); });
+      ok('the standup skill keeps the spaces of a name, and no longer says that names differing in spaces must be renamed', () => { assert.match(skill, /every space in it kept as it was typed/); assert.match(skill, /exactly as `projects` gave it, every space kept/); assert.ok(!/differ only in their spaces/.test(skill)); assert.match(skill, /characters that cannot be seen: say that one of them must be renamed/); });
+    }
+    {
+      // Two projects can differ only in the spaces inside their names: "Heron  Web" and "Heron Web". The page keeps
+      // them apart, so the name asked for keeps its spaces, and each project is found by its own name only.
+      const sd = path.join(tmp, 'standup-spaces'); fs.mkdirSync(sd);
+      const spage = work(sd, 'standup-page'), settings = work(sd, 'standup-aliases'), reposFile = work(sd, 'standup-repos'), pfile = work(sd, 'standup-project');
+      const at = (ticket, repo, title) => pageLine({ date: '2026-12-03', ticket, repo, title, type: 'bug' });
+      fs.writeFileSync(spage, pageWith([at('S-1', 'Heron-web', 'TWO-SPACE work'), at('S-2', 'Heron-api', 'ONE-SPACE work'), at('I-1', 'Ibis-a', 'Ibis work'), at('R-1', 'Rook-a', 'Rook work')]));
+      fs.writeFileSync(settings, JSON.stringify({ aliases: { 'Heron-web': 'Heron  Web', 'Heron-api': 'Heron Web', 'Ibis-a': 'Ibis', 'Ibis-b': 'Ibis​', 'Rook-a': 'Rook Web', 'Rook-b': 'Rook Web' } }));
+      const raw = (...args) => node(['--standup', spage, '--data-dir', sd, '--date', '2026-12-05', '--since', '2026-12-01', '--aliases', settings, ...args]);
+      const run = (...args) => JSON.parse(raw(...args));
+      const filed = () => JSON.parse(fs.readFileSync(reposFile, 'utf8'));
+      for (const [how, ask] of [['--project', (name) => run('--project', name)], ['--project-file', (name) => { fs.writeFileSync(pfile, name + '\n'); return run('--project-file', pfile); }]]) {
+        ok(`of two projects that differ only in their spaces, each asked for by its exact name gives its own work and repositories only (${how})`, () => {
+          const wide = ask('Heron  Web'); assert.deepEqual(wide.entries.map((e) => e.title), ['TWO-SPACE work']); assert.deepEqual(filed(), ['Heron  Web', 'Heron-web']);
+          const narrow = ask('Heron Web'); assert.deepEqual(narrow.entries.map((e) => e.title), ['ONE-SPACE work']); assert.deepEqual(filed(), ['Heron Web', 'Heron-api']);
+        });
+      }
+      fs.rmSync(reposFile);
+      const either = raw('--project', 'heron web');
+      ok('a name that differs from both in capitals is not guessed: the answer gives each name with its spaces, to be asked for again', () => { const a = JSON.parse(either); assert.equal(a.ambiguousProject, true); assert.deepEqual(a.projects, ['Heron  Web', 'Heron Web']); assert.deepEqual(a.entries, []); assert.equal(a.repos, undefined); assert.ok(!/SPACE work/.test(either)); assert.ok(!fs.existsSync(reposFile)); });
+      ok('two names that read the same cannot be told apart by asking: the answer gives both as they read, and no work', () => {
+        for (const [asked, reads] of [['Ibis', 'Ibis'], ['Rook Web', 'Rook Web']]) { const out = raw('--project', asked), a = JSON.parse(out); assert.equal(a.ambiguousProject, true, asked); assert.deepEqual(a.projects, [reads, reads]); assert.deepEqual(a.entries, []); assert.ok(!/[​ ]/.test(out), asked); assert.ok(!/ work/.test(out), asked); assert.ok(!fs.existsSync(reposFile)); }
+      });
     }
   }
 

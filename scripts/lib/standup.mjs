@@ -1,5 +1,5 @@
 // shiplog digest: Standup lines from the page, by project.
-import { ymd, ALIAS_LIMIT, isPlainMap, clip, tidy } from './shared.mjs';
+import { ymd, ALIAS_LIMIT, INVISIBLE, isPlainMap, clip, tidy } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { entryKey, redactEntry, asThePageReadsIt } from './entries.mjs';
 import { dataLines } from './page.mjs';
@@ -25,6 +25,12 @@ const aliasText = (v) => (typeof v === 'string' && v.trim() && v.trim().length <
 const byName = (a, b) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0; };
 /** Names as they are printed: "Juniper  Web", saved with two spaces, looks like "Juniper Web" on the page. */
 const printed = (names) => [...new Set(names.map(tidy))];
+/**
+ * A name as it reads: nothing that cannot be seen, and a space of any kind as a plain one. The spaces are not
+ * joined: "Juniper  Web" and "Juniper Web" are two names, and each is asked for by its own.
+ */
+// eslint-disable-next-line no-control-regex
+const seen = (name) => name.replace(INVISIBLE, '').replace(/[\s\u0000-\u001f\u007f]/g, ' ').trim();
 
 /**
  * The project names from the page's settings document, checked as the page checks them: a filed name to the
@@ -66,9 +72,10 @@ function standupLine(e, aliases) {
  * standup never holds another's work. `aliases` are the page's project names: a project is asked for, and
  * shown, by the name the page shows it under.
  *
- * The page tells Acme from ACME. So the name asked for is taken as it was typed when the page shows that name.
- * A name that differs from the page's only in capitals or spaces is taken when it can mean one project, and
- * when it can mean several the answer is `ambiguousProject` with their names, and no work of any of them.
+ * The page tells Acme from ACME, and "Juniper  Web" from "Juniper Web". So the name asked for is taken as it was
+ * typed, its spaces too, when the page shows that name. A name that differs from the page's only in capitals or
+ * in the number of spaces is taken when it can mean one project, and when it can mean several the answer is
+ * `ambiguousProject` with their names, spaces kept, and no work of any of them.
  * `repos` holds the names exactly as the page has them, for comparing: they are tidied only when printed.
  */
 export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [] } = {}) {
@@ -90,8 +97,13 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   if (project) {
     const shown = [...new Set([...all.map((e) => projectOf(e, aliases)), ...aliases.values()])];
     const loose = (name) => tidy(name).toLowerCase();
-    const found = shown.includes(project) ? [project] : shown.filter((name) => loose(name) === loose(project));
-    if (found.length > 1) return { today, project, entries: [], ambiguousProject: true, projects: printed(found.sort(byName)) };
+    // First the names that read as the one typed, every space counted. Two of them differ only in what cannot be
+    // seen, so neither can be picked by asking. Only when there is none, the names that differ in capitals or in
+    // the number of spaces.
+    const exact = shown.filter((name) => seen(name) === seen(project));
+    const found = exact.length ? exact : shown.filter((name) => loose(name) === loose(project));
+    // The names keep their spaces here, so that each can be asked for again exactly.
+    if (found.length > 1) return { today, project: tidy(project), entries: [], ambiguousProject: true, projects: found.sort(byName).map(seen) };
     // A name that matches nothing on the whole page, in the queue or among the page's names is a typing mistake,
     // or not a project at all.
     unknown = !found.length;

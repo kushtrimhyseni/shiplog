@@ -239,12 +239,14 @@ async function main() {
       // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
       try { aliases = cleanAliases(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
     }
-    let project = args.project ? tidy(args.project) : null;
+    // The name keeps the spaces inside it: the page tells "Juniper  Web" from "Juniper Web", and each is asked for
+    // by its own name. Only its ends are trimmed.
+    let project = args.project ? args.project.trim() : null;
     // A name read from a file never passes through a shell, so it may hold any character: Research & Design.
     if (args.projectFile !== undefined) {
       const file = dataFile(args.dataDir, args.projectFile, '--project-file');
       workFileId(file, 'standup-project', '--project-file', run);
-      project = tidy(fs.readFileSync(file, 'utf8'));
+      project = fs.readFileSync(file, 'utf8').trim();
       if (!project) fail('--project-file: the file holds no project name.');
     }
     try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
