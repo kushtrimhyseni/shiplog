@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, wholeChars, capList } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { replacePrivate, withLock, appendPrivate, workFileId, dataFile } from './data-folder.mjs';
+import { readPrivate, replacePrivate, withLock, appendPrivate, workFileId, dataFile } from './data-folder.mjs';
 import { redact, settle } from './redact.mjs';
 import { setAsideDamaged } from './queue.mjs';
 import { repoRoot, rootName } from './git.mjs';
@@ -41,9 +41,7 @@ export function readNotes(dataDir) {
   const out = [];
   out.damaged = [];
   if (!dataDir) return out;
-  let text;
-  try { text = fs.readFileSync(notesFile(dataDir), 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
+  for (const line of (readPrivate(notesFile(dataDir)) ?? '').split('\n')) {
     if (!line.trim()) continue;
     try { out.push(cleanNote(JSON.parse(line))); } catch { out.damaged.push(line); }
   }

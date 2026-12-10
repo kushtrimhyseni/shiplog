@@ -890,6 +890,38 @@ try {
     ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
     ok('and it is never overwritten', () => { assert.throws(() => node(['--data-dir', broken, '--set', 'recordSessionTime=false'])); assert.equal(fs.readFileSync(path.join(broken, 'config.json'), 'utf8'), text); });
   }
+  {
+    // A file that is there but cannot be read is not an empty file: taken for one, the next write would put a new
+    // file in its place. A folder under the file's name cannot be read on any system, and not because it is missing.
+    const run = (dir, args) => spawnSync(process.execPath, [script, '--data-dir', dir, ...args], { encoding: 'utf8' });
+    const queue = (dir) => { fs.writeFileSync(work(dir, 'approved'), JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-1', title: 'queued' }])); return ['--queue-entries', work(dir, 'approved')]; };
+    const note = (dir) => { fs.writeFileSync(work(dir, 'note-draft'), 'a call about the launch'); return ['--add-note', work(dir, 'note-draft'), '--no-git']; };
+    const set = () => ['--set', 'recordSessionTime=true'];
+    // One line that names the file, with no stack after it: the run stopped at the read, not at a write that went wrong.
+    const stopped = (r, name) => { assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /^shiplog: .+ could not be read .*Nothing was changed\.\n$/); assert.ok(r.stderr.includes(name), r.stderr); };
+    // `others` are commands that write another file and only report this one.
+    for (const [name, write, others] of [['pending.jsonl', queue, [set]], ['notes.jsonl', note, []], ['config.json', set, [queue]]]) {
+      const dir = path.join(tmp, 'unreadable-' + name);
+      fs.mkdirSync(path.join(dir, name), { recursive: true });
+      const own = write(dir), rest = others.map((other) => other(dir));
+      // Nothing is added to the data folder: no new file beside the old one, no half-written one, no lock.
+      const before = fs.readdirSync(dir).sort();
+      const same = () => { assert.deepEqual(fs.readdirSync(dir).sort(), before); assert.ok(fs.statSync(path.join(dir, name)).isDirectory()); };
+      ok(`${name} that cannot be read stops the command that writes it, and nothing is written`, () => { stopped(run(dir, own), name); same(); });
+      for (const args of rest) ok(`it also stops ${args[0]}, before that command has saved anything`, () => { stopped(run(dir, args), name); same(); });
+      ok('and it stops a digest, which would have shown the file as empty', () => { stopped(run(dir, ['--root', path.join(tmp, 'none')]), name); same(); });
+      fs.rmdirSync(path.join(dir, name));
+      ok('once it is gone the file reads as empty again, and the command works', () => { const r = run(dir, own); assert.equal(r.status, 0, r.stderr); assert.ok(fs.statSync(path.join(dir, name)).isFile()); });
+    }
+    if (!windows) {
+      // A link that leads back to itself cannot be read either. It was taken for an empty queue, and replaced.
+      const dir = path.join(tmp, 'unreadable-link'); fs.mkdirSync(dir);
+      const link = path.join(dir, 'pending.jsonl');
+      fs.symlinkSync(link, link);
+      const r = run(dir, queue(dir));
+      ok('a queue that is a link to itself is left as it is', () => { stopped(r, 'pending.jsonl'); assert.ok(fs.lstatSync(link).isSymbolicLink()); });
+    }
+  }
 
   /* ============================================================ notes */
   section('notes');

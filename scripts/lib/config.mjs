@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fail } from './shared.mjs';
-import { replacePrivate, withLock } from './data-folder.mjs';
+import { readPrivate, replacePrivate, withLock } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- config and queue */
 
@@ -59,8 +59,8 @@ export const configState = { damaged: null };
 export function loadConfig(dataDir) {
   if (!dataDir) return {};
   const file = path.join(dataDir, 'config.json');
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return {}; }
+  const text = readPrivate(file);
+  if (text === null) return {};
   let cfg;
   // A file that is there but cannot be read as JSON is not the same as no settings: it is reported, and it is
   // never replaced by a fresh one, which would lose the address of the Work Log.

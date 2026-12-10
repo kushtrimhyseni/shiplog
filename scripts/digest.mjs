@@ -277,6 +277,9 @@ async function main() {
   }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
+    // Both are read before anything is saved or cleared: one that cannot be read stops the run here, not after
+    // the other was written.
+    const before = { config: loadConfig(args.dataDir), pending: readPending(args.dataDir).length };
     // The file is checked before anything is saved or cleared, so that a refused name changes nothing.
     let queueFile;
     if (args.queueEntries) {
@@ -290,7 +293,7 @@ async function main() {
       const entries = readEntriesFile(queueFile, true);
       const r = queueEntries(args.dataDir, entries); queued = r.count; aside += r.aside; redacted = entries.redacted;
     }
-    const out = { ok: true, config: cfg ?? loadConfig(args.dataDir), pendingCount: queued ?? readPending(args.dataDir).length };
+    const out = { ok: true, config: cfg ?? before.config, pendingCount: queued ?? before.pending };
     // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
     if (redacted.length) out.redactedEntries = redacted;
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.

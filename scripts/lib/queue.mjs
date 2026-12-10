@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fail } from './shared.mjs';
-import { ensureDir, replacePrivate, withLock, appendPrivate } from './data-folder.mjs';
+import { ensureDir, readPrivate, replacePrivate, withLock, appendPrivate } from './data-folder.mjs';
 import { entryKey, redactEntry } from './entries.mjs';
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
@@ -16,9 +16,7 @@ export function readPending(dataDir) {
   const out = [];
   out.damaged = [];
   if (!dataDir) return out;
-  let text;
-  try { text = fs.readFileSync(pendingFile(dataDir), 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
+  for (const line of (readPrivate(pendingFile(dataDir)) ?? '').split('\n')) {
     if (!line.trim()) continue;
     try { out.push(redactEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
   }

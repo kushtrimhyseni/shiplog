@@ -15,6 +15,16 @@ export function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIV
 export function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
 /** Write a file aside and move it into place, so that a reader never sees half of it. */
 export function replacePrivate(file, text) { const next = file + '.new'; writePrivate(next, text); fs.renameSync(next, file); }
+/**
+ * The text of a file the plugin keeps, or null when there is no such file. One that is there but cannot be read
+ * is not an empty one: a run that took it for empty would write a new file in its place. So the run stops.
+ */
+export function readPrivate(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    fail(`${file} could not be read (${e.code || e.message}). Nothing was changed.`);
+  }
+}
 
 /**
  * The settings, the queue and the notes are each read, changed and written back. Two runs doing that at the
