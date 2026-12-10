@@ -376,6 +376,11 @@ MCP server names included, and the folder it read.
 - The charts count tickets, not time. `hours` is recorded only when you state
   it, or when you turn on `recordSessionTime`, which measures activity in
   Claude Code and not time worked. Such entries are labelled "in session".
+- Two commands that run at the same moment are kept apart by a lock in the
+  plugin's data folder. A command that is paused for more than 30 seconds
+  while it holds the lock loses it to the next one, and then stops before its
+  next write. In the instant between its check and its write, the two can
+  still both write.
 - The tests run on Linux, macOS and Windows with Node 18, 22 and the current LTS
   on every change. One check, that git is not handed the shell's other
   variables, is skipped on Windows.
