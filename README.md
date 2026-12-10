@@ -346,6 +346,10 @@ MCP server names included, and the folder it read.
 - A project is named after its repository, not its owner. Two repositories with
   the same name under different owners are one project, so the same issue
   number, such as `#12`, from both on the same day is posted once.
+- An entry with no ticket is known by its day and its title. Two such entries
+  on one day whose titles differ only in text that redaction hides have the
+  same title afterwards, and are taken for one: the later replaces the
+  earlier. Give them a ticket, or titles that differ in other words.
 - Commits made outside Claude Code are found through each repository's own
   history of the folders you used with Claude Code. A commit made in a second
   working folder of the same repository (`git worktree`) that no session used
