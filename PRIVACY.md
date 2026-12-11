@@ -36,8 +36,9 @@ as an empty one, is deleted too. A file that is refused for its name or its
 place, such as one that is not a draft of this run or is a link, is left
 where it is: it can hold the note as you wrote it, before redaction.
 
-When you run `/shiplog:standup`, Claude saves a copy of the entries in your
-Work Log page to the plugin's data folder, the script reads the entries of the days since your last
+When you run `/shiplog:standup`, Claude saves a copy of your Work Log page (the
+whole page when its artifact tool can download it, the entries alone when Claude
+copies them by hand) to the plugin's data folder, the script reads the entries of the days since your last
 standup from it, and from the queue of entries that are approved but not posted yet, and Claude deletes
 the copy. Claude also reads the page's settings from the artifact's database
 and saves a copy in the plugin's data folder, so that the script can name
@@ -47,7 +48,9 @@ update is shown to you only.
 With a project name, the script prints only that project's sessions, commits,
 notes and warnings: the standup writes the project's repository names to a
 working file of the run, which the script reads and Claude deletes after. The
-whole page, every project's entries and the page's settings, is still read
+page's settings are still read into the conversation. When Claude copies the
+entries by hand, so is the whole page, every project's entries with it. In
+Claude Code, a downloaded page is saved as a file, and Claude does not read it
 into the conversation.
 
 The script has no network code. It does not read any other file.
@@ -105,15 +108,16 @@ agreement with Anthropic, not by this policy.
   of entries you approved that could not be posted yet, your notes until the
   day they belong to is logged, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
-  While a standup is being written there is also a copy of the entries in
-  your Work Log page and of its settings, the name of the project you
+  While a standup is being written there is also a copy of your Work Log
+  page (or of its entries) and of its settings, the name of the project you
   asked for and the names of its repositories, which the command deletes
   when it is done. While a note is
   being saved there is its draft, as you typed it, which is deleted once the
   note is stored. While an end-of-day run is in progress there is a working
   file holding the day's approved entries, deleted when the entries are
-  posted or queued; when the page is moved to a newer template, a copy of
-  its entries, the rebuilt page and, when the same run posted entries before
+  posted or queued; when the page is rebuilt (moved to a newer template, or
+  rebuilt without an earlier line), a copy of the whole page (of its entries alone when Claude copies them by hand), the
+  rebuilt page and, when the same run posted entries before
   that, a file holding the lines it posted, all deleted once the published
   page has been read back and compared with the rebuilt one; and when a
   run checks who may change the page's settings, for that moment a copy of
@@ -137,6 +141,15 @@ agreement with Anthropic, not by this policy.
   On Windows, the folder's own permissions decide and are not checked.
   Uninstalling the plugin removes them, as
   described under "Your control" below.
+  To copy the page, Claude downloads it when its artifact tool can: the tool
+  saves the page in Claude's own scratch folder first, and Claude copies it
+  to the data folder and deletes the download at once. The same happens when
+  the published page is read back. To publish the rebuilt page, Claude copies
+  it for that moment into a new folder there, since the artifact tool usually sends
+  no file from the plugin's data folder, and deletes that folder once the tool
+  has answered. The plugin's commands do not look in that folder, so a run
+  that stops between a copy and its deletion can leave a copy of the whole
+  page there.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact that you own. It is private to you unless you choose to
   share it. Each entry holds a date, a ticket id, a repository name, a

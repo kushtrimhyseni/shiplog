@@ -222,7 +222,10 @@ When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude run
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
-to run, so nothing else from your shell is passed to it. After you approve the draft, Claude publishes the approved
+to run, so nothing else from your shell is passed to it. Claude also copies files with a one-line Node.js command
+(`fs.copyFileSync`), so that no line of your page is retyped: the page it downloaded into the plugin's
+data folder, for a standup and when your page is rebuilt (moved to a newer template, or rebuilt without
+an earlier version of an entry), and the rebuilt page into a folder of its scratchpad to publish it. After you approve the draft, Claude publishes the approved
 entries to your own Work Log artifact with Claude Code's artifact tool. See
 [PRIVACY.md](PRIVACY.md).
 
@@ -376,6 +379,11 @@ MCP server names included, and the folder it read.
   and builds nothing when its copy gives another value. A page on an older
   template shows no check value until it is updated once: for that update
   only the number of entries is compared.
+- Rebuilding the page, to move it onto a new template or to take an earlier
+  version of an entry off it, reads the whole rebuilt page into the
+  conversation: Claude Code's artifact tool has Claude read a file it did not
+  write before it publishes it. The template alone is about 80 KB, so each
+  rebuild costs that much context.
 - The log lives inside one page. At about 500 bytes an entry, it reaches 1 MB
   after roughly 2,000 entries. Start a new Work Log artifact each year if you
   log heavily.
