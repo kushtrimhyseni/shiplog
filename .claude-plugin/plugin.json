@@ -1,7 +1,7 @@
 {
   "name": "shiplog",
   "displayName": "Shiplog",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "End-of-day ticket log: reads the day's Claude Code sessions, git history and your notes on this machine, drafts one entry per finished ticket, posts the approved ones to a Work Log artifact with charts, and writes standup updates from it.",
   "author": {
     "name": "Kushtrim Hyseni",
