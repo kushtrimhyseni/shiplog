@@ -5,6 +5,32 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.4.0
+
+From the first update of a real Work Log to template 12. No change to the
+script or the page template.
+
+- A page update downloads the whole page with Claude's artifact tool and
+  copies the file into the plugin's data folder unchanged, with a one-line
+  Node.js command, so that no line is retyped. Claude deletes the download
+  at once. Copying the data block by hand is left for when the tool cannot
+  download.
+- `/shiplog:standup` downloads the page in the same way. In Claude Code, the
+  downloaded page is not read into the conversation: only the page's
+  settings are, so a standup for one project no longer brings every
+  project's entries into it.
+- The rebuilt page is published from a folder of the run in Claude's
+  scratchpad, which is deleted after, also when publishing fails. The
+  artifact tool did not send a file from the plugin's data folder. The page
+  is never retyped into the tool.
+- Before a page update, Claude names the line it asks you to read out: the
+  one beside the title "Work Log" (below it on a phone) that begins with the
+  number of entries.
+- PRIVACY.md says that a whole copy of the page lies in the data folder
+  during an update or a standup, and for a moment in Claude's scratch folder.
+  The README's limits say that each rebuild of the page reads the whole page,
+  about 80 KB, into the conversation.
+
 ## 1.3.0
 
 - Page template 12. `/shiplog:today` offers the update on your next post.
