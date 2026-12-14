@@ -1,9 +1,38 @@
 # Changelog
 
 Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
-`v<version>` in git. `claude plugin update` installs a new release only when
-that version changes, so you can read what changed here, and in the code
+`v<version>` in git. For a marketplace hosted in git, as this one is,
+`claude plugin update` installs a new release only when that version changes,
+so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
+
+## 1.5.1
+
+Fixed, from a review of 1.5.0.
+
+- The address the artifact tool gives, `https://claude.ai/artifact/<id>`, is
+  accepted and kept in that form. 1.5.0 took only the form with `/code/`,
+  read a saved address of the other form as damaged settings, and then could
+  not post, run a standup or save a setting.
+- One saved setting that cannot be used no longer voids the others. It is
+  reported, kept in the file as it is, and replaced by saving that setting
+  again. A command stops only when it needs that setting.
+- A standup covers approved work that is still queued and newer than the
+  page's last day. It was left out.
+- The page read back after publishing can be copied over this run's earlier
+  copy. A repeated publish request, and a second snapshot of other data in
+  one run, stop with a plain reason, not a raw `EEXIST`.
+- A lock left by a run that has ended is taken over after a second, not
+  after 30 seconds. A lock of a process this account may not check says to remove
+  `.lock`.
+- Two commands in one call, such as `--queue-clear --format-pending`, are
+  refused. The second one was left out in silence.
+- Redaction hides a bare AWS secret key that holds `/`, and Slack `xapp-`
+  and `xoxe-` tokens.
+- The skills pre-approve the plugin's own script with `allowed-tools`, so
+  that its commands do not ask each time. This covers every command of the
+  script, those that clear the queue or notes included. Publishing still asks.
+- The icon is at the plugin's root, not in `.claude-plugin/`.
 
 ## 1.5.0
 
