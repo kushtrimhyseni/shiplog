@@ -113,10 +113,13 @@ end of the day.
   does not answer, the command says that the watch is not on.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
-- Each session starts and stops its own watch. If two windows watch the
-  same checkout, the first to report a change gets the notification. Shiplog
-  suppresses reports of the same tip for 12 seconds. Monitor messages and
-  their replies are excluded from work summaries and session time.
+- The watch belongs to the checkout, not to one session, so a stop still
+  reaches it after `/clear`. A stop in one window stops it in every window on
+  that checkout, and a start wakes the idle monitor of another window. If two
+  windows watch the same checkout, the first to report a change gets the
+  notification. Shiplog suppresses reports of the same tip for 12 seconds.
+  Monitor messages and their replies are excluded from work summaries and
+  session time.
 
 ## What counts as finished
 

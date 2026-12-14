@@ -169,11 +169,11 @@ agreement with Anthropic, not by this policy.
   a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
-  For each session and checkout you watch, Shiplog uses a hash of the
-  checkout path and Claude Code session ID to name a switch file. The file
-  holds a random request ID, the on/off setting and its acknowledgement.
-  A stop removes it. Closing a session without stopping can leave this file
-  until uninstall. Each reported change saves the checkout path, the previous
+  For each checkout you watch, Shiplog uses a hash of the checkout path to
+  name a switch file. The file holds a random request ID, the on/off setting
+  and its acknowledgement. A stop removes it. Closing a session without
+  stopping leaves this file until the next stop for that checkout, or until
+  uninstall. Each reported change saves the checkout path, the previous
   and current commit IDs and the time. A separate file per checkout stores
   the latest reported commit ID and time to avoid duplicate alerts across
   windows. These files contain no commit messages. The cleanup sweep removes

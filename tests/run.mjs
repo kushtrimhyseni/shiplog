@@ -3050,10 +3050,7 @@ try {
       const control = fs.readdirSync(wd).filter((f) => /^watch-[0-9a-f]{12}\.json$/.test(f));
       assert.equal(control.length, 0);
     });
-    ok('a missing session ID cannot silently create a checkout-wide watch', () => {
-      assert.throws(() => node(['--data-dir', wd, '--watch', 'start'], { cwd: repo, env: { ...env, CLAUDE_CODE_SESSION_ID: '' } }), /session ID/);
-    });
-    // Both starts reach the same session before its monitor starts polling.
+    // Both starts reach the same checkout before a monitor starts polling.
     const first = spawn(process.execPath, [script, '--data-dir', wd, '--watch', 'start'], { cwd: repo, env });
     let error = '';
     first.stderr.on('data', d => { error += d; });
@@ -3134,8 +3131,10 @@ try {
         assert.match(refused(['--watch-event', '0'.repeat(12)]), /does not exist/);
         assert.match(refused(['--watch-event', '../config']), /--watch-event takes the event id/);
       });
-      const stopped = watch('--watch', 'stop');
-      ok('stop turns the watch off, and the running monitor confirms that it saw the stop', () => assert.deepEqual([stopped.watching, stopped.monitor, stopped.checkout], [false, true, 'watched']));
+      // /clear gives the commands of a session a new session ID, and the monitor it started keeps the old one.
+      const cleared = { ...env, CLAUDE_CODE_SESSION_ID: 'window-a-after-clear' };
+      const stopped = JSON.parse(node(['--data-dir', wd, '--watch', 'stop'], { cwd: repo, env: cleared }));
+      ok('stop turns the watch off, and the running monitor confirms that it saw the stop, after /clear too', () => assert.deepEqual([stopped.watching, stopped.monitor, stopped.checkout], [false, true, 'watched']));
       ok('the monitor printed one line for the burst', () => assert.equal(printed.trim().split('\n').length, 1));
       // The same monitor again: Claude Code does not start a second one in a session, so a stop must not end it.
       commit(repo, 'PINEAPPLE made while the watch was off');
@@ -3160,20 +3159,20 @@ try {
       peer.stdout.on('data', d => { peerOutput += d; });
       try {
         assert.equal(watchB('start').watching, true);
-        assert.equal(switches().length, 2);
+        ok('two windows on one checkout share one switch', () => assert.equal(switches().length, 1));
+        // Both monitors take the new start before the commit, so both see the commit.
+        await new Promise(r => setTimeout(r, WATCH.tickMs * 1.5));
         commit(repo, 'shared event');
         const lines = () => (printed + peerOutput).split('\n').filter(Boolean).length;
         for (const end = Date.now() + 30000; lines() < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
         await new Promise(r => setTimeout(r, WATCH.tickMs * 2));
         ok('two windows observing the same commit announce it only once', () => assert.equal(lines(), 3));
         assert.equal(watchB('stop').monitor, true);
-        assert.equal(switches().length, 1);
-        const peerBefore = peerOutput;
-        commit(repo, 'window A remains active');
-        for (const end = Date.now() + 30000; lines() < 4 && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
-        ok('stopping window B leaves A running and B silent', () => {
-          assert.equal(lines(), 4);
-          assert.equal(peerOutput, peerBefore);
+        commit(repo, 'made after the stop');
+        await new Promise(r => setTimeout(r, WATCH.quietMs + WATCH.tickMs * 2));
+        ok('a stop in one window ends the watch of the checkout: the switch is gone and neither monitor reports', () => {
+          assert.equal(switches().length, 0);
+          assert.equal(lines(), 3);
         });
       } finally {
         peer.kill();

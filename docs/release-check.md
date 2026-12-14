@@ -38,6 +38,7 @@ one window and confirm the monitor answers. Make two quick commits from a
 terminal and check for one alert after 6–8 seconds of quiet. Check that no
 commit text appears and nothing is queued or posted. Repeat while Claude is
 busy and after a plugin reload. Start the second watch and verify only one
-window announces a shared change. Stop that window and verify the other still
-works. Restart, stop both and verify later commits produce no alert. Check
+window announces a shared change. Stop in one window and verify that neither
+announces a later commit. Start again, run `/clear`, stop, and verify that the
+monitor confirms the stop and later commits produce no alert. Check
 that `today` and `standup` exclude the alerts and replies from work and time.

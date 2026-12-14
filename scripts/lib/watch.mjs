@@ -18,13 +18,13 @@ const inQuotes = (p) => p.split(path.sep).join('/').replace(/["\\$`]/g, '\\$&');
 
 const key = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 12);
 
-// Claude Code sets the same ID in the plugin monitor and its session's Bash tool.
-// Never let a missing ID turn into one shared switch for every window.
+// One switch for a checkout, whatever session asks. /clear gives a session's commands a new session ID, and the
+// monitor that session started keeps the old one, so a switch named by session could not be reached again.
+// shortcut: a stop in one window stops the watch of this checkout in every window, and a start wakes them all; name
+// the switch by session when Claude Code gives a monitor and its session one ID that lasts.
 function filesOf(dataDir, root) {
-  const session = process.env.CLAUDE_CODE_SESSION_ID;
-  if (!session?.trim()) fail('Watch needs a Claude Code session ID. /shiplog:today works as before.');
   return {
-    control: path.join(dataDir, 'watch-' + key(root, session) + '.json'),
+    control: path.join(dataDir, 'watch-' + key(root) + '.json'),
     last: path.join(dataDir, 'watch-last-' + key(root) + '.json'),
   };
 }
