@@ -27,9 +27,10 @@ answer. If it fails, show its message and stop.
 
 - If `watching` is true, say in a few lines: shiplog watches `checkout`
   (`path`) for as long as this session is open; commits made before now are
-  ignored; a few seconds after new commits it tells this session; in this
-  version it only reports them, and `/shiplog:today` still does the review at
-  the end of the day; `/shiplog:watch stop` ends the watch.
+  ignored; a few seconds after a commit it tells this session; this version
+  only reports that `HEAD` moved, so a branch switch, a pull or a reset is
+  reported too, and `/shiplog:today` still does the review at the end of the
+  day; `/shiplog:watch stop` ends the watch.
 - If `monitor` is false, the watch is not on. Say so, and say what it needs:
   an interactive Claude Code session of a version that runs plugin monitors,
   started in a folder of this checkout. Say that `/shiplog:today` works as
@@ -45,7 +46,7 @@ Say that the watch of `checkout` is off. When `monitor` is true, the running
 monitor took the stop: it reads nothing of the checkout until the watch is
 started again. When it is not, no monitor was watching this checkout.
 
-## When the watch reports new commits
+## When the watch reports
 
 Later in this session the monitor can print a line that begins with
 `shiplog watch:` and ends with a command and an event id. Run that command

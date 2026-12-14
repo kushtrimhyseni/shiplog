@@ -3059,6 +3059,9 @@ try {
         const shown = watch('--watch-event', id);
         assert.deepEqual([shown.event, shown.checkout], [id, 'watched']);
         assert.match(shown.next, /nothing is drafted or posted/);
+        // This version cannot tell a commit from a branch switch, and says so rather than calling every move a commit.
+        assert.match(line, /^shiplog watch: HEAD of this checkout moved\./);
+        assert.match(shown.next, /a commit, or a branch switch, a pull or a reset, which this version does not tell apart/);
         assert.ok(!/pineapple/i.test(JSON.stringify(shown)));
       });
       ok('an event that is not there, or an id that is not one, is refused', () => {
@@ -3067,7 +3070,21 @@ try {
       });
       const stopped = watch('--watch', 'stop');
       ok('stop turns the watch off, and the running monitor confirms that it saw the stop', () => assert.deepEqual([stopped.watching, stopped.monitor, stopped.checkout], [false, true, 'watched']));
-      ok('the monitor printed one line for the burst and had nothing to complain about', () => { assert.equal(printed.trim().split('\n').length, 1); assert.equal(complaints, ''); });
+      ok('the monitor printed one line for the burst', () => assert.equal(printed.trim().split('\n').length, 1));
+      // The same monitor again: Claude Code does not start a second one in a session, so a stop must not end it.
+      commit(repo, 'PINEAPPLE made while the watch was off');
+      const again = watch('--watch', 'start');
+      const restart = sh(repo, 'rev-parse', 'HEAD').trim();
+      commit(repo, 'PINEAPPLE made after the second start');
+      for (const end = Date.now() + 60000; printed.trim().split('\n').length < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+      ok('started again, the same monitor wakes and reports only what came after that start', () => {
+        assert.deepEqual([again.watching, again.monitor], [true, true]);
+        const second = /--watch-event ([0-9a-f]{12})$/.exec(printed.trim().split('\n')[1] || '');
+        assert.ok(second, 'printed: ' + printed);
+        const event = JSON.parse(fs.readFileSync(path.join(wd, 'watch-event-' + second[1] + '.json'), 'utf8'));
+        assert.deepEqual([event.from, event.to], [restart, sh(repo, 'rev-parse', 'HEAD').trim()]);
+      });
+      ok('the monitor had nothing to complain about', () => assert.equal(complaints, ''));
     } finally {
       monitor.kill();
       await closed;

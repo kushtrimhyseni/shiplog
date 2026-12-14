@@ -111,7 +111,7 @@ keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.
 
 The monitor of `/shiplog:watch` prints one line into the conversation when
-there are new commits: fixed words, a command and an event id. The command's
+`HEAD` has moved: fixed words, a command and an event id. The command's
 answer adds the name of the checkout. Neither holds a commit id, a commit
 message or a diff.
 
@@ -172,8 +172,8 @@ agreement with Anthropic, not by this policy.
   For each checkout you watch with `/shiplog:watch` there are two small
   files: one that says whether the watch is on, one with the id of the
   last start or stop the monitor took. They stay until
-  you uninstall the plugin. For each time the monitor reports new commits
-  there is a file with the checkout's folder, the ids of the commits `HEAD`
+  you uninstall the plugin. For each time the monitor reports that `HEAD`
+  moved there is a file with the checkout's folder, the ids of the commits `HEAD`
   named before and after, and the time. It holds no commit message, and a
   command that runs a day or more later deletes it.
 - **In your claude.ai account:** the entries you approve are published to a

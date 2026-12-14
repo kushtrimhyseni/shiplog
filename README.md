@@ -103,15 +103,19 @@ commit came from Claude, a terminal or an editor. Commits made before you
 start it are ignored. Commits and amends made in quick succession are
 reported once, six seconds after the last of them.
 
-This version only reports that there are new commits. It drafts nothing and
-posts nothing: `/shiplog:today` is still the review at the end of the day.
+This version only reports that `HEAD` moved. It does not tell a commit from a
+branch switch, a pull, a rebase or a reset, so those are reported too. It
+drafts nothing and posts nothing: `/shiplog:today` is still the review at the
+end of the day.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
   runs plugin monitors, started in a folder of the checkout. When the monitor
   does not answer, the command says that the watch is not on.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
-- Two sessions that watch the same checkout each report the same commits.
+- The watch belongs to the checkout, not to one session. Two sessions that
+  watch the same checkout each report the same commits, a start in one wakes
+  the idle monitor of the other, and a stop in one stops both.
 
 ## What counts as finished
 

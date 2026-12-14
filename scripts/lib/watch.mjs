@@ -37,6 +37,8 @@ function readControl(file) {
  * a watch that is off reads nothing of the checkout. The first look after a start takes HEAD as it is, so
  * earlier history is never reported. A change is reported once HEAD has stayed the same for the quiet time, as
  * the two ends of what is new. Returns the next state and, at most, one event.
+ * shortcut: every move of HEAD is reported, a branch switch, a pull and a reset too; read the HEAD reflog between
+ * the two ends and keep own commits only when the watch reviews what it reports.
  */
 export function step(state, control, now, read) {
   if (!control || !control.active) return { state: null };
@@ -71,7 +73,7 @@ export function monitor(dataDir, cwd, script, print) {
       if (next.event) {
         const id = newRunId();
         writePrivate(path.join(dataDir, `watch-event-${id}.json`), JSON.stringify({ root, ...next.event, at: new Date().toISOString() }) + '\n', true);
-        print(`shiplog watch: new commits in this checkout. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
+        print(`shiplog watch: HEAD of this checkout moved. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
       }
       said = null;
     } catch (e) {
@@ -102,7 +104,7 @@ export function setWatch(dataDir, cwd, on) {
 /**
  * What Claude is told about one event of the monitor. The words are fixed and the checkout's name stays in a
  * field of its own: a name is the repository's text, not an instruction.
- * shortcut: says only that there are new commits, replace with the review of one task when the watch drafts.
+ * shortcut: says only that HEAD moved, replace with the review of one task when the watch drafts.
  */
 export function watchEvent(dataDir, id) {
   if (!WORK.id.test(String(id))) fail('--watch-event takes the event id that the watch printed. Nothing was read.');
@@ -113,6 +115,6 @@ export function watchEvent(dataDir, id) {
   return {
     event: id,
     checkout: rootName(event.root),
-    next: 'Tell the user in one line that shiplog saw new local commits in the checkout named in `checkout`. In this version of the watch nothing is drafted or posted: /shiplog:today picks the work up at the end of the day. Do not read the repository for this.',
+    next: 'Tell the user in one line that shiplog saw HEAD move in the checkout named in `checkout`: a commit, or a branch switch, a pull or a reset, which this version does not tell apart. In this version of the watch nothing is drafted or posted: /shiplog:today picks the work up at the end of the day. Do not read the repository for this.',
   };
 }
