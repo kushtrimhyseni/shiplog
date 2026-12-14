@@ -3032,7 +3032,9 @@ try {
       const started = watch('--watch', 'start');
       ok('with the monitor running, the watch is on and names the checkout', () => {
         assert.deepEqual([started.watching, started.monitor, started.checkout], [true, true, 'watched']);
-        assert.equal(fs.realpathSync(started.path), fs.realpathSync(repo));
+        // The same folder on disk: git spells it in full, where Windows can hand the test a short name (RUNNER~1).
+        const there = (dir) => { const st = fs.statSync(dir, { bigint: true }); return [st.dev, st.ino]; };
+        assert.deepEqual(there(started.path), there(repo));
       });
       const before = sh(repo, 'rev-parse', 'HEAD').trim();
       commit(repo, 'PINEAPPLE fix the checkout timeout');
