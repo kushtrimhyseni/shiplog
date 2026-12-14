@@ -1,10 +1,9 @@
 // shiplog digest: Notes taken during the day (notes.jsonl).
-import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REDACT_INPUT_CHARS, fail, ymd, hm, TEXT_FIELDS, tidy, wholeChars, capList } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { readPrivate, replacePrivate, withLock, appendPrivate, removePrivate, workFileId, dataFile } from './data-folder.mjs';
+import { readChecked, readPrivate, replacePrivate, withLock, appendPrivate, removePrivate, workFileId, dataFile } from './data-folder.mjs';
 import { redact, settle } from './redact.mjs';
 import { setAsideDamaged } from './queue.mjs';
 import { repoRoot, rootName } from './git.mjs';
@@ -72,11 +71,11 @@ export function addNote(dataDir, file, useGit) {
   const real = dataFile(dataDir, file, '--add-note');
   workFileId(real, 'note-draft', '--add-note');
   let raw;
-  try { raw = fs.readFileSync(real, 'utf8').slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
+  try { raw = readChecked(real).slice(0, REDACT_INPUT_CHARS); } catch (e) { fail(`Could not read the note: ${e.message}`); }
   // Joined into one line before it is redacted, as it is when it is read back: the id given here is the id listed.
   const text = settle(raw, NOTE.chars);
   // A note that is refused is not left behind in its draft either: the draft holds the text before redaction.
-  const refuse = (message) => { try { fs.rmSync(real); } catch { /* already gone */ } fail(message); };
+  const refuse = (message) => { removePrivate(real); fail(message); };
   if (!text) refuse('The note is empty. Nothing was saved.');
   const now = new Date();
   const date = ymd(now);
@@ -97,8 +96,8 @@ export function addNote(dataDir, file, useGit) {
     appendPrivate(notesFile(dataDir), (endsMidLine(notesFile(dataDir)) ? '\n' : '') + JSON.stringify(note) + '\n');
     return count;
   });
-  try { fs.rmSync(real); } catch { /* the note is saved either way */ }
   const out = { ok: true, id: noteId(note), ...note, notesThatDay: today + 1 };
+  try { removePrivate(real); } catch (e) { out.cleanupWarning = 'Note saved. ' + e.message; }
   if (tidy(redact(tidy(raw))).length > NOTE.chars) out.shortened = true;
   // Redaction also catches ordinary words now and then ("password: everyone was locked out"). The person is
   // told, so that a note that lost its meaning can be written again in other words.
@@ -108,15 +107,8 @@ export function addNote(dataDir, file, useGit) {
 
 /** Whether a file ends without a line break. False when it is empty or missing. */
 function endsMidLine(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, 'r');
-    const size = fs.fstatSync(fd).size;
-    if (!size) return false;
-    const last = Buffer.alloc(1);
-    fs.readSync(fd, last, 0, 1, size - 1);
-    return last[0] !== 0x0a;
-  } catch { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
+  const text = readPrivate(file);
+  return !!text && !text.endsWith('\n');
 }
 
 /**

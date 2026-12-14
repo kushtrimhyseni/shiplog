@@ -7,7 +7,7 @@ import { projectName } from './shared.mjs';
 
 /* ---------------------------------------------------------------- git */
 
-export const gitState = { missing: false, timeouts: 0, reflogCut: false, redirected: [] };
+export const gitState = { missing: false, deadline: Infinity, failures: 0, timeouts: 0, reflogCut: false, redirected: [] };
 // Settings a repository's own config could use to run a program during a read-only command are switched off.
 // log.mailmap is off because a repository can point it at a file that never ends. safe.bareRepository stops git
 // from adopting a folder that merely looks like a repository inside a checkout, config and all.
@@ -28,15 +28,20 @@ const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 
 for (const name of GIT_NEEDS) if (process.env[name] !== undefined) GIT_ENV[name] = process.env[name];
 
 export function git(cwd, args) {
-  if (gitState.missing) return null;
+  const remaining = gitState.deadline - Date.now();
+  if (gitState.missing || remaining <= 0) return null;
   try {
     return execFileSync('git', [...GIT_SAFE, '-C', cwd, ...args], {
-      encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024, cwd: SCRIPT_DIR
+      encoding: 'utf8', timeout: Math.min(8000, remaining), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024, cwd: SCRIPT_DIR
     }).trimEnd();   // not a pattern: output can hold a very long run of spaces
   } catch (e) {
     if (e && e.code === 'ENOENT') gitState.missing = true;
     else if (e && (e.killed || e.code === 'ETIMEDOUT')) gitState.timeouts++;
-    return null;   // a non-zero exit is an ordinary "no" answer
+    // A missing setting/ref or a negative ancestor check has a documented negative exit.
+    const negative = e.status === 1 && ['merge-base', 'config', 'rev-parse', 'symbolic-ref'].includes(args[0]);
+    const outside = e.status === 128 && args[1] === '--show-toplevel';
+    if (!negative && !outside) gitState.failures++;
+    return null;
   }
 }
 export const gitOk = (cwd, args) => git(cwd, args) !== null;
@@ -97,7 +102,7 @@ export function remoteName(root) {
   if (url) {
     const tail = url.replace(/[?#].*$/, '').split(/[/:\\]/).filter(Boolean).pop() || '';
     const bare = tail.endsWith('.git') ? tail.slice(0, -4) : tail;
-    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(bare)) name = projectName(bare);
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(bare)) name = projectName(bare);
   }
   remoteNames.set(root, name);
   return name;

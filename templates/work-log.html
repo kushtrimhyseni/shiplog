@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="12">
+<meta name="worklog-template" content="13">
 <title>Work Log</title>
 <style>
 /* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
@@ -304,7 +304,10 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
 #
 # Lines must be page-safe: write the less-than, greater-than and ampersand
 # characters as \u003c, \u003e and \u0026. The shiplog plugin prints such
-# lines with: node scripts/digest.mjs --format-entries FILE
+# lines from the plugin directory using a private data directory and run ID:
+# node scripts/digest.mjs --data-dir "$DATA" --format-entries "$DATA/approved-$RUN.json"
+# Unticketed rows can carry entryId (run ID plus a dash and row number).
+# Corrections keep that ID and the exact repository name.
 #
 # Fields: date (YYYY-MM-DD, the day the work was finished), ticket ("" when
 # there is none), repo (the repository's name on GitHub or GitLab, or its
@@ -333,6 +336,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       <button type="button" data-v="365">12 months</button>
       <button type="button" data-v="all">All time</button>
     </div>
+    <span id="scope-note" role="alert" hidden>Projects changed. Select a project again before copying.</span>
     <select class="field" id="f-project" aria-label="Project"></select>
     <select class="field" id="f-type" aria-label="Type"></select>
     <div class="seg" role="group" aria-label="Measure" id="f-metric" hidden>
@@ -495,6 +499,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     var base = str(r.repo) || letters || 'No project';
     return {
       date: d, key: keyOf(d), ticket: ticket,
+      entryId: /^[a-f0-9]{12}-[1-9]\d{0,5}$/.test(str(r.entryId)) ? str(r.entryId) : '',
       repo: str(r.repo),
       base: base, project: base,
       title: str(r.title), type: TYPES.indexOf(type) >= 0 ? type : 'other',
@@ -549,9 +554,8 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     catch (err) { PROBLEMS.push('Line ' + row.line + ' was skipped: one of its fields is not text or a number.'); return; }
     if (!e) { PROBLEMS.push('Line ' + row.line + ' was skipped: its date "' + str(row.data.date).slice(0, 20) + '" is not a real date.'); return; }
     if (e.date > HORIZON) { future.push((e.ticket || e.title || 'an entry').slice(0, 40) + ' (' + e.key + ')'); return; }
-    /* Same day and ticket is the same work, and the later line wins. An issue number such as #12 also has to be in
-       the same repository, and an entry with no ticket has to have the same title. */
-    var k = e.key + '|' + (e.ticket ? 't:' + e.ticket.toUpperCase() + (e.ticket.charAt(0) === '#' ? '@' + e.repo.toLowerCase() : '') : 'n:' + e.title.toLowerCase());
+    /* Same identity as scripts/lib/entries.mjs, including legacy rows without IDs. */
+    var k = e.key + '|' + JSON.stringify(e.ticket ? ['ticket', e.ticket.toUpperCase(), e.ticket.charAt(0) === '#' ? e.repo : ''] : e.entryId ? ['id', e.repo, e.entryId] : ['title', e.repo, e.title.toLowerCase()]);
     if (!(k in byKey)) order.push(k);
     byKey[k] = e;
   });
@@ -582,7 +586,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     return { start: addDays(END, -(n - 1)), end: END, days: n };
   }
   function matches(e) {
-    if (state.project && e.project !== state.project) return false;
+    if (state.scopeChanged || (state.project && e.project !== state.project)) return false;
     if (state.type && e.type !== state.type) return false;
     if (state.q) {
       var hay = (e.ticket + ' ' + e.repo + ' ' + e.title + ' ' + e.problem + ' ' + e.fix + ' ' + e.why).toLowerCase();
@@ -627,6 +631,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
   }
   /* The copy holds what the filters show, so a copy made for one project carries only that project's entries. */
   function copyBody() {
+    if (state.scopeChanged) return '';
     var text = asText(slice(bounds(state.range))) || 'No entries in this range.';
     if (state.project) text = state.project + '\n\n' + text;
     return text;
@@ -661,7 +666,23 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     return out;
   }
   function upper(k) { return k.toUpperCase(); }
-  function lower(k) { return k.toLowerCase(); }
+  // Older settings used lower-case keys. Resolve a legacy spelling only
+  // if exactly one repository matches it and no other key conflicts.
+  function issueLinks(raw) {
+    var links = cleanMap(raw, LIMIT.repos, function (k) { return k; }, linkTemplate);
+    var names = Object.create(null);
+    ALL.forEach(function (e) {
+      if (!e.repo) return;
+      var k = e.repo.toLowerCase();
+      if (!own(names, k)) names[k] = e.repo;
+      else if (names[k] !== e.repo) names[k] = null;
+    });
+    Object.keys(links).forEach(function (key) {
+      var name = names[key.toLowerCase()];
+      if (name && !own(links, name)) { links[name] = links[key]; delete links[key]; }
+    });
+    return links;
+  }
   function cleanSettings(raw) {
     var s = isMap(raw) ? raw : {};
     var links = isMap(s.links) ? s.links : {};
@@ -671,19 +692,29 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       /* By the letters of a ticket id: ACME for ACME-7244. */
       links: cleanMap(prefixes, LIMIT.prefixes, upper, linkTemplate),
       /* An issue number such as #12 means a different issue in each repository, so it is linked by repository. */
-      issues: cleanMap(links['#'], LIMIT.repos, lower, linkTemplate),
+      issues: issueLinks(links['#']),
       /* Project name, as the entry is filed, to the name it is shown under. */
       aliases: cleanMap(s.aliases, LIMIT.aliases, function (k) { return k; }, function (v) { return shortText(v, LIMIT.name); }),
       locale: LOCALES.indexOf(s.locale) >= 0 ? s.locale : ''
     };
   }
   /* Take new settings: show each entry under its project's shown name, and give the projects their markers
-     again in that light. A filter on a project name that no longer exists is let go. */
+     again in that light. Keep the selected rows together or ask the viewer to choose again. */
   function applySettings(raw) {
+    var selected = state.project ? ALL.filter(function (e) { return e.project === state.project; }) : [];
     SETTINGS = cleanSettings(raw);
     ALL.forEach(function (e) { e.project = own(SETTINGS.aliases, e.base) ? SETTINGS.aliases[e.base] : e.base; });
     markProjects();
-    if (state.project && !ALL.some(function (e) { return e.project === state.project; })) state.project = '';
+    if (state.project) {
+      var name = selected.length && selected[0].project;
+      if (name && selected.every(function (e) { return e.project === name; }) &&
+          ALL.filter(function (e) { return e.project === name; }).length === selected.length) {
+        state.project = name;
+      } else {
+        state.project = '';
+        state.scopeChanged = true;
+      }
+    }
     return SETTINGS;
   }
   /* The tracker address of an entry's ticket, or '' when no link is set for it. */
@@ -692,7 +723,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     var t = '', id = e.ticket;
     var issue = /^#(\d+)$/.exec(id);
     if (issue) {
-      if (e.repo && own(SETTINGS.issues, e.repo.toLowerCase())) t = SETTINGS.issues[e.repo.toLowerCase()];
+      if (e.repo && own(SETTINGS.issues, e.repo)) t = SETTINGS.issues[e.repo];
       id = issue[1];
     } else {
       var letters = ticketLetters(id);
@@ -722,7 +753,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       var repo = cell(r[0]), u = cell(r[1]);
       if (!repo || !u) return;
       if (!linkTemplate(u)) errors.push('Issue link for ' + repo + ': ' + LINK_RULE);
-      else { issues[repo.toLowerCase()] = u; nIssues++; }
+      else { issues[repo] = u; nIssues++; }
     });
     (f.aliases || []).forEach(function (r) {
       var base = cell(r[0]), name = cell(r[1]);
@@ -1318,6 +1349,9 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     Array.prototype.forEach.call($('f-range').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.range)); });
     Array.prototype.forEach.call($('f-metric').children, function (bn) { bn.setAttribute('aria-pressed', String(bn.dataset.v === state.metric)); });
     $('f-project').value = state.project;
+    if (state.scopeChanged) $('f-project').selectedIndex = -1;
+    $('copy').disabled = !!state.scopeChanged;
+    $('scope-note').hidden = !state.scopeChanged;
     $('f-type').value = state.type;
     $('details').setAttribute('aria-pressed', String(state.details));
   }
@@ -1327,7 +1361,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     $('f-metric').hidden = !HAS_HOURS;
     $('f-range').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.range = bn.dataset.v; state.shown = 40; saveView(); syncControls(); render(); });
     $('f-metric').addEventListener('click', function (ev) { var bn = ev.target.closest('button'); if (!bn) return; state.metric = bn.dataset.v; saveView(); syncControls(); render(); });
-    $('f-project').addEventListener('change', function () { state.project = this.value; state.shown = 40; render(); });
+    $('f-project').addEventListener('change', function () { state.scopeChanged = false; state.project = this.value; state.shown = 40; syncControls(); render(); });
     $('f-type').addEventListener('change', function () { state.type = this.value; state.shown = 40; render(); });
     $('f-q').addEventListener('input', function () { setQuery(this.value.trim()); syncControls(); render(); });
     /* One switch for every entry's detail. It forgets what was opened or closed one by one. */
@@ -1376,14 +1410,14 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
       }, function (err) {
         done();
         /* The listener is dead, so what the page holds is no longer kept up to date: the panel is no longer offered. */
-        DB = null;
+        DB = null; confirmed = false; takeSettings(null);
         $('open-settings').hidden = true;
         if (!$('settings').hidden) { $('settings').hidden = true; $('open-settings').setAttribute('aria-expanded', 'false'); }
         /* Access withdrawn while open: the surrounding app says why. Anything else: say the settings are not in use. */
         if (!err || err.code !== 'revoked') settingsNote('Saved settings could not be read, so the page shows its defaults.');
       });
     }, function () {
-      done();
+      done(); takeSettings(null);
       settingsNote('Saved settings could not be read, so the page shows its defaults.');
     });
   }
@@ -1391,7 +1425,8 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
   function copyText() {
     var btn = $('copy'), out = $('copy-out');
     var text = copyBody();
-    function fallback() { out.value = text; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Select and copy below'; }
+    if (!text) return;
+    function fallback() { if (text !== copyBody()) return; out.value = text; out.hidden = false; out.focus(); out.select(); btn.textContent = 'Select and copy below'; }
     try {
       navigator.clipboard.writeText(text).then(function () {
         out.hidden = true; btn.textContent = 'Copied';
@@ -1504,11 +1539,11 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     if (!$('s-links').children.length) addLinkRow('', '');
     /* Every repository with issue numbers in the log, and any other that has a link saved. */
     var repos = [], seen = Object.create(null);
-    function addRepo(r) { if (r && !seen[r.toLowerCase()]) { seen[r.toLowerCase()] = true; repos.push(r); } }
+    function addRepo(r) { if (r && !seen[r]) { seen[r] = true; repos.push(r); } }
     ALL.forEach(function (e) { if (/^#\d+$/.test(e.ticket)) addRepo(e.repo); });
     Object.keys(SETTINGS.issues).forEach(addRepo);
     repos.sort().forEach(function (r) {
-      var v = own(SETTINGS.issues, r.toLowerCase()) ? SETTINGS.issues[r.toLowerCase()] : '';
+      var v = own(SETTINGS.issues, r) ? SETTINGS.issues[r] : '';
       namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
     });
     $('s-issues-set').hidden = !repos.length;

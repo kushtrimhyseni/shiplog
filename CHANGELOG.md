@@ -5,6 +5,14 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.5.0 (unreleased)
+
+- Template 13 keeps project identities separate and preserves clipboard scope when settings change.
+- Review the formatted entries, destination and sharing before posting. Verify the entire downloaded page after upgrades.
+- Page through queued work and standups, reconcile corrections, and check recent branch activity.
+- Validate settings, transfers and private files. Report cleanup and Git failures.
+- Test the installed plugin and browser interactions alongside the digest.
+
 ## 1.4.0
 
 From the first update of a real Work Log to template 12. No change to the

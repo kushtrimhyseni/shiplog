@@ -35,16 +35,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OUTSIDE, ROOTS, fail, tidy, cut, clip } from './lib/shared.mjs';
+import { checkPost } from './lib/review.mjs';
+import { transfer } from './lib/transfer.mjs';
+import { snapshot, continuation } from './lib/snapshots.mjs';
+import { OUTPUT_BUDGET, OUTSIDE, ROOTS, fail, tidy, cut, clip } from './lib/shared.mjs';
 import { realDate, resolveDay } from './lib/dates.mjs';
-import { ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
-import { parseDays, configState, loadConfig, checkPattern, saveSetting } from './lib/config.mjs';
+import { readChecked, ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
+import { parseDays, configState, loadConfig, checkPattern, saveSettings, refuseDamagedConfig } from './lib/config.mjs';
 import { pageLine, readEntriesFile } from './lib/entries.mjs';
 import { TEMPLATE_VERSION, rebuildPage, samePage } from './lib/page.mjs';
 import { cleanAliases, standupFrom } from './lib/standup.mjs';
 import { settingsRule } from './lib/settings-rule.mjs';
 import { readPending, dropQueued, clearQueue, queueEntries } from './lib/queue.mjs';
-import { gitState, git, rootCache, repoRoot, rootName } from './lib/git.mjs';
+import { gitState, rootCache, repoRoot, rootName } from './lib/git.mjs';
 import { readNotes, dayNotes, notesOtherDays, addNote, clearNotes } from './lib/notes.mjs';
 import { listSessionFiles, configuredRepos, recentFolders, scanFile } from './lib/sessions.mjs';
 import { REFLOG_LINES, commitsOutsideSessions } from './lib/commits.mjs';
@@ -55,7 +58,7 @@ export { cleanEntry, entryKey, pageLine, redactEntry } from './lib/entries.mjs';
 export { rebuildPage } from './lib/page.mjs';
 export { projectOf, cleanAliases, standupFrom } from './lib/standup.mjs';
 export { settingsRule } from './lib/settings-rule.mjs';
-export { ticketInfo, ticketFrom } from './lib/tickets.mjs';
+export { ticketInfo } from './lib/tickets.mjs';
 export { safeBranch } from './lib/git.mjs';
 export { fitToBudget } from './lib/build.mjs';
 
@@ -75,6 +78,13 @@ function parseArgs(argv) {
     else if (a === '--pattern') out.pattern = next();
     else if (a === '--no-git') out.git = false;
     else if (a === '--inspect') out.inspect = true;
+    else if (a === '--snapshot') out.snapshot = next();
+    else if (a === '--next-page') out.nextPage = next();
+    else if (a === '--check-post') out.checkPost = next();
+    else if (a === '--transfer') out.transfer = next();
+    else if (a === '--open-work') out.openWork = true;
+    else if (a === '--settings') out.settings = true;
+    else if (a === '--settings-file') out.settingsFile = next();
     else if (a === '--set') out.set.push(next());
     else if (a === '--format-entries') out.formatEntries = next();
     else if (a === '--queue-entries') out.queueEntries = next();
@@ -115,6 +125,13 @@ function printHelp() {
     '  --pattern REGEX                     ticket id pattern, overrides config',
     '  --no-git                            skip the git checks',
     '  --inspect                           print the field and tool names found, no text',
+    '  --snapshot RUN                     page a standup or --format-pending from one frozen copy',
+    '  --next-page RUN:OFFSET             continue the snapshot with its next cursor',
+    '  --check-post FILE                  compare observed-RUN.json to review-RUN.json and the saved URL',
+    '  --transfer FILE                    copy an artifact using transfer-RUN.json',
+    '  --open-work                        check current branch status for a standup',
+    '  --settings                         show the current settings',
+    '  --settings-file FILE               apply a JSON object from settings-RUN.json in one transaction',
     '  --set key=value                     save a config value and exit',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
     '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
@@ -146,7 +163,7 @@ function printHelp() {
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
     '',
-    'FILE holds a JSON array of entries: date, ticket, repo, title, type, problem, fix, why, hours.',
+    'FILE holds a JSON array of entries: date, ticket, repo, entryId (unticketed), title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
 }
@@ -158,6 +175,15 @@ async function main() {
   tightenDataFolder(args.dataDir);
   sweepWorkFiles(args.dataDir);
 
+  if (args.checkPost !== undefined) {
+    process.stdout.write(JSON.stringify(checkPost(args.dataDir, args.checkPost)) + '\n');
+    return;
+  }
+  if (args.transfer !== undefined || args.nextPage !== undefined) {
+    const result = args.transfer !== undefined ? transfer(args.dataDir, args.transfer) : continuation(args.dataDir, args.nextPage);
+    process.stdout.write(JSON.stringify(result) + '\n');
+    return;
+  }
   const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
   if (args.templateVersion) {
     const m = TEMPLATE_VERSION.exec(fs.readFileSync(templateFile, 'utf8'));
@@ -182,7 +208,7 @@ async function main() {
       posted = readEntriesFile(file, true);
     }
     let result;
-    try { result = rebuildPage(fs.readFileSync(from, 'utf8'), fs.readFileSync(templateFile, 'utf8'), posted); }
+    try { result = rebuildPage(readChecked(from), fs.readFileSync(templateFile, 'utf8'), posted); }
     catch (e) { fail(e.message); }
     writePrivate(to, result.html);
     process.stdout.write(JSON.stringify({ ok: true, out: args.out, linesIn: result.linesIn, entries: result.entries, shownEntries: result.shown, pageCheck: result.check, unreadableLines: result.unreadable, supersededLines: result.superseded, redactedLines: result.redacted, changedLines: result.changed, lineDetails: result.details, unreadableNotesKept: result.notes, fromVersion: result.from, toVersion: result.to, postedLines: result.posted }, null, 2) + '\n');
@@ -195,32 +221,42 @@ async function main() {
     const run = workFileId(read, 'page-old', '--same-page');
     const built = dataFile(args.dataDir, path.join(path.dirname(read), `page-new-${run}${WORK.kinds['page-new']}`), '--same-page');
     let result;
-    try { result = samePage(fs.readFileSync(built, 'utf8'), fs.readFileSync(read, 'utf8')); }
+    try { result = samePage(readChecked(built), readChecked(read)); }
     catch (e) { fail(e.message); }
     if (result.differs) fail(`The published page is not the page that was built. ${result.differs}`);
-    process.stdout.write(JSON.stringify({ ok: true, same: true, lines: result.lines }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, same: true, fullPage: result.fullPage, lines: result.lines }, null, 2) + '\n');
     return;
   }
   if (args.settingsRule) {
     const file = dataFile(args.dataDir, args.settingsRule, '--settings-rule');
     workFileId(file, 'declaration', '--settings-rule');
     let declaration;
-    try { declaration = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { fail(`${args.settingsRule} is not valid JSON. It must hold the page's declaration, copied unchanged.`); }
+    try { declaration = JSON.parse(readChecked(file)); } catch { fail(`${args.settingsRule} is not valid JSON. It must hold the page's declaration, copied unchanged.`); }
     process.stdout.write(JSON.stringify(settingsRule(declaration), null, 2) + '\n');
     return;
   }
   if (args.formatPending) {
     if (!args.dataDir) fail('--format-pending needs --data-dir');
     const queued = readPending(args.dataDir);
-    process.stdout.write(queued.map(pageLine).join('\n') + (queued.length ? '\n' : ''));
+    const lines = queued.map(pageLine);
+    if (args.snapshot !== undefined) {
+      process.stdout.write(JSON.stringify(snapshot(args.dataDir, args.snapshot, { lines, pendingCount: lines.length, unreadableQueueLines: queued.damaged.length || undefined })) + '\n');
+    } else {
+      const text = lines.join('\n');
+      if (text.length >= OUTPUT_BUDGET) fail('Use --snapshot RUN to read the complete queue in pages.');
+      process.stdout.write(text + (queued.length ? '\n' : ''));
+    }
     return;
   }
   if (args.formatEntries) {
     const file = dataFile(args.dataDir, args.formatEntries, '--format-entries');
     workFileId(file, 'approved', '--format-entries');
     const entries = readEntriesFile(file, true);
-    process.stdout.write(entries.map(pageLine).join('\n') + '\n');
+    const text = entries.map(pageLine).join('\n');
+    if (text.length >= OUTPUT_BUDGET) fail('Format fewer entries at once. Keep the remaining entries for another batch.');
+    process.stdout.write(text + '\n');
     // Said apart from the lines, which go onto the page as they are, and without the text that was hidden.
+    for (const r of entries.normalized) process.stderr.write(`shiplog: formatting changed entry ${r.entry} (${r.fields.join(', ')}). Confirm the printed version before posting.\n`);
     for (const r of entries.redacted) process.stderr.write(`shiplog: redaction changed entry ${r.entry} (${r.fields.join(', ')}). Show the user that line as printed and wait for a yes before posting it.\n`);
     return;
   }
@@ -229,15 +265,17 @@ async function main() {
     const today = resolveDay(args.date).label;
     if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
     const days = parseDays(loadConfig(args.dataDir).standupDays);
+    refuseDamagedConfig();
     const page = dataFile(args.dataDir, args.standup, '--standup');
     // The page, the settings and the project name are one run's files: a file of another run is refused.
     const run = workFileId(page, 'standup-page', '--standup');
+    if (args.snapshot !== undefined && args.snapshot !== run) fail('Standup and snapshot must have the same run ID');
     let aliases;
     if (args.aliases !== undefined) {
       const file = dataFile(args.dataDir, args.aliases, '--aliases');
       workFileId(file, 'standup-aliases', '--aliases', run);
       // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
-      try { aliases = cleanAliases(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
+      try { aliases = cleanAliases(JSON.parse(readChecked(file))); } catch { fail(`--aliases: ${file} is not valid JSON. It must hold the page's settings document.`); }
     }
     // The name keeps the spaces inside it: the page tells "Juniper  Web" from "Juniper Web", and each is asked for
     // by its own name. Only its ends are trimmed.
@@ -246,10 +284,10 @@ async function main() {
     if (args.projectFile !== undefined) {
       const file = dataFile(args.dataDir, args.projectFile, '--project-file');
       workFileId(file, 'standup-project', '--project-file', run);
-      project = fs.readFileSync(file, 'utf8').trim();
+      project = readChecked(file).trim();
       if (!project) fail('--project-file: the file holds no project name.');
     }
-    try { out = standupFrom(fs.readFileSync(page, 'utf8'), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir) }); }
+    try { out = standupFrom(readChecked(page), today, project, { since: args.since ?? null, days, aliases, queued: readPending(args.dataDir), paginate: !!args.snapshot }); }
     catch (e) { fail(e.message); }
     // The repositories of the project asked for, for the session and notes readings that follow in the same run.
     if (out.repos && !out.unknownProject) {
@@ -259,6 +297,10 @@ async function main() {
     }
     // The file holds the names as the page has them, for comparing. Printed, they are tidied like every other name.
     if (out.repos) out.repos = [...new Set(out.repos.map(tidy))];
+    if (args.snapshot && !out.ambiguousProject && !out.unknownProject) {
+      process.stdout.write(JSON.stringify(snapshot(args.dataDir, args.snapshot, out)) + '\n');
+      return;
+    }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
@@ -306,6 +348,24 @@ async function main() {
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
+  if (args.settings) {
+    const config = loadConfig(args.dataDir);
+    refuseDamagedConfig();
+    process.stdout.write(JSON.stringify(config) + '\n');
+    return;
+  }
+  if (args.settingsFile !== undefined) {
+    const file = dataFile(args.dataDir, args.settingsFile, '--settings-file');
+    workFileId(file, 'settings', '--settings-file');
+    let values;
+    try { values = JSON.parse(readChecked(file)); } catch { fail('Invalid settings JSON'); }
+    if (!values || typeof values !== 'object' || Array.isArray(values) || !Object.keys(values).length) fail('Expected a nonempty settings object');
+    for (const [k, v] of Object.entries(values)) {
+      const expected = k === 'recordSessionTime' ? 'boolean' : 'string';
+      if (!/^[a-zA-Z]+$/.test(k) || (v !== '' && typeof v !== expected)) fail('Invalid setting or value');
+      args.set.push(k + '=' + v);
+    }
+  }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
     // Both are read before anything is saved or cleared: one that cannot be read stops the run here, not after
@@ -319,7 +379,7 @@ async function main() {
       workFileId(file, 'approved', '--queue-entries');
       entries = readEntriesFile(file, true);
     }
-    for (const pair of args.set) cfg = saveSetting(args.dataDir, pair);
+    if (args.set.length) cfg = saveSettings(args.dataDir, args.set);
     let aside = 0, redacted = [];
     if (entries) {
       const r = queueEntries(args.dataDir, entries, args.queueClear); queued = r.count; aside = r.aside; redacted = entries.redacted;
@@ -327,6 +387,7 @@ async function main() {
     const out = { ok: true, config: cfg ?? before.config, pendingCount: queued ?? before.pending };
     // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
     if (redacted.length) out.redactedEntries = redacted;
+    if (entries?.normalized.length) out.normalizedEntries = entries.normalized;
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
@@ -341,12 +402,10 @@ async function main() {
   const warnings = [], perItem = [];
   // A standup for one project: read before anything else, so a file that cannot be read stops the run at once.
   const keep = args.reposFile !== undefined ? readRepos(args.dataDir, args.reposFile) : null;
-  if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON and was ignored, so no Work Log address is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
+  if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON or contains invalid settings and was ignored, so no Work Log address is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
 
   if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
 
-  // Local day -> the one or two UTC dates its timestamps can carry.
-  const utcDays = [...new Set([day.start.toISOString().slice(0, 10), new Date(day.end.getTime() - 1).toISOString().slice(0, 10)])];
   const files = fs.existsSync(root) ? listSessionFiles(root, day.start.getTime()) : [];
   const groups = new Map();
   const stats = { entries: 0, own: 0, withBranch: 0, badLines: 0, noTimestamp: 0, badTimestamp: 0, oddTimestamp: 0, otherTypes: 0, noCwd: 0, noContent: 0, userEntries: 0, assistantEntries: 0, prompts: 0, toolUses: 0, oddFiles: 0 };
@@ -355,7 +414,7 @@ async function main() {
   const seen = new Set();
 
   for (const f of files) {
-    try { await scanFile(f, day, utcDays, groups, stats, inspect, seen); }
+    try { await scanFile(f, day, groups, stats, inspect, seen); }
     catch (e) { perItem.push(`Could not read ${path.basename(f)}: ${e.message}`); }
   }
 
@@ -386,37 +445,40 @@ async function main() {
   if (pending.damaged.length) warnings.push(`${pending.damaged.length} line(s) of the queue of approved entries could not be read and are not offered here. They are still in pending.jsonl in the plugin's data folder.`);
   const notes = readNotes(args.dataDir);
   if (notes.damaged.length) warnings.push(`${notes.damaged.length} line(s) of the notes in notes.jsonl in the plugin's data folder could not be read and are not offered here.`);
-  const built = buildGroups(groups, day, { git: args.git, pattern }, perItem);
+  const built = buildGroups(groups, day, { git: args.git, pattern, openWork: args.openWork }, perItem);
 
   // Work committed without a Claude Code session that day: other branches of today's repositories, and
   // repositories that had a session in the last weeks.
   let other = [];
   if (args.git && !gitState.missing) {
+    gitState.deadline = Date.now() + OUTSIDE.timeMs;
     const sinceMs = day.start.getTime() - OUTSIDE.days * 24 * 60 * 60 * 1000;
     // Repositories in this order: those of today's sessions, those under repoRoots, then those that had a session
     // in the last weeks. Each is named by its top folder, as git reports it, so it is looked at once.
     const ordered = [...rootCache.values()].map((i) => i.root);
     // With one project asked for, a warning that names a configured folder is one about a single folder.
-    const named = config.repoRoots ? configuredRepos(config.repoRoots, keep ? perItem : warnings) : [];
+    const named = config.repoRoots ? configuredRepos(config.repoRoots, keep ? perItem : warnings, gitState.deadline) : [];
     if (named.length > ROOTS.repos) warnings.push(`${named.length} repositories were found under repoRoots. Commits outside sessions were looked for in the first ${ROOTS.repos} only.`);
     for (const dir of named.slice(0, ROOTS.repos)) {
-      if (gitState.missing) break;
+      if (gitState.missing || Date.now() >= gitState.deadline) break;
       const info = repoRoot(dir);
       if (info.root) ordered.push(info.root);
       else perItem.push(`repoRoots: git could not read ${cut(dir, 200)}, so it was not looked at.`);
     }
-    const started = Date.now();
-    for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs, warnings) : []) {
-      if (gitState.missing || Date.now() - started > OUTSIDE.timeMs) break;
+    for (const cwd of fs.existsSync(root) ? await recentFolders(root, sinceMs, warnings, gitState.deadline) : []) {
+      if (gitState.missing || Date.now() >= gitState.deadline) break;
       ordered.push(repoRoot(cwd).root);
     }
     // Another project's repositories are not looked at, so its branches cannot crowd the project's own out of the list.
     const roots = [...new Set(ordered.filter(Boolean))].filter((r) => !keep || keep(rootName(r)));
     const covered = built.covered;
     const listed = new Set(built.flatMap((g) => (g.git ? g.git.commits.map((c) => c.hash) : [])));
-    other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings);
+    other = commitsOutsideSessions(roots, day, covered, listed, pattern, warnings, args.openWork);
+    if (Date.now() >= gitState.deadline) warnings.push('The time limit for discovery and commits outside sessions was reached. Coverage is incomplete.');
+    gitState.deadline = Infinity;
   }
   if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
+  if (gitState.failures && !gitState.missing) warnings.push('Some Git reads failed. Commit coverage is incomplete.');
   if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
   if (gitState.reflogCut) warnings.push(`A repository's local history holds more than ${REFLOG_LINES} moves for this day's range, and only the newest were read. Commits made early in the day may be missing.`);
   for (const r of gitState.redirected) perItem.push(`${path.basename(r.cwd)}: git names another folder (${cut(r.root, 200)}) as this repository's working folder, so its commits were not read.`);
@@ -470,5 +532,5 @@ try {
   invokedDirectly = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
 } catch { /* imported as a module */ }
 if (invokedDirectly) {
-  main().catch((e) => fail(e && e.stack ? e.stack : String(e)));
+  main().catch((e) => fail(e && e.message ? e.message : String(e)));
 }

@@ -65,22 +65,39 @@ export function loadConfig(dataDir) {
   // A file that is there but cannot be read as JSON is not the same as no settings: it is reported, and it is
   // never replaced by a fresh one, which would lose the address of the Work Log.
   try { cfg = JSON.parse(text); } catch { configState.damaged = file; return {}; }
-  const out = {};
-  if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
-    for (const k of Object.keys(CONFIG_KEYS)) if (Object.hasOwn(cfg, k)) out[k] = cfg[k];
-  }
-  return out;
+  try {
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error();
+    for (const [k, type] of Object.entries(CONFIG_KEYS)) {
+      if (!Object.hasOwn(cfg, k)) continue;
+      if (typeof cfg[k] !== type) throw new Error();
+      if (k === 'artifact') cfg[k] = artifactUrl(cfg[k]);
+      if (k === 'standupDays' && !parseDays(cfg[k])) throw new Error();
+      if (k === 'repoRoots' && !cfg[k].split(',').every(p => path.isAbsolute(p.trim()))) throw new Error();
+      if (k === 'ticketPattern') {
+        if (cfg[k].length > 256) throw new Error();
+        new RegExp(cfg[k], 'i');
+      }
+    }
+  } catch { configState.damaged = file; return {}; }
+  return cfg;
 }
 
-function refuseDamagedConfig() {
-  if (configState.damaged) fail(`${configState.damaged} is not valid JSON, so it was not changed. Repair it, or delete it to start with empty settings.`);
+function artifactUrl(raw) {
+  const m = /^https:\/\/claude\.ai\/code\/artifact\/([a-zA-Z0-9_-]{1,160})\/?(?:[?#][^\s]*)?$/.exec(raw);
+  if (!m) throw new Error('Expected a Claude Code artifact URL on https://claude.ai/code/artifact/');
+  return 'https://claude.ai/code/artifact/' + m[1];
+}
+
+export function refuseDamagedConfig() {
+  if (configState.damaged) fail(`${configState.damaged} is not valid JSON or contains invalid settings, so it was not changed. Repair it, or delete it to start with empty settings.`);
 }
 
 export function checkPattern(text, label) {
+  if (text.length > 256) fail(label + ' must be at most 256 characters');
   try { new RegExp(text, 'i'); } catch (e) { fail(`${label} is not a valid regular expression: ${e.message}`); }
 }
 
-export function saveSetting(dataDir, pair) {
+function parseSetting(dataDir, pair) {
   if (!dataDir) fail('--set needs --data-dir');
   const eq = pair.indexOf('=');
   if (eq < 1) fail(`--set expects key=value, got "${pair}"`);
@@ -88,9 +105,12 @@ export function saveSetting(dataDir, pair) {
   const raw = pair.slice(eq + 1);
   if (!Object.hasOwn(CONFIG_KEYS, key)) fail(`Unknown setting "${key}". Known settings: ${Object.keys(CONFIG_KEYS).join(', ')}`);
   let value = raw;
-  if (CONFIG_KEYS[key] === 'boolean') {
+  if (CONFIG_KEYS[key] === 'boolean' && raw !== '') {
     if (raw !== 'true' && raw !== 'false') fail(`${key} must be true or false`);
     value = raw === 'true';
+  }
+  if (key === 'artifact' && raw) {
+    try { value = artifactUrl(raw); } catch (e) { fail(e.message); }
   }
   if (key === 'ticketPattern' && raw) checkPattern(raw, 'ticketPattern');
   if (key === 'repoRoots' && raw) value = parseRoots(raw).join(',');
@@ -99,10 +119,17 @@ export function saveSetting(dataDir, pair) {
     if (!days) fail(`standupDays must name days of the week, such as mon,wed,fri, got "${raw}"`);
     value = days.map((d) => WEEK[d]).join(',');
   }
+  return { key, value, clear: raw === '' };
+}
+
+export function saveSettings(dataDir, pairs) {
+  const parsed = pairs.map(pair => parseSetting(dataDir, pair));
   return withLock(dataDir, () => {
     const cfg = loadConfig(dataDir);
     refuseDamagedConfig();
-    if (raw === '') delete cfg[key]; else cfg[key] = value;
+    for (const { key, value, clear } of parsed) {
+      if (clear) delete cfg[key]; else cfg[key] = value;
+    }
     replacePrivate(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
     return cfg;
   });

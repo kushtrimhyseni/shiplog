@@ -178,10 +178,15 @@ function movedHere(root, branch, ref, day) {
 
 /** Whether a branch is fully pushed: true, false, or null when that cannot be told. */
 function pushedState(root, ref) {
-  const upstream = (git(root, ['for-each-ref', '--format=%(upstream)', ref]) || '').split('\n')[0];
+  const raw = git(root, ['for-each-ref', '--format=%(upstream)', ref]);
+  if (raw === null) return null;
+  const upstream = raw.split('\n')[0];
   // No upstream of its own: the branch is pushed all the same when a remote branch holds everything on it, as
   // after a merge into main by hand.
-  if (!upstream) return !!git(root, ['for-each-ref', '--count=1', '--contains', ref, '--format=%(refname)', 'refs/remotes']);
+  if (!upstream) {
+    const remote = git(root, ['for-each-ref', '--count=1', '--contains', ref, '--format=%(refname)', 'refs/remotes']);
+    return remote === null ? null : !!remote;
+  }
   // The upstream is whatever the repository's config says. Only a remote-tracking ref is "pushed", and anything
   // else, text shaped like an option included, never reaches git.
   if (!/^refs\/remotes\/[^\s]+$/.test(upstream) || upstream.includes('..')) return null;
@@ -196,13 +201,14 @@ function pushedState(root, ref) {
  * already shown for them.
  */
 
-export function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings) {
+export function commitsOutsideSessions(roots, day, covered, listed, pattern, warnings, openWork) {
   const out = [];
-  const started = Date.now();
   let looked = 0;
   for (const root of roots) {
-    if (Date.now() - started > OUTSIDE.timeMs) break;
+    if (Date.now() >= gitState.deadline) break;
+    const before = gitState.failures;
     looked++;
+    if (git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']) === null) continue;
     const h = headHistory(root);
     if (!h) continue;
     const made = ownCommits(h.entries, day, () => true);
@@ -220,6 +226,7 @@ export function commitsOutsideSessions(roots, day, covered, listed, pattern, war
       byBranch.get(branch).push(c);
     }
     for (const [name, commits] of byBranch) {
+      if (Date.now() >= gitState.deadline) break;
       if (covered.has(root + '\u0000' + name)) continue;
       const usable = safeBranch(name);
       const ref = usable ? 'refs/heads/' + name : null;
@@ -239,14 +246,17 @@ export function commitsOutsideSessions(roots, day, covered, listed, pattern, war
       const branch = usable && !detachedAt && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
+      const open = openWork && exists ? stillOpen(root, ref, day, pushed, list.length) : null;
+      const failed = gitState.failures !== before || Date.now() >= gitState.deadline;
       out.push({
         repo: rootName(root),
+        ...(openWork && { openWork: failed ? null : open }),
         path: cut(root, 400),
         branch,
         branchExists: exists,
         ticket: info.ticket,
         ticketGuess: info.guess || undefined,
-        evidence: pushed === true ? 'committed-and-pushed' : 'committed',
+        evidence: failed ? 'cannot-tell' : pushed === true ? 'committed-and-pushed' : 'committed',
         commitCount: list.length,
         commits: list.slice(0, OUTSIDE.commits),
         _sort: kept[0].time.getTime()
@@ -263,7 +273,16 @@ export function commitsOutsideSessions(roots, day, covered, listed, pattern, war
   return out;
 }
 
-export function gitEvidence(root, branch, day) {
+// A later change makes an old session too uncertain to suggest as outstanding.
+function stillOpen(root, ref, day, pushed, count) {
+  if (count && pushed === true) return false;
+  const later = git(root, ['log', ref, '--since=' + day.end.toISOString(), '-1', '--format=%H', '--']);
+  if (later === null) return null;
+  if (later) return false;
+  return count && pushed === null ? null : true;
+}
+
+export function gitEvidence(root, branch, day, openWork) {
   const usable = safeBranch(branch);
   const ref = usable ? 'refs/heads/' + branch : null;
   const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
@@ -304,6 +323,7 @@ export function gitEvidence(root, branch, day) {
         const [hash, when, ...rest] = l.split('\t');
         return { hash, time: new Date(when), subject: rest.join('\t') };
       });
+      commits = commits.filter(c => c.time >= day.start && c.time < day.end);
       scope = 'unique-to-branch';
     } else {
       scope = 'no-author-configured';
@@ -319,5 +339,6 @@ export function gitEvidence(root, branch, day) {
     seenHashes.add(c.hash);
     list.push({ hash: String(c.hash).slice(0, 8), time: Number.isNaN(c.time.getTime()) ? '' : hm(c.time), subject: clip(redact(c.subject), 160) });
   }
-  return { commits: list.slice(0, LIMITS.commits), commitCount: list.length, commitScope: scope, pushed, branchExists: exists };
+  const open = openWork && exists ? stillOpen(root, ref, day, pushed, list.length) : null;
+  return { open, commits: list.slice(0, LIMITS.commits), commitCount: list.length, commitScope: scope, pushed, branchExists: exists };
 }

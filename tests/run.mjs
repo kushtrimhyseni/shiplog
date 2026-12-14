@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { redact, ticketFrom, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
+import { redact, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -34,6 +34,11 @@ const S = {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
   }
 }
+function readSkill(name) {
+  const read = file => fs.readFileSync(path.join(here, '..', 'skills', name, file), 'utf8');
+  return read('SKILL.md').replace(/\$\{CLAUDE_SKILL_DIR\}\/([\w-]+\.md)/g, (_, file) => '\n' + read(file) + '\n');
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'scripts', 'digest.mjs');
 const template = path.join(here, '..', 'templates', 'work-log.html');
@@ -46,7 +51,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json' };
+const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -652,8 +657,8 @@ try {
       const repo = makeRepo('long-name');
       const long = 'M'.repeat(90);
       sh(repo, 'remote', 'add', 'origin', 'https://example.invalid/acme/' + long + '.git');
-      const g = group(run('long-name', repo, ['main']), long.slice(0, 80));
-      ok('a long repository name is the same in the digest as in a posted entry', () => { assert.ok(g, 'group named with the first 80 characters'); assert.equal(cleanEntry({ date: '2026-12-04', title: 't', repo: g.repo }).repo, g.repo); });
+      const g = run('long-name', repo, ['main']).groups[0];
+      ok('a long repository name is the same in the digest as in a posted entry', () => { assert.match(g.repo, /^M{67}-[0-9a-f]{12}$/); assert.equal(cleanEntry({ date: '2026-12-04', title: 't', repo: g.repo }).repo, g.repo); });
     }
     {
       // Yesterday's commit, amended today.
@@ -884,7 +889,7 @@ try {
     // A settings file that is not valid JSON.
     const broken = path.join(tmp, 'broken-data');
     fs.mkdirSync(broken);
-    const text = '{\n  "artifact": "https://log.example/my-log",\n  "recordSessionTime": true,\n}\n';
+    const text = '{\n  "artifact": "https://claude.ai/code/artifact/my-log",\n  "recordSessionTime": true,\n}\n';
     fs.writeFileSync(path.join(broken, 'config.json'), text);
     const d = digest(path.join(tmp, 'none'), '--data-dir', broken);
     ok('a damaged settings file is reported, not read as empty in silence', () => assert.ok(d.warnings.some((w) => w.includes('not valid JSON'))));
@@ -987,7 +992,7 @@ try {
       const d2 = path.join(tmp, 'notes-review'); fs.mkdirSync(d2);
       const draft2 = work(d2, 'note-draft');
       const add2 = (text) => { fs.writeFileSync(draft2, text); return JSON.parse(node(['--data-dir', d2, '--add-note', draft2, '--no-git'])); };
-      const settings = '{\n  "artifact": "https://log.example/my-log"\n}\n';
+      const settings = '{\n  "artifact": "https://claude.ai/code/artifact/my-log"\n}\n';
       fs.writeFileSync(path.join(d2, 'config.json'), settings);
       ok('only the note draft is read as a note: the settings file is refused and kept', () => { assert.throws(() => node(['--data-dir', d2, '--add-note', path.join(d2, 'config.json'), '--no-git'])); assert.equal(fs.readFileSync(path.join(d2, 'config.json'), 'utf8'), settings); });
       const away = path.join(tmp, 'notes-away'); fs.mkdirSync(away);
@@ -1211,9 +1216,9 @@ try {
       ok('a name the page keeps with two spaces is found by the name it shows, and printed with one', () => { assert.equal(two.project, 'Juniper Web'); assert.deepEqual(two.entries.map((e) => [e.title, e.project]), [['Juniper work', 'Juniper Web']]); assert.deepEqual(two.repos, ['Juniper Web', 'Juniper-web']); });
       ok('the list for comparing keeps that name as the page has it, so a repository with the one-space name is not taken for it', () => assert.deepEqual(JSON.parse(fs.readFileSync(reposFile, 'utf8')), ['Juniper  Web', 'Juniper-web']));
       ok('a name in the settings is compared as the page compares it: with two spaces, it does not rename an entry filed with one', () => assert.deepEqual(run().entries.filter((e) => e.ticket === 'T-1').map((e) => e.project), ['Two Spaces']));
-      const skill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+      const skill = readSkill('standup').replace(/\s+/g, ' ');
       ok('the standup skill asks which project is meant, and never picks one', () => { assert.match(skill, /`ambiguousProject` and `projects`/); assert.match(skill, /ask which one is meant/); assert.match(skill, /Never pick one yourself/); assert.match(skill, /do steps 3 to 6 again/); });
-      ok('the standup skill downloads the whole page, copies the file unchanged, deletes the download, and copies by hand only when it cannot', () => { const flat = skill.replace(/\s+/g, ' '); assert.match(flat, /call the artifact tool `read_file` with the artifact's slug[^.]*and `paths: \["index\.html"\]`/); assert.match(flat, /node -e "require\('fs'\)\.copyFileSync\(process\.argv\[1\], process\.argv\[2\]\)" "<downloaded file>" "\$\{CLAUDE_PLUGIN_DATA\}\/standup-page-<run>\.html"/); assert.match(flat, /then delete the downloaded file/); assert.match(flat, /Never read the downloaded page into the conversation/); assert.match(flat, /When `read_file` is not there, refuses `paths`, or names no saved file, copy by hand/); const privacy = fs.readFileSync(path.join(here, '..', 'PRIVACY.md'), 'utf8').replace(/\s+/g, ' '); assert.match(privacy, /a downloaded page is saved as a file, and Claude does not read it into the conversation/); assert.ok(!/The whole page, every project's entries and the page's settings, is still read/.test(privacy)); });
+      ok('the standup skill downloads the whole page, copies the file unchanged, deletes the download, and copies by hand only when it cannot', () => { const flat = skill.replace(/\s+/g, ' '); assert.match(flat, /call the artifact tool `read_file` with the artifact's slug[^.]*and `paths: \["index\.html"\]`/); assert.match(flat, /--transfer "\$\{CLAUDE_PLUGIN_DATA\}\/transfer-<run>\.json"/); assert.match(flat, /"action":"standup"/); assert.match(flat, /then delete the downloaded file/); assert.match(flat, /Never read the downloaded page into the conversation/); assert.match(flat, /When `read_file` is not there, refuses `paths`, or names no saved file, copy by hand/); const privacy = fs.readFileSync(path.join(here, '..', 'PRIVACY.md'), 'utf8').replace(/\s+/g, ' '); assert.match(privacy, /a downloaded page is saved as a file, and Claude does not read it into the conversation/); assert.ok(!/The whole page, every project's entries and the page's settings, is still read/.test(privacy)); });
       ok('the standup skill keeps the spaces of a name, and no longer says that names differing in spaces must be renamed', () => { assert.match(skill, /every space in it kept as it was typed/); assert.match(skill, /exactly as `projects` gave it, every space kept/); assert.ok(!/differ only in their spaces/.test(skill)); assert.match(skill, /characters that cannot be seen: say that one of them must be renamed/); });
     }
     {
@@ -1510,7 +1515,7 @@ try {
         aliases: [['Juniper-web', 'Juniper'], ['Juniper-api', ' Juniper '], ['Kestrel', 'Kestrel'], ['BETA', '']],
         locale: 'en-US'
       });
-      ok('a filled-in form becomes the settings document, empty rows left out', () => { assert.deepEqual(form.errors, []); assert.deepEqual(JSON.parse(JSON.stringify(form.sections)), { links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', BETA: 'https://beta.example/t/{ticket}', '#': { 'juniper-web': 'https://github.com/me/juniper-web/issues/{ticket}' } }, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, locale: 'en-US' }); });
+      ok('a filled-in form becomes the settings document, empty rows left out', () => { assert.deepEqual(form.errors, []); assert.deepEqual(JSON.parse(JSON.stringify(form.sections)), { links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', BETA: 'https://beta.example/t/{ticket}', '#': { 'Juniper-web': 'https://github.com/me/juniper-web/issues/{ticket}' } }, aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, locale: 'en-US' }); });
       ok('what the form saves is what the page then reads', () => { const k = juniper(); k.applySettings(JSON.parse(JSON.stringify(form.sections))); assert.deepEqual(k.ALL.map((e) => e.project), ['Juniper', 'Juniper', 'Kestrel', 'BETA']); assert.equal(k.ticketLink(k.ALL[0]), 'https://github.com/me/juniper-web/issues/12'); });
       const wrong = j.settingsFrom({ links: [['AC-ME', 'https://a.example/{ticket}'], ['ACME', 'http://a.example/{ticket}'], ['X', 'https://x.example/{ticket}'], ['x', 'https://y.example/{ticket}'], ['', 'https://z.example/{ticket}']], issues: [['web', 'javascript:alert(1)//{ticket}']], aliases: [['web', 'n'.repeat(81)]], locale: 'fr-FR' });
       ok('a form with mistakes says what each one is', () => { assert.equal(wrong.errors.length, 6); assert.ok(wrong.errors[1].includes('ACME') && wrong.errors[1].includes('https')); assert.ok(wrong.errors[2].includes('two ticket links for X')); assert.equal(wrong.sections.locale, ''); });
@@ -1617,7 +1622,7 @@ try {
       const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(built)[0];
       const [one, two] = [pageLine(corrected), pageLine(fresh)];
       const same = (readBack) => { fs.writeFileSync(oldFile, readBack); return run('--same-page', oldFile); };
-      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, lines: 4 }); } });
+      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, fullPage: readBack === built, lines: 4 }); } });
       for (const [what, readBack, said] of [
         ['one line changed', block.replace('New work', 'New w0rk'), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
         ['one line missing', block.replace(two + '\n', ''), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
@@ -1760,13 +1765,13 @@ try {
     }
     node(['--data-dir', data, '--queue-entries', file]);
     node(['--data-dir', data, '--queue-entries', file]);
-    const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://log.example/my-log', '--set', 'recordSessionTime=true']));
+    const set = JSON.parse(node(['--data-dir', data, '--set', 'artifact=https://claude.ai/code/artifact/my-log', '--set', 'recordSessionTime=true']));
     const d = digest(path.join(tmp, 'none'), '--data-dir', data);
     ok('queues each entry once and keeps both no-ticket entries', () => assert.equal(d.pending.length, 3));
     ok('format-pending prints the queued entries as page lines', () => assert.equal(node(['--data-dir', data, '--format-pending']).trim().split('\n').length, 3));
     fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-03', ticket: '#12', repo: 'frontend', title: 'a' }, { date: '2026-12-03', ticket: '#12', repo: 'billing-api', title: 'b' }]));
     ok('queues the same issue number from two repositories separately', () => assert.equal(JSON.parse(node(['--data-dir', data, '--queue-entries', file])).pendingCount, 5));
-    ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://log.example/my-log'); });
+    ok('saves settings and returns them in the digest', () => { assert.equal(set.config.recordSessionTime, true); assert.equal(d.config.artifact, 'https://claude.ai/code/artifact/my-log'); });
     {
       // A run posts the queued entries it was shown. Meanwhile another run queues one more, and a new wording of one.
       const reviewed = node(['--data-dir', data, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
@@ -1936,7 +1941,7 @@ try {
       fs.symlinkSync(outsideEntries, path.join(data, 'linked.json'));
       ok('a link in the data folder to a file elsewhere is not followed', () => assert.ok(refused(['--data-dir', data, '--format-entries', path.join(data, 'linked.json')]) !== null));
       fs.rmSync(path.join(data, 'config.json'));
-      node(['--data-dir', data, '--set', 'artifact=https://log.example/a']);
+      node(['--data-dir', data, '--set', 'artifact=https://claude.ai/code/artifact/a']);
       const mode = (f) => fs.statSync(path.join(data, f)).mode & 0o777;
       fs.writeFileSync(work(data, 'note-draft'), 'a note');
       node(['--data-dir', data, '--add-note', work(data, 'note-draft'), '--no-git']);
@@ -2063,12 +2068,12 @@ try {
     const parser = [script, ...modules].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const named = new Set();
     for (const f of ['today', 'note', 'standup']) {
-      const text = fs.readFileSync(path.join(here, '..', 'skills', f, 'SKILL.md'), 'utf8');
+      const text = readSkill(f);
       for (const m of text.matchAll(/digest\.mjs"?([^\n`]*)/g)) for (const flag of m[1].matchAll(/(?:^|\s)(--[a-z-]+)/g)) named.add(flag[1]);
     }
     ok('every option a skill passes to the script is one the script takes', () => { assert.ok(named.size >= 10); for (const flag of named) assert.ok(parser.includes(`a === '${flag}'`), flag); });
     ok('no skill uses the retired count-based clearing of notes', () => assert.ok(!named.has('--seen')));
-    const today = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8');
+    const today = readSkill('today');
     const review = today.indexOf('## 4. Show the draft and wait');
     const runs = [...today.matchAll(/^node .*--format-pending\s*$/gm)].map((m) => m.index);
     ok('the queued entries are read once, before the user reviews them, so what is posted is what was shown', () => { assert.ok(review > 0); assert.equal(runs.length, 1); assert.ok(runs[0] < review); });
@@ -2103,7 +2108,7 @@ try {
     const imports = [...parser.matchAll(/\bfrom\s+'([^'.][^']*)'|\brequire\(\s*'([^']+)'/g)].map((m) => m[1] || m[2]);
     ok('the script loads nothing that can reach the network', () => {
       assert.ok(imports.length >= 7);
-      for (const name of imports) assert.ok(['node:fs', 'node:os', 'node:path', 'node:url', 'node:crypto', 'node:readline', 'node:child_process'].includes(name), name);
+      for (const name of imports) assert.ok(['node:fs', 'node:os', 'node:path', 'node:url', 'node:vm', 'node:crypto', 'node:readline', 'node:child_process'].includes(name), name);
       assert.ok(!/\bimport\s*\(|\bfetch\s*\(|\bWebSocket\b|\bXMLHttpRequest\b|\bcreateRequire\b|process\.binding|\beval\s*\(|new Function\b/.test(parser));
     });
     ok('the only program the script starts is git, from one module', () => {
@@ -2131,7 +2136,7 @@ try {
       assert.match(tidyStep, /`unreadableQueueLines`/);
     });
     ok('an entry declined after redaction is taken out of the approved file, so a failed post does not queue it', () => { assert.match(today, /If the user declines\s+an entry instead, write the file again without it/); assert.match(today, /When no entry is left, delete\s+`approved-<run>\.json` instead/); });
-    const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
+    const standupSkill = readSkill('standup');
     ok('a standup for one project has the script filter sessions, outside commits and notes by every repository shown under its name', () => { assert.match(standupSkill, /--repos-file/); assert.match(standupSkill, /--aliases/); });
     // A group that git could not check drops out of the standup's open work: the user is told which, and why.
     const evidence = new Set([...parser.matchAll(/evidence = (?:[^;]*?\? )?'([a-z-]+)'(?: : '([a-z-]+)')?/g)].flatMap((m) => [m[1], m[2]]).filter(Boolean));
@@ -2276,7 +2281,7 @@ try {
     }
 
     for (const name of ['note', 'standup', 'today']) {
-      const text = fs.readFileSync(path.join(here, '..', 'skills', name, 'SKILL.md'), 'utf8');
+      const text = readSkill(name);
       const files = [...text.matchAll(/\$\{CLAUDE_PLUGIN_DATA\}\/([^\s"`]+)/g)].map((m) => m[1]);
       const named = new RegExp(`^(${Object.keys(WORK_EXT).join('|')})-<run>\\.(txt|html|json)$`);
       ok(`every working file the ${name} skill names carries this run's id`, () => { assert.ok(files.length > 0); assert.deepEqual(files.filter((f) => f !== 'config.json' && !(named.test(f) && f.endsWith(WORK_EXT[f.slice(0, f.indexOf('-<run>'))]))), []); });
@@ -2286,7 +2291,7 @@ try {
   }
 
   section('ticket ids and branch names');
-  const t = (b, want, p) => ok(`${b || '(empty)'} -> ${want}`, () => assert.equal(ticketFrom(b, p), want));
+  const t = (b, want, p) => ok(`${b || '(empty)'} -> ${want}`, () => assert.equal(ticketInfo(b, p).ticket, want));
   t('feature/ACME-7244-vat-export', 'ACME-7244');
   t('acme-7244', 'ACME-7244');
   t('bugfix/ops-12_fix-cron', 'OPS-12');
@@ -2599,8 +2604,8 @@ try {
       ok('a passphrase said in a session is hidden in the digest, in the request and in the closing note', () => { assert.ok(d.includes('Unlock the backup key'), 'the session is not in the digest'); assert.ok(!d.includes('dog barks'), 'request'); assert.ok(!d.includes('way home'), 'closing note'); });
     }
 
-    // The user approves a queued entry in step 4, so the skill must show all of it there, not the title alone.
-    const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8');
+    // The user reviews a queued entry in step 4, so the skill must show all of it there, not the title alone.
+    const skill = readSkill('today');
     const from = skill.indexOf('## 4. Show the draft and wait');
     const step = skill.slice(from, skill.indexOf('\n## ', from + 4)).replace(/\s+/g, ' ');
     ok('the skill shows queued entries in full before they are approved, and says what [redacted] in one means', () => {
@@ -2627,7 +2632,7 @@ try {
     ok('the page still decides in one line which entries are the same work', () => assert.ok(rule));
     const pageKey = new Function('e', `return ${rule[1]};`);
     const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
-    const shown = (o) => pageKey({ key: str(o.date), ticket: str(o.ticket), repo: str(o.repo), title: str(o.title) });
+    const shown = (o) => pageKey({ key: str(o.date), entryId: o.entryId, ticket: str(o.ticket), repo: str(o.repo), title: str(o.title) });
 
     const day = '2026-12-01';
     const variants = [
@@ -2751,7 +2756,15 @@ try {
       // Two entries with no ticket whose titles differ only by a secret have one title once it is hidden.
       const html = pageOf(raw({ date: day, ticket: '', title: `Rotate API_KEY=${key}`, fix: 'earlier' }), raw({ date: day, ticket: '', title: 'Rotate API_KEY=m2Nm3Po4Rq5Ts6Vu7Xw8yZz99', fix: 'later' }));
       const r = rebuildPage(html, page);
-      ok('two titles that differ only by a secret become one entry, and the line that went is reported', () => { assert.equal(r.entries, 1); assert.deepEqual(r.superseded, [lineOf(html, 'earlier')]); assert.deepEqual(r.redacted, [lineOf(html, 'later')]); assert.equal(entriesOf(r.html)[0].fix, 'later'); adds(r); });
+      ok('redaction preserves distinct legacy entries with stable ids', () => {
+        assert.equal(r.entries, 2);
+        assert.deepEqual(r.superseded, []);
+        assert.deepEqual(r.redacted, [lineOf(html, 'earlier'), lineOf(html, 'later')]);
+        const entries = entriesOf(r.html);
+        assert.notEqual(entries[0].entryId, entries[1].entryId);
+        assert.equal(rebuildPage(r.html, page).html, r.html);
+        adds(r);
+      });
     }
     {
       // Every text of the redaction corpus as a page line: in a field, and as the title of an entry with no ticket.
@@ -2763,16 +2776,16 @@ try {
       ok('rebuilding a rebuilt page takes nothing out, redacts nothing and changes no text, for every text of the corpus', () => { assert.deepEqual(again.superseded, []); assert.deepEqual(again.redacted, []); assert.deepEqual(again.changed, []); assert.equal(again.entries, r.entries); assert.equal(again.html, r.html); });
     }
     {
-      const skill = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+      const skill = readSkill('today').replace(/\s+/g, ' ');
       ok('the skill no longer leaves the earlier line of a corrected entry on the page', () => { assert.ok(!/post it: the page shows the later line\./.test(skill)); assert.match(skill, /### Removing an earlier version/); });
       ok('the skill checks the rebuild\'s numbers with the lines that were taken out', () => { assert.match(skill, /`supersededLines`/); assert.match(skill, /`redactedLines`/); assert.match(skill, /`entries` plus the number of unreadable lines plus the number of superseded lines equals `linesIn`/); });
       ok('the skill names each reported line by the date, ticket and title the rebuild gives, not by a copy that is deleted', () => { assert.match(skill, /`lineDetails` gives the date, ticket and title/); assert.ok(!/compare them with the saved copy of the old page/.test(skill)); });
       ok('the skill names the place of the line it asks the user to read out: beside the title, below it on a phone', () => { assert.match(skill, /the line beside the title "Work Log" \(below the title on a narrow screen such as a phone\) that begins with the number of entries, such as "214 entries/); assert.ok(!/Ask the user what the top of their Work Log reads now/.test(skill)); });
       ok('the skill compares the page\'s own count with the live page before an update is published', () => { assert.match(skill, /`shownEntries` is for: the number of entries the page shows at its top/);assert.match(skill, /If the numbers differ, the copy is missing lines: do not publish/); });
       ok('the skill compares the check value of a page on template 12 or later, read after a reload, and the count alone for an older page', () => { assert.match(skill, /`shownEntries`, `pageCheck`,/); assert.match(skill, /A page whose\s+`worklog-template`\s+number is 12 or higher shows a check value/); assert.match(skill, /ask the user to\s+reload the page first/); assert.match(skill, /If the check values differ,[^.]*: do\s+not publish/); assert.match(skill, /A page with a lower\s+number shows no check value: compare the number of entries alone/); });
-      ok('the skill downloads the whole page with the artifact tool, copies the file unchanged, deletes the download, and copies by hand only when it cannot', () => { assert.match(skill, /call the artifact tool `read_file` with `paths: \["index\.html"\]`/); assert.match(skill, /node -e "require\('fs'\)\.copyFileSync\(process\.argv\[1\], process\.argv\[2\]\)" "<downloaded file>" "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /then delete the downloaded file/); assert.match(skill, /Never read the downloaded page into the conversation/); assert.match(skill, /When `read_file` is not there, refuses `paths`, or names no saved file, copy by hand/); });
+      ok('the skill downloads the whole page with the artifact tool, copies the file unchanged, deletes the download, and copies by hand only when it cannot', () => { assert.match(skill, /call the artifact tool `read_file` with `paths: \["index\.html"\]`/); assert.match(skill, /--transfer "\$\{CLAUDE_PLUGIN_DATA\}\/transfer-<run>\.json"/); assert.match(skill, /"action":"rebuild"/); assert.match(skill, /then delete the downloaded file/); assert.match(skill, /Never read the downloaded page into the conversation/); assert.match(skill, /When `read_file` is not there, refuses `paths`, or names no saved file, copy by hand/); });
       ok('the privacy notes say that a whole copy of the page is kept during an update, and where', () => { const privacy = fs.readFileSync(path.join(here, '..', 'PRIVACY.md'), 'utf8').replace(/\s+/g, ' '); assert.match(privacy, /a copy of the whole page/); assert.ok(!/a copy of its entries, the rebuilt page/.test(privacy)); assert.match(privacy, /saves the page in Claude's own scratch folder first/); });
-      ok('the skill publishes the rebuilt page from a folder of the run in its scratchpad, removes that folder, and never retypes the page', () => { assert.match(skill, /with the artifact tool `publish_files`/); assert.match(skill, /make a new folder named `shiplog-publish-<run>` in your scratchpad[^.]*copy `page-new-<run>\.html` into it as `index\.html` with the command of step 1/); assert.match(skill, /Delete the folder once the tool has answered, also when publishing fails/); assert.match(skill, /Never type the page out into `publish_version` or any other tool/); });
+      ok('the skill publishes the rebuilt page from a folder of the run in its scratchpad, removes that folder, and never retypes the page', () => { assert.match(skill, /with the artifact tool `publish_files`/); assert.match(skill, /"action":"publish"/); assert.match(skill, /`shiplog-publish-<run>` there with only `index.html`/); assert.match(skill, /Delete the folder once the tool has answered, also when publishing fails/); assert.match(skill, /Never type the page out into `publish_version` or any other tool/); });
       ok('the privacy notes say that the rebuilt page is copied out of the data folder for a moment to be published', () => { const privacy = fs.readFileSync(path.join(here, '..', 'PRIVACY.md'), 'utf8').replace(/\s+/g, ' '); assert.match(privacy, /To publish the rebuilt page, Claude copies it for that moment into a new folder there/); });
       ok('the skill never falls back to the count alone for a page on template 12 or later: not by the copy\'s version, and not when no value is seen', () => { assert.match(skill, /The\s+number is the one you read from the page's `<meta>` tag when you opened\s+it, never `fromVersion`: a copy of the data block alone has none/);assert.match(skill, /sees no check value,[^.]*: ask them to\s+reload it\. If there is still none, do not publish/); });
       ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
@@ -2854,11 +2867,11 @@ try {
       ok(`${what} is refused, and nothing is printed`, () => { for (const args of [['--root', root, '--data-dir', pdata, '--repos-file', file], ['--data-dir', pdata, '--list-notes', '--repos-file', file]]) { const r = refused(args); assert.ok(r, 'not refused'); assert.equal(r.out, ''); assert.match(r.err, /^shiplog: --repos-file/); } });
     }
     ok('--repos-file needs the data folder', () => assert.ok(refused(['--root', root, '--repos-file', reposFile])));
-    const standupSkill = fs.readFileSync(path.join(here, '..', 'skills', 'standup', 'SKILL.md'), 'utf8');
+    const standupSkill = readSkill('standup');
     ok('the standup skill passes the file to both session readings and to the notes, and leaves no filtering to Claude', () => {
       assert.match(standupSkill.replace(/\s+/g, ' '), /add `--repos-file "\$\{CLAUDE_PLUGIN_DATA\}\/standup-repos-<run>\.json"` to every command in this step/);
       const step2 = standupSkill.slice(standupSkill.indexOf('## 2.'), standupSkill.indexOf('## 3.'));
-      assert.match(step2, /--date <to>/); assert.match(step2, /once\s+more for `lastDay`/); assert.match(step2, /--list-notes/);
+      assert.match(step2, /--date <day> --open-work/); assert.match(step2, /seven local calendar days/); assert.match(step2, /--list-notes/);
       assert.ok(!/keep only groups and items whose `repo`/.test(standupSkill)); assert.ok(!/keep only notes whose `repo`/.test(standupSkill));
       assert.match(standupSkill, /delete `standup-repos-<run>\.json` from `\$\{CLAUDE_PLUGIN_DATA\}`/);
     });
@@ -2899,7 +2912,7 @@ try {
     // Claude writes a run's working files, the note draft before redaction among them, with its own file tool and
     // the default permissions. Only a folder no other account can open keeps them private, so --run-id checks it.
     const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
-    const skills = ['note', 'standup', 'today'].map((n) => [n, fs.readFileSync(path.join(here, '..', 'skills', n, 'SKILL.md'), 'utf8').replace(/\s+/g, ' ')]);
+    const skills = ['note', 'standup', 'today'].map((n) => [n, readSkill(n).replace(/\s+/g, ' ')]);
     ok('every skill that asks for a run id stops when the folder is not private, and writes nothing', () => { for (const [n, text] of skills) assert.match(text, /If it fails because the data folder is not private, write nothing there: show its message, which says how to fix it, and stop\./, n); });
     if (!windows) {
       const mode = (dir) => fs.statSync(dir).mode & 0o777;

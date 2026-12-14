@@ -10,9 +10,39 @@ import { fail, tidy, ALIAS_LIMIT } from './shared.mjs';
 // Windows, file modes do not apply and the folder's own permissions decide.
 const PRIVATE = { file: 0o600, dir: 0o700 };
 const posix = process.platform !== 'win32';
-function tighten(file) { if (posix) { try { fs.chmodSync(file, PRIVATE.file); } catch { /* not there */ } } }
+const F = fs.constants;
+function checkFile(st) {
+  if (!st.isFile() || st.nlink !== 1 || (posix && st.uid !== process.getuid())) throw new Error('expected a user-owned plain file with one name');
+}
+function openChecked(file, flags, fn, attempts = 4) {
+  let before;
+  try { before = fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (before) checkFile(before);
+  const fd = fs.openSync(file, flags | (F.O_NOFOLLOW || 0) | (F.O_NONBLOCK || 0), PRIVATE.file);
+  try {
+    const st = fs.fstatSync(fd);
+    // A concurrent atomic replacement can unlink the inode between lstat and
+    // fstat. Retry a fresh read, never use the stale descriptor for chmod or I/O.
+    const changed = st.nlink === 0 || (before && (st.dev !== before.dev || st.ino !== before.ino));
+    if (!changed) {
+      checkFile(st);
+      return fn(fd);
+    }
+    if (flags !== F.O_RDONLY || attempts === 0) throw new Error('file changed during open');
+  } finally { fs.closeSync(fd); }
+  return openChecked(file, flags, fn, attempts - 1);
+}
 export function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true, mode: PRIVATE.dir }); }
-export function writePrivate(file, text) { fs.writeFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
+export function readChecked(file) {
+  return openChecked(file, F.O_RDONLY, fd => fs.readFileSync(fd, 'utf8'));
+}
+export function writePrivate(file, text, exclusive = false) {
+  openChecked(file, F.O_WRONLY | F.O_CREAT | (exclusive ? F.O_EXCL : 0), fd => {
+    if (posix) fs.fchmodSync(fd, PRIVATE.file);
+    fs.ftruncateSync(fd);
+    fs.writeFileSync(fd, text);
+  });
+}
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // What Windows answers when a file cannot be moved onto another because a program has that one open.
 const BUSY = { codes: ['EPERM', 'EACCES', 'EBUSY'], waitMs: 1000 };
@@ -23,9 +53,10 @@ const BUSY = { codes: ['EPERM', 'EACCES', 'EBUSY'], waitMs: 1000 };
  */
 export function replacePrivate(file, text) {
   stopIfLockLost();
-  const next = file + '.new', started = Date.now();
-  writePrivate(next, text);
+  const next = file + '.' + randomBytes(12).toString('hex') + '.new', started = Date.now();
+  writePrivate(next, text, true);
   for (;;) {
+    stopIfLockLost();
     try { fs.renameSync(next, file); return; } catch (e) {
       const busy = !posix && BUSY.codes.includes(e.code);
       if (busy && Date.now() - started <= BUSY.waitMs) { pause(LOCK.stepMs); stopIfLockLost(); continue; }
@@ -40,7 +71,7 @@ export function replacePrivate(file, text) {
  * is not an empty one: a run that took it for empty would write a new file in its place. So the run stops.
  */
 export function readPrivate(file) {
-  try { return fs.readFileSync(file, 'utf8'); } catch (e) {
+  try { return readChecked(file); } catch (e) {
     if (e.code === 'ENOENT') return null;
     fail(`${file} could not be read (${e.code || e.message}). Nothing was changed.`);
   }
@@ -52,12 +83,12 @@ export function readPrivate(file) {
  * folder: a file that only one run can create. A run that cannot get it waits a little, then stops having
  * changed nothing. A lock older than any run lasts was left by a run that was killed, and is taken over.
  *
- * A run that was only paused that long loses its lock the same way. So the lock holds a token of the run that
+ * A live process keeps its lock even when paused. The lock holds a token of the run that
  * made it: a run gives back only a lock that still holds its own, and looks at it before every write.
  */
 const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, stepMs: 25 };
 let lockHeld = null;   // { file, token } while this run holds the lock
-function lockIsOurs() { try { return fs.readFileSync(lockHeld.file, 'utf8') === lockHeld.token; } catch { return false; } }
+function lockIsOurs() { try { return readChecked(lockHeld.file) === lockHeld.token; } catch { return false; } }
 function releaseLock() {
   if (lockHeld && lockIsOurs()) { try { fs.rmSync(lockHeld.file); } catch { /* already gone */ } }
   lockHeld = null;
@@ -74,7 +105,7 @@ function stopIfLockLost() {
 export function withLock(dataDir, fn) {
   ensureDir(dataDir);
   const file = path.join(dataDir, LOCK.name);
-  const token = randomBytes(8).toString('hex');
+  const token = process.pid + '-' + randomBytes(8).toString('hex');
   const started = Date.now();
   let denied = null;
   for (;;) {
@@ -88,16 +119,52 @@ export function withLock(dataDir, fn) {
     // lstat: a lock that is a link is judged by the link itself, and removed as one.
     let age = null;
     try { age = Date.now() - fs.lstatSync(file).mtimeMs; } catch { if (!denied) continue; }   // freed meanwhile: try again at once
-    if (age > LOCK.staleMs) { try { fs.rmSync(file); } catch { /* another run took it over */ } continue; }
+    if (age > LOCK.staleMs) {
+      // Serialize stale-owner checks so a second waiter cannot remove a
+      // successor's lock. A live or unreadable owner never loses the lock.
+      const guard = file + '.reclaim';
+      try { fs.mkdirSync(guard, { mode: PRIVATE.dir }); } catch { pause(LOCK.stepMs); continue; }
+      try {
+        const current = fs.lstatSync(file);
+        if (Date.now() - current.mtimeMs <= LOCK.staleMs) continue;
+        if (!current.isSymbolicLink()) {
+          const owner = /^(\d+)-[0-9a-f]{16}$/.exec(readChecked(file));
+          if (owner) {
+            try { process.kill(Number(owner[1]), 0); pause(LOCK.stepMs); continue; }
+            catch (err) { if (err.code !== 'ESRCH') throw err; }
+          }
+        }
+        fs.unlinkSync(file);
+      } catch (err) {
+        if (err.code !== 'ENOENT') denied = err;
+      } finally { fs.rmdirSync(guard); }
+      continue;
+    }
     pause(LOCK.stepMs);
   }
   // Given back on every way out, an error that ends the run included.
   lockHeld = { file, token };
   try { return fn(); } finally { releaseLock(); }
 }
-export function appendPrivate(file, text) { stopIfLockLost(); fs.appendFileSync(file, text, { mode: PRIVATE.file }); tighten(file); }
-/** Remove a file that holds nothing any more. */
-export function removePrivate(file) { stopIfLockLost(); try { fs.rmSync(file); } catch { /* not there */ } }
+export function appendPrivate(file, text) {
+  stopIfLockLost();
+  openChecked(file, F.O_CREAT | F.O_WRONLY | F.O_APPEND, fd => {
+    if (posix) fs.fchmodSync(fd, PRIVATE.file);
+    fs.writeFileSync(fd, text);
+  });
+}
+export function removePrivate(file) {
+  stopIfLockLost();
+  const started = Date.now();
+  for (;;) {
+    try { fs.unlinkSync(file); return; } catch (e) {
+      if (e.code === 'ENOENT') return;
+      if (!BUSY.codes.includes(e.code) || Date.now() - started >= BUSY.waitMs) throw new Error(`Could not remove ${file} (${e.code})`);
+      pause(LOCK.stepMs);
+      stopIfLockLost();
+    }
+  }
+}
 /** A Claude Code plugin data folder (…/plugins/data/<plugin>), not a folder given by hand for a test or by mistake. */
 function isPluginDataFolder(dataDir) {
   const full = path.resolve(dataDir);
@@ -105,14 +172,22 @@ function isPluginDataFolder(dataDir) {
 }
 /** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
 export function tightenDataFolder(dataDir) {
-  if (!dataDir || !posix) return;
-  for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) tighten(path.join(dataDir, name));
-  // Claude writes the working files (the note draft before redaction, approved entries, copies of the page)
-  // with its own file tool and the default permissions. The folder itself is made private, so that nobody
-  // else can open them either. Only a Claude Code plugin data folder (…/plugins/data/<plugin>) is changed:
-  // a folder given by hand for a test, or by mistake, keeps its permissions.
-  if (isPluginDataFolder(dataDir)) {
-    try { fs.chmodSync(path.resolve(dataDir), PRIVATE.dir); } catch { /* not ours to change */ }
+  if (!dataDir) return;
+  let st;
+  try { st = fs.lstatSync(dataDir); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  if (!st.isDirectory() || (posix && st.uid !== process.getuid())) fail('The data folder must be a directory owned by this account, without a link.');
+  if (posix && isPluginDataFolder(dataDir)) {
+    fs.chmodSync(dataDir, PRIVATE.dir);
+    const problem = notPrivate(dataDir);
+    if (problem) fail(problem);
+  } else if (posix && (st.mode & 0o022)) fail('The data folder is writable by other accounts. Make it private before using it.');
+  for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) {
+    const file = path.join(dataDir, name);
+    try {
+      openChecked(file, F.O_RDONLY, fd => { if (posix) fs.fchmodSync(fd, PRIVATE.file); });
+    } catch (e) {
+      if (e.code !== 'ENOENT') fail(`${file} could not be read (${e.code || e.message}). Nothing was changed.`);
+    }
   }
 }
 
@@ -123,7 +198,8 @@ export function notPrivate(dataDir) {
   try { st = fs.statSync(dataDir); } catch { return `The data folder ${dataDir} could not be checked. Nothing was written.`; }
   const own = typeof process.getuid !== 'function' || st.uid === process.getuid();
   if (own && (st.mode & 0o077) === 0) return null;
-  return `The data folder ${dataDir} can be opened by other accounts on this machine${own ? '' : ', and it belongs to another account'}, so nothing is written there. Make it private with: chmod 700 "${dataDir}". Nothing was written.`;
+  const quoted = dataDir.replace(/["\\$\`]/g, '\\$&');
+  return `The data folder ${dataDir} can be opened by other accounts on this machine${own ? '' : ', and it belongs to another account'}, so nothing is written there. Make it private with: chmod 700 "${quoted}". Nothing was written.`;
 }
 
 /**
@@ -138,7 +214,10 @@ export function dataFile(dataDir, file, flag, write = false) {
   try { folder = fs.statSync(dataDir, { bigint: true }); } catch { fail(`The data folder ${dataDir} does not exist.`); }
   const full = path.resolve(String(file));
   let st = null;
-  try { st = fs.lstatSync(full, { bigint: true }); } catch { if (!write) fail(`${flag}: ${file} does not exist.`); }
+  try { st = fs.lstatSync(full, { bigint: true }); } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    if (!write) fail(`${flag}: ${file} does not exist.`);
+  }
   if (st && !st.isFile()) fail(`${flag}: ${file} is not a plain file. Only plain files in the data folder are read or written.`);
   // A second name for the same file could sit outside the folder.
   if (st && st.nlink > 1n) fail(`${flag}: ${file} has another name on disk. Only plain files in the data folder are read or written.`);
@@ -157,6 +236,7 @@ export function dataFile(dataDir, file, flag, write = false) {
 export const WORK = {
   id: /^[0-9a-f]{12}$/,
   kinds: {
+    review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json',
     'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
     approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json',
   },
@@ -196,7 +276,7 @@ export function readRepos(dataDir, file) {
   const full = dataFile(dataDir, file, '--repos-file');
   workFileId(full, 'standup-repos', '--repos-file');
   let list;
-  try { list = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
+  try { list = JSON.parse(readChecked(full)); } catch { fail(`--repos-file: ${file} is not valid JSON. Nothing was read.`); }
   if (!Array.isArray(list) || list.length > ALIAS_LIMIT.count || !list.every((n) => typeof n === 'string')) fail(`--repos-file: ${file} must hold the list of repository names that --standup wrote. Nothing was read.`);
   // Compared exactly, as the page compares project names: it tells Acme from ACME, and they can be two clients.
   // A repository whose name differs from a wanted one only in capitals or spaces is left out. It is remembered
@@ -233,6 +313,10 @@ export function sweepWorkFiles(dataDir) {
     const mine = (oldNames && WORK.old.some((re) => re.test(d.name))) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
     if (!mine) continue;
     const full = path.join(dataDir, d.name);
-    try { if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) fs.rmSync(full); } catch { /* another run removed it */ }
+    try {
+      if (now - fs.lstatSync(full).mtimeMs > WORK.staleMs) removePrivate(full);
+    } catch (e) {
+      if (e.code !== 'ENOENT') process.stderr.write(`shiplog: could not clean up ${full}. Check the file permissions.\n`);
+    }
   }
 }

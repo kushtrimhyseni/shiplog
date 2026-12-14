@@ -1,4 +1,8 @@
 // shiplog digest: Ticket ids from branch names.
+import { Script } from 'node:vm';
+// Only this constant program is compiled. Pattern and subject are data.
+// Limit custom regex execution independently of Git command timeouts.
+const matchTicket = new Script('new RegExp(pattern, "i").exec(subject)');
 
 /* ---------------------------------------------------------------- ticket ids */
 
@@ -27,9 +31,14 @@ export function ticketInfo(branch, customPattern) {
   const none = { ticket: null, guess: false };
   if (!branch) return none;
   if (customPattern) {
-    let re;
-    try { re = new RegExp(customPattern, 'i'); } catch { return none; }
-    const m = re.exec(branch);
+    if (customPattern.length > 256 || branch.length > 200) return none;
+    let m;
+    try {
+      m = matchTicket.runInNewContext({ pattern: customPattern, subject: branch }, { timeout: 50 });
+    } catch (e) {
+      if (e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw new Error('ticketPattern timed out. Simplify it or clear the setting.');
+      return none;
+    }
     return m ? { ticket: String(m[1] || m[0]).toUpperCase(), guess: false } : none;
   }
   if (BOT_BRANCH.test(branch)) return none;
@@ -54,8 +63,4 @@ export function ticketInfo(branch, customPattern) {
   const leading = /(?:^|\/)(\d{2,6})[-_](?=[A-Za-z])/.exec(branch);
   if (leading && !year.test(leading[1])) return { ticket: '#' + leading[1], guess: true };
   return none;
-}
-
-export function ticketFrom(branch, customPattern) {
-  return ticketInfo(branch, customPattern).ticket;
 }

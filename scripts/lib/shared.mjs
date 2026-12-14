@@ -1,4 +1,5 @@
-// shiplog digest: Limits, small text and date helpers, and fail(): used by every other module. Imports no other module.
+// shiplog digest: Limits, small text and date helpers, and fail(): used by every other module.
+import { createHash } from 'node:crypto';
 
 export const IDLE_GAP_MS = 5 * 60 * 1000;      // a gap longer than this is not counted as active time
 export const REDACT_INPUT_CHARS = 4000;        // text is cut to this before redaction, so no pattern sees a huge input
@@ -30,7 +31,12 @@ export const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fi
 export const INVISIBLE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 export const tidy = (value) => String(value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** A project name as an entry stores it, so the digest, the page and the standup all use the same one. */
-export const projectName = (value) => wholeChars(tidy(value), TEXT_FIELDS.repo);
+export function projectName(value) {
+  const name = tidy(value);
+  if (name.length <= TEXT_FIELDS.repo) return name;
+  const suffix = createHash('sha256').update(name).digest('hex').slice(0, 12);
+  return wholeChars(name, TEXT_FIELDS.repo - 13) + '-' + suffix;
+}
 
 /** The first `max` units of a text, never ending in half of a character. */
 export function wholeChars(text, max) {
