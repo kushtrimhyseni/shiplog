@@ -5,7 +5,7 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 that version changes, so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
-## 1.5.0 (unreleased)
+## 1.5.0
 
 - Template 13 keeps project identities separate and preserves clipboard scope when settings change.
 - Review the formatted entries, destination and sharing before posting. Verify the entire downloaded page after upgrades.
