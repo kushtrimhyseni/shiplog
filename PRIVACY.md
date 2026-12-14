@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 9 December 2026 (after version 1.2.4)
+Last updated: 14 December 2026 (after version 1.5.3)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -58,6 +58,13 @@ also enters the conversation. In
 Claude Code, a downloaded page is saved as a file, and Claude does not read it
 into the conversation.
 
+When you run `/shiplog:watch`, Claude Code starts a monitor of the plugin: the
+same script, running until the session ends, outside Claude Code's sandbox and
+with your permissions. While the watch is on, it asks git every two seconds
+which commit `HEAD` names in the watched checkout (`git rev-parse`). It reads
+no commit message, no diff and no file of the project. After
+`/shiplog:watch stop` it reads nothing of the checkout.
+
 The script has no network code. It does not read any other file.
 
 ## What reaches Claude
@@ -102,6 +109,11 @@ never deletes those two files: delete them once you have read them. Entries alre
 when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.
+
+The monitor of `/shiplog:watch` prints one line into the conversation when
+there are new commits: fixed words, a command and an event id. The command's
+answer adds the name of the checkout. Neither holds a commit id, a commit
+message or a diff.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.
@@ -157,6 +169,13 @@ agreement with Anthropic, not by this policy.
   a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
+  For each checkout you watch with `/shiplog:watch` there are two small
+  files: one that says whether the watch is on, one with the id of the
+  last start or stop the monitor took. They stay until
+  you uninstall the plugin. For each time the monitor reports new commits
+  there is a file with the checkout's folder, the ids of the commits `HEAD`
+  named before and after, and the time. It holds no commit message, and a
+  command that runs a day or more later deletes it.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
   have other owners or viewers, including the public. Review the destination
