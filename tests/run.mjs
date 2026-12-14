@@ -8,6 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redact, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 import { step, WATCH } from '../scripts/lib/watch.mjs';
+import { withLock, replacePrivate } from '../scripts/lib/data-folder.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -1934,9 +1935,11 @@ try {
       fs.writeFileSync(paused, [
         "import fs from 'node:fs';",
         `import { withLock, replacePrivate, appendPrivate, removePrivate } from ${JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'lib', 'data-folder.mjs')).href)};`,
+        `import { fail } from ${JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'lib', 'shared.mjs')).href)};`,
         'const [dir, lock, file, write] = process.argv.slice(2);',
         "const writes = { replace: () => replacePrivate(file, 'new\\n'), append: () => appendPrivate(file, 'new\\n'), remove: () => removePrivate(file), nothing: () => {} };",
-        "withLock(dir, () => { fs.writeFileSync(lock, 'another run'); writes[write](); });",
+        // The lost lock is an error that is thrown. A command reports it and ends, as digest.mjs does for every error.
+        "try { withLock(dir, () => { fs.writeFileSync(lock, 'another run'); writes[write](); }); } catch (e) { fail(e.message); }",
       ].join('\n') + '\n');
       const go = (write) => { fs.rmSync(lock, { force: true }); fs.writeFileSync(kept, 'old\n'); return spawnSync(process.execPath, [paused, od, lock, kept, write], { encoding: 'utf8' }); };
       for (const write of ['replace', 'append', 'remove']) {
@@ -1946,6 +1949,12 @@ try {
       }
       const quiet = go('nothing');
       ok('a run that ends without a write gives back only its own lock, not the one that replaced it', () => { assert.equal(quiet.status, 0, quiet.stderr); assert.equal(fs.readFileSync(lock, 'utf8'), 'another run'); });
+      // The monitor of the watch lives as long as its session. It catches this error and tries again at its next look.
+      ok('in a process that goes on, the lost lock is an error to catch and not the end of the process', () => {
+        fs.rmSync(lock, { force: true }); fs.writeFileSync(kept, 'old\n');
+        assert.throws(() => withLock(od, () => { fs.writeFileSync(lock, 'another run'); replacePrivate(kept, 'new\n'); }), /took over the data folder/);
+        assert.equal(fs.readFileSync(kept, 'utf8'), 'old\n');
+      });
     }
     const bad = (...args) => assert.throws(() => node(args));
     ok('rejects unknown and inherited setting names', () => { bad('--data-dir', data, '--set', 'nope=1'); bad('--data-dir', data, '--set', 'constructor=x'); bad('--data-dir', data, '--set', 'toString=x'); });

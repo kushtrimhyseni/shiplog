@@ -99,9 +99,10 @@ process.on('exit', releaseLock);
  * Before a write made while holding the lock: a run that lost its lock must not write over the run that has it.
  * shortcut: the look and the write are two steps, so a takeover in the moment between them is not seen. Node has
  * no file lock that the system keeps; use one when it does.
+ * Thrown, like the errors of taking the lock: a command reports it and ends, the monitor of the watch tries again.
  */
 function stopIfLockLost() {
-  if (lockHeld && !lockIsOurs()) fail('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
+  if (lockHeld && !lockIsOurs()) throw new Error('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
 }
 /**
  * The run a lock names: 'running', 'ended', 'unknown' when the system will not say (the process is another
