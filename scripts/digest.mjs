@@ -38,7 +38,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkPost } from './lib/review.mjs';
 import { transfer } from './lib/transfer.mjs';
-import { snapshot, continuation } from './lib/snapshots.mjs';
+import { snapshot, continuation, checkQueueLine } from './lib/snapshots.mjs';
 import { OUTPUT_BUDGET, OUTSIDE, ROOTS, fail, tidy, cut, clip } from './lib/shared.mjs';
 import { realDate, resolveDay } from './lib/dates.mjs';
 import { readChecked, ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
@@ -88,7 +88,10 @@ function parseArgs(argv) {
     else if (a === '--settings-file') out.settingsFile = next();
     else if (a === '--set') out.set.push(next());
     else if (a === '--format-entries') out.formatEntries = next();
-    else if (a === '--queue-entries') out.queueEntries = next();
+    else if (a === '--queue-entries') {
+      out.queueEntries = next();
+      if (!out.queueEntries.trim()) fail('--queue-entries needs a nonempty file name.');
+    }
     else if (a === '--queue-clear') out.queueClear = true;
     else if (a === '--queue-drop') out.queueDrop = next();
     else if (a === '--format-pending') out.formatPending = true;
@@ -105,7 +108,10 @@ function parseArgs(argv) {
     else if (a === '--ids') out.ids = next();
     else if (a === '--seen') fail('--seen is no longer used: pass the ids of the notes that were shown, with --ids.');
     else if (a === '--standup') out.standup = next();
-    else if (a === '--project') out.project = next();
+    else if (a === '--project') {
+      out.project = next().trim();
+      if (!out.project) fail('--project needs a nonempty project name.');
+    }
     else if (a === '--project-file') out.projectFile = next();
     else if (a === '--since') out.since = next();
     else if (a === '--aliases') out.aliases = next();
@@ -199,7 +205,11 @@ function skillDoc(name, dataDir) {
   const slashes = (p) => p.split(path.sep).join('/');
   const root = slashes(path.dirname(path.dirname(path.resolve(process.argv[1]))));
   const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'today', name + '.md'), 'utf8');
-  return text.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root).replaceAll('${CLAUDE_PLUGIN_DATA}', () => slashes(dataDir));
+  // Only double-quoted command arguments need Bash escaping. File tools use the literal path.
+  return text.replace(/("?)\$\{CLAUDE_PLUGIN_(ROOT|DATA)\}/g, (_, quote, name) => {
+    const folder = name === 'ROOT' ? root : slashes(dataDir);
+    return quote ? quote + folder.replace(/["\\$`]/g, '\\$&') : folder;
+  });
 }
 
 /* ---------------------------------------------------------------- main */
@@ -291,7 +301,9 @@ async function main() {
     const file = dataFile(args.dataDir, args.formatEntries, '--format-entries');
     workFileId(file, 'approved', '--format-entries');
     const entries = readEntriesFile(file, true);
-    const text = entries.map(pageLine).join('\n');
+    const lines = entries.map(pageLine);
+    lines.forEach(checkQueueLine);
+    const text = lines.join('\n');
     if (text.length >= OUTPUT_BUDGET) fail('Format fewer entries at once. Keep the remaining entries for another batch.');
     process.stdout.write(text + '\n');
     // Said apart from the lines, which go onto the page as they are, and without the text that was hidden.
@@ -318,7 +330,7 @@ async function main() {
     }
     // The name keeps the spaces inside it: the page tells "Juniper  Web" from "Juniper Web", and each is asked for
     // by its own name. Only its ends are trimmed.
-    let project = args.project ? args.project.trim() : null;
+    let project = args.project ?? null;
     // A name read from a file never passes through a shell, so it may hold any character: Research & Design.
     if (args.projectFile !== undefined) {
       const file = dataFile(args.dataDir, args.projectFile, '--project-file');
@@ -419,6 +431,7 @@ async function main() {
       const file = dataFile(args.dataDir, args.queueEntries, '--queue-entries');
       workFileId(file, 'approved', '--queue-entries');
       entries = readEntriesFile(file, true);
+      entries.forEach((entry, index) => checkQueueLine(pageLine(entry), index));
     }
     if (args.set.length) cfg = saveSettings(args.dataDir, args.set);
     let aside = 0, redacted = [];

@@ -8,6 +8,20 @@ function location(dir, id, create) {
   return dataFile(dir, path.join(dir, 'snapshot-' + id + '.json'), '--snapshot', create);
 }
 
+// Reserve space for the cursor and separators. Validate new lines against the largest
+// first-page header, even when the queue currently has no unreadable lines.
+const pageOverhead = header => JSON.stringify(header).length + 100;
+const recordSize = value => JSON.stringify(value).length + 1;
+const queueOverhead = pageOverhead({
+  pendingCount: Number.MAX_SAFE_INTEGER, unreadableQueueLines: Number.MAX_SAFE_INTEGER, lines: []
+});
+
+export function checkQueueLine(line, index) {
+  if (queueOverhead + recordSize(line) > OUTPUT_BUDGET) {
+    throw new Error(`Entry ${index + 1} exceeds the queue snapshot budget. Shorten it before approving.`);
+  }
+}
+
 function paginate(data, id, offset) {
   const { entries, pending, lines, ...header } = data;
   const result = offset ? {} : header;
@@ -15,12 +29,12 @@ function paginate(data, id, offset) {
   else result.entries = [];
   const fields = lines ? ['lines'] : ['entries', 'pending'];
   let index = 0;
-  let size = JSON.stringify(result).length + 100;
+  let size = pageOverhead(result);
   if (size >= OUTPUT_BUDGET) throw new Error('Too many project names to display safely. Narrow the project selection.');
   for (const key of fields) {
     for (const value of data[key] ?? []) {
       if (index++ < offset) continue;
-      size += JSON.stringify(value).length + 1;
+      size += recordSize(value);
       if (size > OUTPUT_BUDGET || result[key]?.length >= 40) {
         if (index === offset + 1) throw new Error('One record exceeds the output budget. Shorten it before approving.');
         if (!id) throw new Error('Output is too long. Repeat with --snapshot RUN and follow every next cursor.');
