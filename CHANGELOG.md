@@ -24,6 +24,22 @@ Fixed, from a real page upgrade on 1.5.2.
   leave it in place: removing it with `edit_version`, as the server's
   publish answer suggests, would publish the page a second time.
 
+Also fixed since 1.5.2:
+
+- A queued entry too long to be read back from the queue is now stopped
+  when it is formatted or queued, with "Entry N exceeds the queue snapshot
+  budget", so it can be shortened and approved again. Before, it was queued
+  and the queue could not show it.
+- Updating a Work Log page copied by hand now keeps the page's
+  `worklog-template` tag above its data block, so a page from before
+  template 13 has its entries counted as that page counts them. The check
+  before publishing compares `fromVersion` with that tag as well as the
+  number of entries.
+- `--project` and `--queue-entries` refuse an empty value.
+- The plugin and data folders written into the `--doc` instructions are
+  escaped inside double-quoted commands, so a folder name holding `"`, `$`,
+  a backtick or a backslash no longer breaks the command.
+
 ## 1.5.2
 
 Fixed, from the first real run of 1.5.1.
