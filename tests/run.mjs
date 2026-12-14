@@ -1866,6 +1866,25 @@ try {
       const left = node(['--data-dir', many, '--format-pending']).trim().split('\n').filter(Boolean).length;
       ok('entries queued by several runs at once are all kept', () => { assert.deepEqual(failed, []); assert.equal(left, ROUNDS * RUNS); });
       ok('no lock is left behind', () => assert.ok(!fs.existsSync(path.join(many, '.lock'))));
+      // Another run replaces the queue between this run's look at the file's name and the reading of what the look
+      // found: the look then shows a file with no name left. Given here by hand, as the moment is too short to wait for.
+      const noName = (times) => {
+        const hook = path.join(tmp, `lstat-no-name-${times}.cjs`);
+        fs.writeFileSync(hook, `
+          const fs = require('node:fs'), path = require('node:path'), lstat = fs.lstatSync;
+          let left = ${times};
+          fs.lstatSync = function (file, ...more) {
+            const st = lstat(file, ...more);
+            if (left === 0 || more.length || path.basename(String(file)) !== 'pending.jsonl') return st;
+            left--;
+            return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { nlink: 0 });
+          };
+        `);
+        return spawnSync(process.execPath, ['--require', hook, script, '--data-dir', many, '--format-pending'], { encoding: 'utf8' });
+      };
+      const once = noName(1), always = noName(99);
+      ok('a queue that another run replaces at the moment it is looked at is looked at again, and read', () => { assert.equal(once.status, 0, once.stderr); assert.equal(once.stdout.trim().split('\n').filter(Boolean).length, ROUNDS * RUNS); });
+      ok('a file that stays without a name is refused as before, and the run stops', () => { assert.equal(always.status, 2, always.stdout); assert.match(always.stderr, /pending\.jsonl could not be read \(expected a user-owned plain file with one name\)/); });
       // A lock left by a run that was killed is old: it is taken over.
       const lock = path.join(many, '.lock');
       fs.writeFileSync(lock, ''); const old = new Date(Date.now() - 5 * 60 * 1000); fs.utimesSync(lock, old, old);
