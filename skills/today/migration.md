@@ -38,9 +38,11 @@ To update:
    file, copy by hand only after explicit consent to bring all projects
    into the conversation. Otherwise queue the work. For an approved copy, find the page's data block, the `<script>`
    element with the id `worklog-data`, from its opening tag to its closing
-   `</script>`. Save that element alone, with your file-writing tool, to
-   `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`. The rest of the old
-   page is not needed, since the new page comes from the bundled template.
+   `</script>`. For the rebuild, copy the original `worklog-template` meta tag
+   unchanged on a line above that element. Omit the tag only if the original
+   has none. The version determines how the original page counts entries.
+   Save the result with your file-writing tool to
+   `${CLAUDE_PLUGIN_DATA}/page-old-<run>.html`.
    Copy every line of the block exactly: never retype, reword or leave out
    one. Every page this plugin has made has that element. If a page has none,
    it is not a Work Log page the plugin can read: queue any approved entry
@@ -90,9 +92,9 @@ To update:
    and the number of entries with `shownEntries`. A page with a lower
    number shows no check value: compare the number of entries alone. The
    number is the one you read from the page's `<meta>` tag when you opened
-   it, never `fromVersion`: a copy of the data block alone has none, and a
-   downloaded page gives that same number. If the numbers differ, the copy is missing lines:
-   do not publish. If the check
+   it, never `fromVersion` alone.
+   If the original had a version tag, check that `fromVersion` matches it.
+   If the version or the entry count differs, do not publish. If the check
    values differ, the copy lost or changed a line, such as a correction
    posted in an earlier run, which leaves the number of entries as it was: do
    not publish either. Save the copy again as in step 1 and run the command
@@ -145,7 +147,8 @@ To update:
    verified yet, as described below, then stop. Then verify what was
    published: read the page back, save a new copy over
    `page-old-<run>.html` as in step 1, downloaded again when you can and the
-   download deleted, and compare it with the page that was built:
+   download deleted. For a manual readback at this step save only the data
+   block, without the meta tag. Compare it with the page that was built:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --same-page "${CLAUDE_PLUGIN_DATA}/page-old-<run>.html"

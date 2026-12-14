@@ -168,6 +168,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 
 If the output is too long, split the draft into smaller batches and finish
 review, posting or queueing one batch at a time. Never use a partial output.
+If one entry exceeds the queue snapshot budget, shorten that entry with
+the user, format it again and get approval for the revised text.
 If identifiers exceed the limits, ask for a shorter unambiguous name.
 Review every normalization warning including clipping and rounding.
 

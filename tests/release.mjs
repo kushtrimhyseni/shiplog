@@ -565,3 +565,88 @@ test('the today skill gets its further instructions from the script, never by op
   assert.deepEqual([...new Set(asked)].sort(), ['drafting', 'migration', 'page-settings', 'settings']);
   assert.match(skill, /^allowed-tools: Bash\(node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/digest\.mjs" \*\)$/m);
 });
+
+test('an empty replacement path cannot clear the queue or change settings', () => {
+  const { put, cli, json } = fixture();
+  const approved = put('approved-' + run + '.json', [row]);
+  json('--queue-entries', approved);
+  for (const value of ['', '   ']) {
+    const result = cli('--queue-clear', '--queue-entries', value, '--set', 'standupDays=mon');
+    assert.equal(result.status, 2);
+    assert.deepEqual(json('--format-pending'), row);
+    assert.deepEqual(json('--settings'), {});
+  }
+  assert.equal(json('--queue-clear').pendingCount, 0);
+});
+
+test('manual migration counts the source template while preserving both rows', () => {
+  const { put, json, dir } = fixture();
+  const entry = { ...row, date: '2025-01-01' };
+  const html = page(entry, { ...entry, repo: 'web' });
+  const block = /<script[^>]*id="worklog-data">[\s\S]*?<\/script>/.exec(html)[0];
+  const build = text => json('--rebuild-page', put('page-old-' + run + '.html', text),
+    '--out', path.join(dir, 'page-new-' + run + '.html'));
+  const legacy = build(html.replace('worklog-template" content="13"', 'worklog-template" content="12"'));
+  assert.equal(legacy.shownEntries, 1);
+  assert.equal(build(block).shownEntries, legacy.shownEntries);
+  for (const version of [12, 13]) {
+    const manual = build('<meta name="worklog-template" content="' + version + '">\n' + block);
+    assert.equal(manual.fromVersion, String(version));
+    assert.equal(manual.shownEntries, version === 12 ? 1 : 2);
+    assert.equal(manual.entries, 2);
+    assert.equal(manual.pageCheck, legacy.pageCheck);
+  }
+  const instructions = fs.readFileSync(new URL('../skills/today/migration.md', import.meta.url), 'utf8');
+  assert.match(instructions, /copy the original `worklog-template` meta tag/i);
+});
+
+test('printed Bash commands keep literal path characters and file tools get the original path', () => {
+  const { dir } = fixture();
+  const data = path.join(dir, 'Team $Cash');
+  const call = (...args) => execFileSync(process.execPath, [script, '--data-dir', data, ...args], { encoding: 'utf8' });
+  call('--set', 'recordSessionTime=true');
+  const doc = call('--doc', 'settings');
+  const plain = data.split(path.sep).join('/');
+  assert.ok(doc.includes('--data-dir "' + plain.replace('$Cash', '\\$Cash') + '"'));
+  assert.ok(doc.includes('to save `' + plain + '/settings-<run>.json`'));
+  if (process.platform !== 'win32') {
+    const command = doc.split('`').find(s => s.startsWith('node ') && s.endsWith(' --settings'));
+    const result = execFileSync('/bin/bash', ['-c', command], {
+      env: { HOME: dir, PATH: process.env.PATH, Cash: 'demo' }, encoding: 'utf8'
+    });
+    assert.equal(JSON.parse(result).recordSessionTime, true);
+  }
+});
+
+test('an explicit blank project cannot return a cross-project standup', () => {
+  const { put, cli, json } = fixture();
+  const args = ['--standup', put('standup-page-' + run + '.html', page(row, { ...row, repo: 'web' })), '--date', '2026-12-14'];
+  for (const blank of ['', '   ']) {
+    const result = cli(...args, '--project', blank);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+  }
+  assert.equal(json(...args).entries.length, 2);
+  assert.deepEqual(json(...args, '--project', ' api ').entries.map(e => e.project), ['api']);
+});
+
+test('a page line must also fit a queue snapshot before approval or replacement', () => {
+  const { put, cli, json } = fixture();
+  const name = 'approved-' + run + '.json';
+  json('--queue-entries', put(name, [row]));
+  const text = '&'.repeat(1200);
+  const file = put(name, [{ ...row, problem: text, fix: text, why: text }]);
+  for (const args of [['--format-entries', file], ['--queue-clear', '--queue-entries', file, '--set', 'standupDays=mon']]) {
+    const result = cli(...args);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /shorten/i);
+    assert.equal(result.stdout, '');
+  }
+  assert.deepEqual(json('--settings'), {});
+  assert.deepEqual(json('--format-pending', '--snapshot', run).lines, [pageLine(row)]);
+  const smaller = { ...row, problem: text, fix: text };
+  put(name, [smaller]);
+  assert.deepEqual(json('--format-entries', file), smaller);
+  assert.equal(json('--queue-clear', '--queue-entries', file).pendingCount, 1);
+  assert.deepEqual(json('--format-pending', '--snapshot', run).lines, [pageLine(smaller)]);
+});

@@ -146,11 +146,13 @@ const named = (e) => `${e.date} ${e.ticket || 'no ticket'}: ${clip(e.title, 80)}
  */
 export function rebuildPage(oldHtml, templateHtml, posted = null) {
   const source = dataBlock(oldHtml);
+  // Manual copies retain the source tag. Pages from before versioning use legacy counts.
+  const from = TEMPLATE_VERSION.exec(oldHtml)?.[1] ?? null;
   if (source) {
     const rows = source.block.split('\n').map(line => line.trim()).filter(Boolean);
     const count = rows.filter(line => line === MARKER).length;
     if (count > 1 || (count && rows.at(-1) !== MARKER) ||
-        (!count && Number(TEMPLATE_VERSION.exec(oldHtml)?.[1]) >= 12)) {
+        (!count && Number(from) >= 12)) {
       throw new Error('The Work Log has a missing, duplicate or misplaced marker. Check the original page.');
     }
   }
@@ -231,8 +233,8 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
   const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
   const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
   return {
-    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines, Number(TEMPLATE_VERSION.exec(oldHtml)?.[1] ?? 13) < 13), check: pageCheck(lines), unreadable, superseded, redacted, changed, details,
-    notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
+    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines, Number(from) < 13), check: pageCheck(lines), unreadable, superseded, redacted, changed, details,
+    notes, from, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
     posted: posted ? latest.size : undefined,
   };
 }
