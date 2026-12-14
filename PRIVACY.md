@@ -169,13 +169,15 @@ agreement with Anthropic, not by this policy.
   a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
-  For each checkout you watch with `/shiplog:watch` there are two small
-  files: one that says whether the watch is on, one with the id of the
-  last start or stop the monitor took. They stay until
-  you uninstall the plugin. For each time the monitor reports that `HEAD`
-  moved there is a file with the checkout's folder, the ids of the commits `HEAD`
-  named before and after, and the time. It holds no commit message, and a
-  command that runs a day or more later deletes it.
+  For each session and checkout you watch, Shiplog uses a hash of the
+  checkout path and Claude Code session ID to name a switch file. The file
+  holds a random request ID, the on/off setting and its acknowledgement.
+  A stop removes it. Closing a session without stopping can leave this file
+  until uninstall. Each reported change saves the checkout path, the previous
+  and current commit IDs and the time. A separate file per checkout stores
+  the latest reported commit ID and time to avoid duplicate alerts across
+  windows. These files contain no commit messages. The cleanup sweep removes
+  event and duplicate-check files older than a day.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
   have other owners or viewers, including the public. Review the destination

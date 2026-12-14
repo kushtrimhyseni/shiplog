@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fail } from './shared.mjs';
 import { git, repoRoot, rootName } from './git.mjs';
-import { readChecked, writePrivate, replacePrivate, dataFile, newRunId, WORK } from './data-folder.mjs';
+import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dataFile, newRunId, WORK } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- watch */
 
@@ -16,10 +16,17 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // A path inside the double quotes of a command, spelled as the skills' own commands spell it.
 const inQuotes = (p) => p.split(path.sep).join('/').replace(/["\\$`]/g, '\\$&');
 
-/** The two files of a checkout's watch: the switch a start or a stop writes, and the token the monitor last took. */
+const key = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 12);
+
+// Claude Code sets the same ID in the plugin monitor and its session's Bash tool.
+// Never let a missing ID turn into one shared switch for every window.
 function filesOf(dataDir, root) {
-  const base = path.join(dataDir, 'watch-' + createHash('sha256').update(root).digest('hex').slice(0, 12));
-  return { control: base + '.json', seen: base + '.seen' };
+  const session = process.env.CLAUDE_CODE_SESSION_ID;
+  if (!session?.trim()) fail('Watch needs a Claude Code session ID. /shiplog:today works as before.');
+  return {
+    control: path.join(dataDir, 'watch-' + key(root, session) + '.json'),
+    last: path.join(dataDir, 'watch-last-' + key(root) + '.json'),
+  };
 }
 
 /** The switch of a watch, or null when there is none. One that cannot be understood counts as off. */
@@ -28,8 +35,33 @@ function readControl(file) {
   try { text = readChecked(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   try {
     const control = JSON.parse(text);
-    return control && typeof control.token === 'string' ? control : null;
+    return control && typeof control.token === 'string' && WORK.id.test(control.token) &&
+      typeof control.active === 'boolean' ? control : null;
   } catch { return null; }
+}
+
+// Called with the data lock held. Two sessions can see the same tip a poll or
+// two apart. A later move back to that tip is eligible again.
+function report(dataDir, last, root, event, script, print) {
+  let previous;
+  try { previous = JSON.parse(readChecked(last)); }
+  catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
+  const now = Date.now();
+  const age = now - previous?.at;
+  if (previous?.to === event.to && age >= 0 && age < WATCH.quietMs * 2) return;
+  const id = newRunId();
+  const file = path.join(dataDir, `watch-event-${id}.json`);
+  writePrivate(file, JSON.stringify({ root, ...event, at: new Date(now).toISOString() }) + '\n', true);
+  let recorded = false;
+  try {
+    replacePrivate(last, JSON.stringify({ to: event.to, at: now }) + '\n');
+    recorded = true;
+    print(`shiplog watch: HEAD of this checkout moved. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
+  } catch (e) {
+    if (recorded) removePrivate(last);
+    removePrivate(file);
+    throw e;
+  }
 }
 
 /**
@@ -60,7 +92,7 @@ export function monitor(dataDir, cwd, script, print) {
   const { root } = repoRoot(cwd);
   if (!root) return null;
   const files = filesOf(dataDir, root);
-  let state = null, taken = null, said = null;
+  let state = null, said = null;
   const look = () => {
     try {
       const control = readControl(files.control);
@@ -68,13 +100,16 @@ export function monitor(dataDir, cwd, script, print) {
         const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         return head && COMMIT.test(head) ? head : null;
       });
-      state = next.state;
-      if (control && control.token !== taken) { writePrivate(files.seen, control.token); taken = control.token; }
-      if (next.event) {
-        const id = newRunId();
-        writePrivate(path.join(dataDir, `watch-event-${id}.json`), JSON.stringify({ root, ...next.event, at: new Date().toISOString() }) + '\n', true);
-        print(`shiplog watch: HEAD of this checkout moved. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
+      if (control && (!control.acknowledged || next.event)) {
+        withLock(dataDir, () => {
+          // A stop or a new start may have arrived during the git read.
+          if (readControl(files.control)?.token !== control.token) return;
+          if (!control.acknowledged) replacePrivate(files.control, JSON.stringify({ ...control, acknowledged: true }) + '\n');
+          if (next.event) report(dataDir, files.last, root, next.event, script, print);
+        });
       }
+      // A failed write leaves the previous baseline intact for the next tick.
+      state = next.state;
       said = null;
     } catch (e) {
       // A problem that stays is said once, not every two seconds.
@@ -91,13 +126,21 @@ export function setWatch(dataDir, cwd, on) {
   const { root } = repoRoot(cwd);
   if (!root) fail('This folder is not inside a git checkout, so there is nothing to watch. /shiplog:today reads the day\'s work as before.');
   const files = filesOf(dataDir, root), token = newRunId();
-  const write = (active) => replacePrivate(files.control, JSON.stringify({ active, token }) + '\n');
-  const taken = () => { try { return readChecked(files.seen) === token; } catch { return false; } };
-  write(on);
-  let answered = taken();
-  for (const end = Date.now() + WATCH.ackMs; !answered && Date.now() < end; answered = taken()) pause(WATCH.ackStepMs);
-  // No monitor took the start. Left on, a monitor of another session would begin to watch without being asked.
-  if (on && !answered) write(false);
+  withLock(dataDir, () => replacePrivate(files.control, JSON.stringify({ active: on, token }) + '\n'));
+  // Never hold the lock while waiting for the monitor. Only the current
+  // request can clean up its switch, including on a timeout.
+  const end = Date.now() + WATCH.ackMs;
+  while (Date.now() < end) {
+    const current = readControl(files.control);
+    if (current?.token !== token || current.acknowledged) break;
+    pause(WATCH.ackStepMs);
+  }
+  const answered = withLock(dataDir, () => {
+    const current = readControl(files.control);
+    if (current?.token !== token) fail('A newer watch command superseded this one. Its setting was left alone.');
+    if (!on || !current.acknowledged) removePrivate(files.control);
+    return current.acknowledged === true;
+  });
   return { watching: on && answered, monitor: answered, checkout: rootName(root), path: root };
 }
 

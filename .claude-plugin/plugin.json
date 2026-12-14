@@ -28,7 +28,7 @@
         "name": "watch",
         "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs\" --data-dir \"${CLAUDE_PLUGIN_DATA}\" --watch-monitor",
         "description": "New commits in the checkout that /shiplog:watch watches",
-        "when": "on-skill-invoke:watch"
+        "when": "on-skill-invoke:shiplog:watch"
       }
     ]
   }

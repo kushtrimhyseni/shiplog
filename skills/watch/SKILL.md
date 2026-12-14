@@ -30,7 +30,8 @@ answer. If it fails, show its message and stop.
   ignored; a few seconds after a commit it tells this session; this version
   only reports that `HEAD` moved, so a branch switch, a pull or a reset is
   reported too, and `/shiplog:today` still does the review at the end of the
-  day; `/shiplog:watch stop` ends the watch.
+  day. `/shiplog:watch stop` ends the watch in this session only. If several
+  windows watch this checkout, the first to report the change gets the alert.
 - If `monitor` is false, the watch is not on. Say so, and say what it needs:
   an interactive Claude Code session of a version that runs plugin monitors,
   started in a folder of this checkout. Say that `/shiplog:today` works as
@@ -42,9 +43,10 @@ answer. If it fails, show its message and stop.
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --watch stop
 ```
 
-Say that the watch of `checkout` is off. When `monitor` is true, the running
+If the command fails, show its message and stop. Otherwise say that the watch
+of `checkout` is off in this session. When `monitor` is true, the running
 monitor took the stop: it reads nothing of the checkout until the watch is
-started again. When it is not, no monitor was watching this checkout.
+started again. When it is false, the monitor did not confirm the stop.
 
 ## When the watch reports
 

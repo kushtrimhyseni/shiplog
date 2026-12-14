@@ -113,9 +113,10 @@ end of the day.
   does not answer, the command says that the watch is not on.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
-- The watch belongs to the checkout, not to one session. Two sessions that
-  watch the same checkout each report the same commits, a start in one wakes
-  the idle monitor of the other, and a stop in one stops both.
+- Each session starts and stops its own watch. If two windows watch the
+  same checkout, the first to report a change gets the notification. Shiplog
+  suppresses reports of the same tip for 12 seconds. Monitor messages and
+  their replies are excluded from work summaries and session time.
 
 ## What counts as finished
 
@@ -497,6 +498,7 @@ Layout:
 skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
 skills/standup/SKILL.md           the /shiplog:standup command
+skills/watch/SKILL.md             the /shiplog:watch command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 scripts/lib/                      the script's modules, one per area
 templates/work-log.html           the Work Log artifact page
