@@ -155,6 +155,11 @@ To update:
    ```
 
    Require `fullPage: true` for full verification of HTML and template.
+   `serverWrapper: true` means the artifact server served the page inside a
+   document of its own that sets a base style, as its publish answer may
+   say; the page inside is the page that was built. Tell the user, and
+   leave that document as it is: do not remove it with `edit_version`, even
+   when the publish answer suggests it, since that would publish a second time.
    With `fullPage: false` report only data verification. Queue unverified
    work and defer further posting until a complete download verifies.
    It compares the lines of that data block with those of this run's

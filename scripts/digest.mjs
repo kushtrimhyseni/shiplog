@@ -178,7 +178,8 @@ function printHelp() {
     '      [--posted LINES]                LINES is posted-RUN.json: the lines this run put on the page before. PAGE must show',
     '                                      each of them for its day and ticket, or it is not a whole copy and nothing is built',
     '  --same-page PAGE                    PAGE is page-old-RUN.html, read back after publishing: check that its lines are those',
-    '                                      of page-new-RUN.html, in the same order',
+    '                                      of page-new-RUN.html, in the same order; a whole page must be that page, alone or',
+    '                                      inside the artifact server\'s own document (serverWrapper: true)',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
     '  --doc NAME                          print further instructions of the today skill (' + DOCS.join(', ') + '),',
@@ -273,7 +274,7 @@ async function main() {
     try { result = samePage(readChecked(built), readChecked(read)); }
     catch (e) { fail(e.message); }
     if (result.differs) fail(`The published page is not the page that was built. ${result.differs}`);
-    process.stdout.write(JSON.stringify({ ok: true, same: true, fullPage: result.fullPage, lines: result.lines }, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, same: true, fullPage: result.fullPage, serverWrapper: result.serverWrapper, lines: result.lines }, null, 2) + '\n');
     return;
   }
   if (args.settingsRule) {

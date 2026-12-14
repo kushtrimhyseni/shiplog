@@ -22,6 +22,11 @@ const S = {
   pgpBegin: '-----BEGIN PGP ' + 'PRIVATE KEY BLOCK-----',
   pgpEnd: '-----END PGP ' + 'PRIVATE KEY BLOCK-----'
 };
+// A page as the artifact server serves it after publishing over a page with a base style: inside a document of its
+// own, byte for byte as read_file downloaded it on 2026-12-14. The page's own document follows the line break.
+const SERVER_HEAD = '<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>\n';
+const SERVER_TAIL = '\n</body></html>';
+const serverWrapped = (html) => SERVER_HEAD + html + SERVER_TAIL;
 // The fixtures are built around today's date, and git stamps commits with the real time. A run that crosses
 // midnight therefore cannot pass, so close to midnight the run waits until the new day has started.
 {
@@ -1572,6 +1577,20 @@ try {
     ok('rebuilding keeps the entries and reports the bad line', () => { assert.equal(rebuilt.entries, 2); assert.equal(rebuilt.unreadable.length, 1); assert.equal(rebuilt.from, null); assert.equal(rebuilt.to, version); });
     ok('the data block alone rebuilds to the same page, so the whole old page need not be saved', () => { const only = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(old)[0]; assert.ok(only.length < old.length / 5); assert.equal(rebuildPage(only, page).html, rebuildPage(old, page).html); });
     ok('a whole page, as the artifact tool downloads it, rebuilds as its data block does and gives its own template number', () => { const only = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(filled)[0]; const whole = rebuildPage(filled, page); assert.equal(whole.from, version); assert.equal(rebuildPage(only, page).from, null); assert.equal(whole.html, rebuildPage(only, page).html); });
+    {
+      // The artifact server can serve a page inside a document of its own. Every reader of a downloaded page must
+      // read the page inside as it reads the page alone.
+      const wrapped = serverWrapped(filled), alone = rebuildPage(filled, page), inside = rebuildPage(wrapped, page);
+      ok('a page the artifact server wrapped in its own document rebuilds as the page alone, with its template number and check value', () => { assert.equal(inside.html, alone.html); assert.equal(inside.from, version); assert.equal(inside.check, alone.check); assert.equal(inside.entries, alone.entries); assert.equal(inside.shown, alone.shown); assert.equal(inside.linesIn, alone.linesIn); });
+      ok('the standup reads a page the artifact server wrapped as the page alone', () => { const today = new Date().toISOString().slice(0, 10); assert.deepEqual(standupFrom(wrapped, today, null), standupFrom(filled, today, null)); });
+      const td = path.join(tmp, 'transfer-wrapped'); fs.mkdirSync(td);
+      const download = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'shiplog-dl-')), 'index.html');
+      fs.writeFileSync(download, wrapped);
+      const request = work(td, 'transfer'); fs.writeFileSync(request, JSON.stringify({ action: 'rebuild', path: download }));
+      const r = spawnSync(process.execPath, [script, '--data-dir', td, '--transfer', request], { encoding: 'utf8' });
+      ok('a downloaded page the artifact server wrapped is taken in by --transfer and saved unchanged', () => { assert.equal(r.status, 0, r.stderr); assert.equal(fs.readFileSync(work(td, 'page-old'), 'utf8'), wrapped); });
+      fs.rmSync(path.dirname(download), { recursive: true, force: true });
+    }
     ok('the rebuilt page is the new template with one marker', () => { assert.ok(!rebuilt.html.includes('Old heading')); assert.equal(rebuilt.html.split(marker).length - 1, 1); assert.match(rebuilt.html, /^# UNREADABLE LINE KEPT/m); });
     const again = rebuildPage(rebuilt.html, page);
     ok('rebuilding twice changes nothing', () => { assert.equal(again.entries, 2); assert.equal(again.unreadable.length, 0); assert.equal(again.html, rebuilt.html); });
@@ -1623,7 +1642,22 @@ try {
       const block = /<script[^>]*id="worklog-data"[^>]*>[\s\S]*?<\/script>/.exec(built)[0];
       const [one, two] = [pageLine(corrected), pageLine(fresh)];
       const same = (readBack) => { fs.writeFileSync(oldFile, readBack); return run('--same-page', oldFile); };
-      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, fullPage: readBack === built, lines: 4 }); } });
+      ok('a page read back as it was built is the same page, by its data block alone or whole', () => { for (const readBack of [block, built]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, fullPage: readBack === built, serverWrapper: false, lines: 4 }); } });
+      // The artifact server can put the published page inside a document of its own that sets a base style. The page
+      // inside is still the page that was built, whole: the check says so, and names the wrapper.
+      ok('a page read back inside the artifact server\'s own document is the same whole page, and the wrapper is reported', () => { for (const readBack of [serverWrapped(built), serverWrapped(built).replace(/\n/g, '\r\n')]) { const r = same(readBack); assert.equal(r.status, 0, r.stderr); assert.deepEqual(JSON.parse(r.stdout), { ok: true, same: true, fullPage: true, serverWrapper: true, lines: 4 }); } });
+      for (const [what, readBack] of [
+        ['a wrapper that differs by one character', serverWrapped(built).replace('font:14px', 'font:15px')],
+        ['the wrapper\'s opening alone', SERVER_HEAD + built],
+        ['the wrapper\'s closing alone', built + SERVER_TAIL],
+        ['the wrapper twice', serverWrapped(serverWrapped(built))],
+        ['markup between the wrapper and the page', SERVER_HEAD + '<p>added</p>\n' + built + SERVER_TAIL],
+        ['markup between the page and the wrapper\'s closing', SERVER_HEAD + built + '<p>added</p>' + SERVER_TAIL],
+        ['a changed template inside the wrapper', serverWrapped(built.replace('<html lang="en">', '<html lang="de">'))],
+      ]) {
+        const r = same(readBack);
+        ok(`a page read back with ${what} is not the page that was built`, () => { assert.equal(r.status, 2, r.stdout); assert.match(r.stderr, /^shiplog: The published page is not the page that was built\. The published template or rendering code differs\./); assert.equal(r.stdout, ''); });
+      }
       for (const [what, readBack, said] of [
         ['one line changed', block.replace('New work', 'New w0rk'), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
         ['one line missing', block.replace(two + '\n', ''), /Line 2 of its data block differs.*2026-12-04 ACME-8/],
@@ -2792,6 +2826,7 @@ try {
       ok('the skill stops the update when the count cannot be compared, where it used to go on', () => { assert.match(skill, /If the user cannot look at the page now, do not publish/); assert.ok(!/this comparison was not made, and go on/.test(skill)); });
       ok('the skill tells the rebuild which lines this run posted, in a file of this run that it removes', () => { assert.match(skill, /`\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json`/); assert.match(skill, /add `--posted "\$\{CLAUDE_PLUGIN_DATA\}\/posted-<run>\.json"`/); assert.match(skill, /delete `page-old-<run>\.html`, `page-new-<run>\.html` and `posted-<run>\.json`/); });
       ok('the skill verifies a rebuilt page by comparing what was published with what was built, line by line', () => { assert.match(skill, /--same-page "\$\{CLAUDE_PLUGIN_DATA\}\/page-old-<run>\.html"/); assert.match(skill, /It must report `same`/); assert.match(skill, /It also checks that the marker line `#APPEND-NEW-ENTRIES-ABOVE` is there once, below every other line/); assert.ok(!/run the same command again/.test(skill)); });
+      ok('the skill keeps the artifact server\'s own document around a verified page, and does not publish again to remove it', () => { const flat = skill.replace(/\s+/g, ' '); assert.match(flat, /`serverWrapper: true` means the artifact server served the page inside a document of its own/); assert.match(flat, /Tell the user, and leave that document as it is: do not remove it with `edit_version`, even when the publish answer suggests it, since that would publish a second time\./); });
       ok('the skill says that earlier versions of the artifact may keep the text, and to change a credential', () => { assert.match(skill, /earlier versions of the artifact/); assert.match(skill, /credential[^.]*(changed|rotated)/); });
     }
   }
