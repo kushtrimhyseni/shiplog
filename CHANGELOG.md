@@ -6,6 +6,23 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.5.2
+
+Fixed, from the first real run of 1.5.1.
+
+- `/shiplog:today` gets its further instructions (`settings`, `drafting`,
+  `migration`, `page-settings`) from the script, with `--doc <name>`, and no
+  longer opens those files itself. Opening a file of the plugin asked for
+  permission each time, and stopped a run that cannot ask. The command is
+  one of the script's own, which the skills pre-approve.
+- Those instructions come with the plugin's folder and its data folder
+  written into their commands. Claude Code fills in `${CLAUDE_PLUGIN_ROOT}`
+  and `${CLAUDE_PLUGIN_DATA}` in `SKILL.md` only, so the files held the bare
+  names, which a shell does not know.
+- To be exact about 1.5.1: Claude Code keeps a skill's pre-approval for the
+  turn that starts the skill. After your next message, such as the yes to a
+  draft, the script's commands ask again unless your own settings allow them.
+
 ## 1.5.1
 
 Fixed, from a review of 1.5.0.

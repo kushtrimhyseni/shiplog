@@ -34,8 +34,12 @@ try {
     const dir = path.join(cached, 'skills', name);
     const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
     assert.match(skill, /^disable-model-invocation: true$/m);
-    for (const [, file] of skill.matchAll(/\$\{CLAUDE_SKILL_DIR\}\/([\w-]+\.md)/g)) {
-      assert.ok(fs.statSync(path.join(dir, file)).isFile());
+    assert.match(skill, /^allowed-tools: Bash\(node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/digest\.mjs" \*\)$/m);
+    // The steps a skill prints with --doc come out of the installed copy with its own folder written in.
+    for (const [, doc] of skill.matchAll(/--doc ([\w-]+)/g)) {
+      const text = run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), '--data-dir', path.join(tmp, 'private data'), '--doc', doc]);
+      assert.doesNotMatch(text, /\$\{CLAUDE_/);
+      assert.ok(text.includes('node "' + cached.split(path.sep).join('/') + '/scripts/digest.mjs"'), doc);
     }
   }
   const digest = (...args) => run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), ...args]);

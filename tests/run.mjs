@@ -36,7 +36,8 @@ const S = {
 }
 function readSkill(name) {
   const read = file => fs.readFileSync(path.join(here, '..', 'skills', name, file), 'utf8');
-  return read('SKILL.md').replace(/\$\{CLAUDE_SKILL_DIR\}\/([\w-]+\.md)/g, (_, file) => '\n' + read(file) + '\n');
+  // The steps a skill prints with --doc are part of it.
+  return read('SKILL.md').replace(/--doc ([\w-]+)/g, (all, name) => all + '\n' + read(name + '.md') + '\n');
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
