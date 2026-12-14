@@ -7,6 +7,13 @@ import { realDate } from './dates.mjs';
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
 const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
 export const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
+// The artifact server publishes a page over one that had its base style inside a document of its own that sets
+// that style, and keeps doing so on every later publish. Served, the page is this opening, the page's own
+// document, and this closing, exactly.
+const SERVER_WRAPPER = [
+  '<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>\n',
+  '\n</body></html>',
+];
 
 // Accept the plugin's current and legacy script elements. Skip comments, quoted
 // attributes and raw script bodies. Refuse multiple sources of truth.
@@ -245,6 +252,8 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
  * or one that took another's place.
  * Gives the number of lines, and for a page that differs, where it does: in the words of the built page only,
  * since what the other page holds at that place is not known.
+ * A whole page must also be the built page itself, or the built page inside the artifact server's own document
+ * (`serverWrapper`), with nothing else added.
  */
 export function samePage(builtHtml, readHtml) {
   const built = dataLines(builtHtml), read = dataLines(readHtml);
@@ -266,9 +275,15 @@ export function samePage(builtHtml, readHtml) {
     else if (below) differs = `${below} line(s) of its data block stand below the marker line ${MARKER}: the next entries would be put above them.`;
   }
   const source = dataBlock(readHtml);
+  let serverWrapper = false;
   if (!differs && source.whole) {
     const normalize = html => html.replace(/\r\n/g, '\n').trim();
-    if (normalize(builtHtml) !== normalize(readHtml)) differs = 'The published template or rendering code differs.';
+    const page = normalize(builtHtml), served = normalize(readHtml);
+    // Only the server's exact document around the whole built page, and nothing else between them.
+    const [head, tail] = SERVER_WRAPPER;
+    serverWrapper = served !== page && served.startsWith(head) && served.endsWith(tail) &&
+      served.length >= head.length + tail.length && normalize(served.slice(head.length, -tail.length)) === page;
+    if (served !== page && !serverWrapper) differs = 'The published template or rendering code differs.';
   }
-  return { lines: built.length, differs, fullPage: source.whole };
+  return { lines: built.length, differs, fullPage: source.whole, serverWrapper };
 }

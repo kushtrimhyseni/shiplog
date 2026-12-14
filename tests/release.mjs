@@ -650,3 +650,21 @@ test('a page line must also fit a queue snapshot before approval or replacement'
   assert.equal(json('--queue-clear', '--queue-entries', file).pendingCount, 1);
   assert.deepEqual(json('--format-pending', '--snapshot', run).lines, [pageLine(smaller)]);
 });
+
+/* ---- 1.5.3: a page the artifact server keeps inside its own document ---- */
+test('an upgrade of a page the artifact server wraps verifies whole after publishing, and nothing else added passes', () => {
+  const { put, json, cli, dir } = fixture();
+  // Byte for byte as the server served a Work Log on 2026-12-14: its own document, with the published page inside.
+  const head = '<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>\n';
+  const wrap = html => head + html + '\n</body></html>';
+  const old = put('page-old-' + run + '.html', wrap(page(row).replace('worklog-template" content="13"', 'worklog-template" content="12"')));
+  const rebuilt = json('--rebuild-page', old, '--out', path.join(dir, 'page-new-' + run + '.html'));
+  assert.equal(rebuilt.fromVersion, '12');
+  const built = fs.readFileSync(path.join(dir, 'page-new-' + run + '.html'), 'utf8');
+  put('page-old-' + run + '.html', wrap(built));
+  assert.deepEqual(json('--same-page', old), { ok: true, same: true, fullPage: true, serverWrapper: true, lines: 1 });
+  put('page-old-' + run + '.html', wrap(built.replace('</h1>', ' </h1>')));
+  const changed = cli('--same-page', old);
+  assert.equal(changed.status, 2);
+  assert.match(changed.stderr, /The published template or rendering code differs/);
+});

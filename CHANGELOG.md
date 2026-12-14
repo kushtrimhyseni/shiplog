@@ -6,6 +6,24 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.5.3
+
+Fixed, from a real page upgrade on 1.5.2.
+
+- Updating an older Work Log page no longer fails its check after
+  publishing when the artifact server keeps the page inside a document of
+  its own. The server does this for a page that had a base style: it serves
+  a short document that sets that style, with the published page inside it.
+  `--same-page` stopped with "The published template or rendering code
+  differs", although the page inside was the page that was built, and the
+  run queued its entries. It now takes that document, exactly as the server
+  writes it, around the whole built page with nothing else added, as the
+  same page (`fullPage: true`), and says so with `serverWrapper: true`. Any
+  other difference still fails the check.
+- `--doc migration` tells Claude to mention that document to the user and to
+  leave it in place: removing it with `edit_version`, as the server's
+  publish answer suggests, would publish the page a second time.
+
 ## 1.5.2
 
 Fixed, from the first real run of 1.5.1.
