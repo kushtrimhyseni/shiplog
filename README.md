@@ -277,7 +277,8 @@ credentials in URLs, private keys, and long random strings. It does not
 catch everything: a short password such as `password=123456`, the words
 after the first one in `password: correct horse battery`, and a random
 string with no label that holds only lower-case letters and digits, or a
-`/` (an AWS secret key, for one), stay readable. Names such as `credentials`
+`/`, stay readable. One such string with a `/` is hidden: 40 characters with
+a digit and both cases, the shape of an AWS secret key. Names such as `credentials`
 and `ENCRYPTION_KEY` are hidden when their value is at least 8
 characters with a digit in it, or very long. The texts of an entry you approved go through the same redaction once
 more before it is posted or queued; if that changes an entry, you are shown
@@ -408,8 +409,9 @@ MCP server names included, and the folder it read.
   Claude Code and not time worked. Such entries are labelled "in session".
 - Commands serialize changes to the queue, notes and settings with a
   local lock. An active writer keeps its lock while paused. A competing
-  command times out after three seconds. After 30 seconds the plugin
-  checks for a dead writer before reclaiming a lock.
+  command times out after three seconds. A lock whose writer has ended is
+  reclaimed after a second. One that names no writer is reclaimed after 30
+  seconds.
 - CI runs the digest tests on Linux, macOS and Windows with Node 18,
   22 and current LTS. Some POSIX permission and Git wrapper checks skip
   Windows. The install and browser checks run on Linux.

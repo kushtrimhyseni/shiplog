@@ -41,7 +41,7 @@ import { snapshot, continuation } from './lib/snapshots.mjs';
 import { OUTPUT_BUDGET, OUTSIDE, ROOTS, fail, tidy, cut, clip } from './lib/shared.mjs';
 import { realDate, resolveDay } from './lib/dates.mjs';
 import { readChecked, ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
-import { parseDays, configState, loadConfig, checkPattern, saveSettings, refuseDamagedConfig } from './lib/config.mjs';
+import { parseDays, configState, loadConfig, checkPattern, saveSettings, refuseDamagedConfig, invalidSettingsNote } from './lib/config.mjs';
 import { pageLine, readEntriesFile } from './lib/entries.mjs';
 import { TEMPLATE_VERSION, rebuildPage, samePage } from './lib/page.mjs';
 import { cleanAliases, standupFrom } from './lib/standup.mjs';
@@ -112,6 +112,17 @@ function parseArgs(argv) {
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
+  // Each of these does one thing and exits, so a second one in the same call would be left out in silence.
+  // Saving settings and changing the queue are one command: both are checked before either is written.
+  const given = (v) => v !== undefined && v !== false;
+  const commands = [
+    ['--check-post', out.checkPost], ['--transfer', out.transfer], ['--next-page', out.nextPage], ['--template-version', out.templateVersion],
+    ['--rebuild-page', out.rebuildPage], ['--same-page', out.samePage], ['--settings-rule', out.settingsRule], ['--format-pending', out.formatPending],
+    ['--format-entries', out.formatEntries], ['--standup', out.standup], ['--run-id', out.runId], ['--add-note', out.addNote],
+    ['--clear-notes', out.clearNotes], ['--list-notes', out.listNotes], ['--queue-drop', out.queueDrop], ['--settings', out.settings], ['--inspect', out.inspect || undefined],
+    ['--set, --settings-file, --queue-entries or --queue-clear', out.set.length || out.settingsFile !== undefined || out.queueEntries !== undefined || out.queueClear || undefined],
+  ].filter(([, v]) => given(v)).map(([name]) => name);
+  if (commands.length > 1) fail(`${commands.join(' and ')} cannot be used together: each is a command of its own. Nothing was done. Run them one at a time.`);
   return out;
 }
 
@@ -265,7 +276,7 @@ async function main() {
     const today = resolveDay(args.date).label;
     if (args.since !== undefined && (!realDate(args.since) || args.since >= today)) fail(`--since must be a real date before ${today}, as YYYY-MM-DD, got "${args.since}"`);
     const days = parseDays(loadConfig(args.dataDir).standupDays);
-    refuseDamagedConfig();
+    refuseDamagedConfig('standupDays');
     const page = dataFile(args.dataDir, args.standup, '--standup');
     // The page, the settings and the project name are one run's files: a file of another run is refused.
     const run = workFileId(page, 'standup-page', '--standup');
@@ -352,6 +363,8 @@ async function main() {
     const config = loadConfig(args.dataDir);
     refuseDamagedConfig();
     process.stdout.write(JSON.stringify(config) + '\n');
+    // Said apart from the settings, so that what is printed holds only values that are used.
+    if (invalidSettingsNote()) process.stderr.write('shiplog: ' + invalidSettingsNote() + '\n');
     return;
   }
   if (args.settingsFile !== undefined) {
@@ -403,6 +416,7 @@ async function main() {
   // A standup for one project: read before anything else, so a file that cannot be read stops the run at once.
   const keep = args.reposFile !== undefined ? readRepos(args.dataDir, args.reposFile) : null;
   if (configState.damaged) warnings.push(`The settings file ${configState.damaged} is not valid JSON or contains invalid settings and was ignored, so no Work Log address is known. Repair or delete it before posting: do not create a new Work Log because of this.`);
+  if (invalidSettingsNote()) warnings.push(invalidSettingsNote());
 
   if (!fs.existsSync(root)) warnings.push(`No session folder at ${root}. Nothing to read on this machine.`);
 

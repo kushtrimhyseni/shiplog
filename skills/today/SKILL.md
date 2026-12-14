@@ -2,6 +2,7 @@
 description: Draft today's work log from this machine's Claude Code sessions and git history, then post the approved entries to the user's Work Log artifact. Run at the end of the day.
 argument-hint: "[today | yesterday | YYYY-MM-DD | settings [show | set KEY VALUE | clear KEY]]"
 disable-model-invocation: true
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" *)
 ---
 
 # Log today's finished tickets
@@ -182,7 +183,8 @@ there and `pending` holds a short list. The lines from step 1 are complete.
 
 ### Find the artifact
 
-Read `config.artifact`. If settings are damaged, never create a replacement.
+Read `config.artifact`. If settings are damaged, or a warning says the saved
+`artifact` is not valid, never create a replacement: ask for the address.
 When there is no address, offer to use an existing Work Log or create a
 private one. Get explicit permission to create a blank private "Work Log"
 from `${CLAUDE_PLUGIN_ROOT}/templates/work-log.html` unchanged. Confirm its
@@ -241,7 +243,8 @@ using this file for recovery. On mismatch, ask again.
    the page, and do not touch any existing line.
 4. Republish to the same artifact only after the final access and revision check.
    Write `${CLAUDE_PLUGIN_DATA}/observed-<run>.json` in the review format,
-   using the fresh metadata and the exact objects about to be inserted.
+   using the fresh metadata, the same saved `artifact` address and the
+   exact objects about to be inserted.
    Leave the original review unchanged. Run
 
    ```bash

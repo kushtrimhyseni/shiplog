@@ -22,6 +22,9 @@ function hideIfRandom(run) {
   for (const piece of run.split(/[/_.=-]+/)) {
     if (piece.length >= 24 && /\d/.test(piece) && /[a-z]/.test(piece) && /[A-Z]/.test(piece)) return '[redacted]';
   }
+  // An AWS secret key is 40 characters that can hold "/", which cuts it into short pieces above.
+  // shortcut: a path of exactly 40 such characters with a digit and both cases is hidden too; tell them apart if that is reported.
+  if (/^[A-Za-z0-9+/]{40}$/.test(run) && /\d/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run)) return '[redacted]';
   return run;
 }
 
@@ -58,7 +61,7 @@ const SECRET_RULES = [
   [/\bdckr_pat_[A-Za-z0-9_-]{16,}/g, '[redacted]'],
   [/\bhf_[A-Za-z0-9]{20,}/g, '[redacted]'],
   [/\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, '[redacted]'],
-  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted]'],
+  [/\b(?:xox[abeprs]|xapp)-[A-Za-z0-9-]{10,}/g, '[redacted]'],
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[redacted]'],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, '[redacted]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, '[redacted]'],

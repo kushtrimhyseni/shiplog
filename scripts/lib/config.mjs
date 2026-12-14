@@ -55,7 +55,21 @@ export function parseRoots(text) {
   return out;
 }
 
-export const configState = { damaged: null };
+// `damaged`: the file, when it cannot be read as settings at all. `invalid`: the known settings whose saved value
+// cannot be used, with that value as saved.
+export const configState = { damaged: null, invalid: {} };
+/** The value a setting is used with, from the value saved for it. Throws when that one cannot be used. */
+function savedValue(k, v) {
+  if (typeof v !== CONFIG_KEYS[k]) throw new Error();
+  if (k === 'artifact') return artifactUrl(v);
+  if (k === 'standupDays' && !parseDays(v)) throw new Error();
+  if (k === 'repoRoots' && !v.split(',').every(p => path.isAbsolute(p.trim()))) throw new Error();
+  if (k === 'ticketPattern') {
+    if (v.length > 256) throw new Error();
+    new RegExp(v, 'i');
+  }
+  return v;
+}
 export function loadConfig(dataDir) {
   if (!dataDir) return {};
   const file = path.join(dataDir, 'config.json');
@@ -65,31 +79,36 @@ export function loadConfig(dataDir) {
   // A file that is there but cannot be read as JSON is not the same as no settings: it is reported, and it is
   // never replaced by a fresh one, which would lose the address of the Work Log.
   try { cfg = JSON.parse(text); } catch { configState.damaged = file; return {}; }
-  try {
-    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error();
-    for (const [k, type] of Object.entries(CONFIG_KEYS)) {
-      if (!Object.hasOwn(cfg, k)) continue;
-      if (typeof cfg[k] !== type) throw new Error();
-      if (k === 'artifact') cfg[k] = artifactUrl(cfg[k]);
-      if (k === 'standupDays' && !parseDays(cfg[k])) throw new Error();
-      if (k === 'repoRoots' && !cfg[k].split(',').every(p => path.isAbsolute(p.trim()))) throw new Error();
-      if (k === 'ticketPattern') {
-        if (cfg[k].length > 256) throw new Error();
-        new RegExp(cfg[k], 'i');
-      }
-    }
-  } catch { configState.damaged = file; return {}; }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) { configState.damaged = file; return {}; }
+  // One setting that cannot be used does not void the others. It is left out here, and kept in the file as it is.
+  configState.invalid = {};
+  for (const k of Object.keys(CONFIG_KEYS)) {
+    if (!Object.hasOwn(cfg, k)) continue;
+    try { cfg[k] = savedValue(k, cfg[k]); } catch { configState.invalid[k] = cfg[k]; delete cfg[k]; }
+  }
   return cfg;
 }
 
+// The address as the artifact tool gives it, https://claude.ai/artifact/<id>, or the earlier form with /code/.
+// It is kept in the form given: a reviewed address is compared with the saved one exactly.
 function artifactUrl(raw) {
-  const m = /^https:\/\/claude\.ai\/code\/artifact\/([a-zA-Z0-9_-]{1,160})\/?(?:[?#][^\s]*)?$/.exec(raw);
-  if (!m) throw new Error('Expected a Claude Code artifact URL on https://claude.ai/code/artifact/');
-  return 'https://claude.ai/code/artifact/' + m[1];
+  const m = /^(https:\/\/claude\.ai\/(?:code\/)?artifact\/)([A-Za-z0-9_-]{1,160})\/?(?:[?#]\S*)?$/.exec(raw);
+  if (!m) throw new Error('Expected the address of a Claude artifact: https://claude.ai/artifact/<id>');
+  return m[1] + m[2];
 }
 
-export function refuseDamagedConfig() {
+/** What to say about saved settings that cannot be used, or '' when every one can. Short: a digest cuts its warnings. */
+export function invalidSettingsNote() {
+  const keys = Object.keys(configState.invalid);
+  if (!keys.length) return '';
+  const noAddress = keys.includes('artifact') ? ' So no Work Log address is known: do not create a new Work Log because of this.' : '';
+  return `The saved value of ${keys.join(', ')} in config.json is not valid and was not used.${noAddress} Save it again with /shiplog:today settings set ${keys[0]} <value>, or remove it with settings clear ${keys[0]}.`;
+}
+
+/** Stops when the settings file cannot be read at all, or when a setting this command needs cannot be used. */
+export function refuseDamagedConfig(...needed) {
   if (configState.damaged) fail(`${configState.damaged} is not valid JSON or contains invalid settings, so it was not changed. Repair it, or delete it to start with empty settings.`);
+  if (needed.some(k => Object.hasOwn(configState.invalid, k))) fail(invalidSettingsNote() + ' Nothing was changed.');
 }
 
 export function checkPattern(text, label) {
@@ -127,10 +146,15 @@ export function saveSettings(dataDir, pairs) {
   return withLock(dataDir, () => {
     const cfg = loadConfig(dataDir);
     refuseDamagedConfig();
+    // A saved value that cannot be used stays in the file until its own setting is saved or cleared: saving
+    // another setting must never drop the address of the Work Log.
+    const kept = { ...configState.invalid };
     for (const { key, value, clear } of parsed) {
+      delete kept[key];
       if (clear) delete cfg[key]; else cfg[key] = value;
     }
-    replacePrivate(path.join(dataDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+    replacePrivate(path.join(dataDir, 'config.json'), JSON.stringify({ ...cfg, ...kept }, null, 2) + '\n');
+    configState.invalid = kept;
     return cfg;
   });
 }

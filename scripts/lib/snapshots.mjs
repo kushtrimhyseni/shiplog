@@ -36,7 +36,13 @@ function paginate(data, id, offset) {
 
 export function snapshot(dir, id, data) {
   const first = paginate(data, id, 0);
-  if (first.next) writePrivate(location(dir, id, true), JSON.stringify(data), true);
+  if (!first.next) return first;
+  const file = location(dir, id, true), text = JSON.stringify(data);
+  let kept = null;
+  try { kept = readChecked(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  // A cursor must read the data of the page that gave it, so a snapshot is repeated as it is and never replaced.
+  if (kept === null) writePrivate(file, text, true);
+  else if (kept !== text) throw new Error(`This run already has a snapshot of other data, and a page of it may still be open. Delete ${path.basename(file)} in the data folder, then run this again and read every page anew.`);
   return first;
 }
 export function continuation(dir, token) {

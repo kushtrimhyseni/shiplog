@@ -81,12 +81,13 @@ export function readPrivate(file) {
  * The settings, the queue and the notes are each read, changed and written back. Two runs doing that at the
  * same moment would lose one run's change, so every such change is made while holding one lock for the data
  * folder: a file that only one run can create. A run that cannot get it waits a little, then stops having
- * changed nothing. A lock older than any run lasts was left by a run that was killed, and is taken over.
+ * changed nothing. A lock a second old whose run has ended, or one older than any run lasts, was left by a run
+ * that was killed, and is taken over.
  *
  * A live process keeps its lock even when paused. The lock holds a token of the run that
  * made it: a run gives back only a lock that still holds its own, and looks at it before every write.
  */
-const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, stepMs: 25 };
+const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, endedMs: 1000, stepMs: 25 };
 let lockHeld = null;   // { file, token } while this run holds the lock
 function lockIsOurs() { try { return readChecked(lockHeld.file) === lockHeld.token; } catch { return false; } }
 function releaseLock() {
@@ -102,12 +103,28 @@ process.on('exit', releaseLock);
 function stopIfLockLost() {
   if (lockHeld && !lockIsOurs()) fail('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
 }
+/**
+ * The run a lock names: 'running', 'ended', 'unknown' when the system will not say (the process is another
+ * account's, or hidden from this run), or null when the lock names none. A lock that cannot be read is not judged:
+ * with `strict` that is an error, so that such a lock is never removed.
+ */
+function lockOwner(file, strict = false) {
+  let text;
+  try { text = readChecked(file); } catch (e) { if (strict) throw e; return null; }
+  const owner = /^(\d+)-[0-9a-f]{16}$/.exec(text);
+  if (!owner) return null;
+  try { process.kill(Number(owner[1]), 0); return 'running'; } catch (e) {
+    if (e.code === 'ESRCH') return 'ended';
+    if (e.code === 'EPERM') return 'unknown';
+    throw e;
+  }
+}
 export function withLock(dataDir, fn) {
   ensureDir(dataDir);
   const file = path.join(dataDir, LOCK.name);
   const token = process.pid + '-' + randomBytes(8).toString('hex');
   const started = Date.now();
-  let denied = null;
+  let denied = null, unknownOwner = false;
   for (;;) {
     try { fs.writeFileSync(file, token, { flag: 'wx', mode: PRIVATE.file }); break; } catch (e) {
       // Windows answers EPERM, not EEXIST, while another run is deleting its lock: wait for that one too.
@@ -115,25 +132,28 @@ export function withLock(dataDir, fn) {
       denied = e.code === 'EPERM' ? e : null;
     }
     // Checked before every new try, so that a lock that cannot be read cannot keep a run going.
-    if (Date.now() - started > LOCK.waitMs) fail(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
+    if (Date.now() - started > LOCK.waitMs) {
+      if (unknownOwner) fail(`The data folder is locked by a process of another account, or one this run may not look at, so it cannot tell whether a shiplog command is still running. Nothing was changed. If none is running, remove ${file} and run this again.`);
+      fail(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
+    }
     // lstat: a lock that is a link is judged by the link itself, and removed as one.
-    let age = null;
-    try { age = Date.now() - fs.lstatSync(file).mtimeMs; } catch { if (!denied) continue; }   // freed meanwhile: try again at once
-    if (age > LOCK.staleMs) {
+    let st = null;
+    try { st = fs.lstatSync(file); } catch { if (!denied) continue; }   // freed meanwhile: try again at once
+    // A lock is taken over when the run named in it has ended, or when it is older than any run lasts. One that
+    // names no run can be a lock at the moment between its making and its writing, so only age frees it.
+    // shortcut: a run in a container that shares this folder has process numbers of its own and reads as ended
+    // here. A lock is held for moments, so one is believed ended only after a second; use a system lock when Node has one.
+    const age = st ? Date.now() - st.mtimeMs : 0;
+    if (st && (age > LOCK.staleMs || (age > LOCK.endedMs && lockOwner(file) === 'ended'))) {
       // Serialize stale-owner checks so a second waiter cannot remove a
       // successor's lock. A live or unreadable owner never loses the lock.
       const guard = file + '.reclaim';
       try { fs.mkdirSync(guard, { mode: PRIVATE.dir }); } catch { pause(LOCK.stepMs); continue; }
       try {
         const current = fs.lstatSync(file);
-        if (Date.now() - current.mtimeMs <= LOCK.staleMs) continue;
-        if (!current.isSymbolicLink()) {
-          const owner = /^(\d+)-[0-9a-f]{16}$/.exec(readChecked(file));
-          if (owner) {
-            try { process.kill(Number(owner[1]), 0); pause(LOCK.stepMs); continue; }
-            catch (err) { if (err.code !== 'ESRCH') throw err; }
-          }
-        }
+        const owner = current.isSymbolicLink() ? null : lockOwner(file, true);
+        if (owner === 'running' || owner === 'unknown') { unknownOwner = owner === 'unknown'; pause(LOCK.stepMs); continue; }
+        if (Date.now() - current.mtimeMs <= (owner === 'ended' ? LOCK.endedMs : LOCK.staleMs)) continue;
         fs.unlinkSync(file);
       } catch (err) {
         if (err.code !== 'ENOENT') denied = err;

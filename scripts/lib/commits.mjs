@@ -45,13 +45,6 @@ function ownCommits(entries, day, onBranch) {
 }
 
 /**
- * The commits of a list that are still part of a branch. A commit counts as itself, or as the commit the branch
- * now holds with the same author time and a sign that it is a rewrite of this very commit: the same subject,
- * the same change, or git's own record that an amend or a squash turned the one into the other. That is what
- * a rebase, a squash or a reworded message leaves behind, and the branch's own commit is the one listed. A
- * commit that was reset away matches nothing, even when another commit was written in the same second.
- */
-/**
  * Which commit each amended or squashed commit took the place of, from the local history of HEAD. Each line of
  * that history holds where HEAD was after a step, so the line before an amend, a squash, a fixup or a reword
  * is the commit that step replaced. Returns hash -> [{ hash, authored, subject }].
@@ -103,6 +96,13 @@ function sameChange(root, a, b) {
   return x !== null && x === changeOf(root, b);
 }
 
+/**
+ * The commits of a list that are still part of a branch. A commit counts as itself, or as the commit the branch
+ * now holds with the same author time and a sign that it is a rewrite of this very commit: the same subject,
+ * the same change, or git's own record that an amend or a squash turned the one into the other. That is what
+ * a rebase, a squash or a reworded message leaves behind, and the branch's own commit is the one listed. A
+ * commit that was reset away matches nothing, even when another commit was written in the same second.
+ */
 function stillOnBranch(root, ref, commits) {
   const byAuthored = new Map();
   for (const line of (git(root, ['log', ref, '--format=%H%x09%at%x09%s', '-n', '300', '--']) || '').split('\n')) {

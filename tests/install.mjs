@@ -16,7 +16,7 @@ const run = (exe, args) => execFileSync(exe, args, { cwd: tmp, env, timeout: 600
 const plugin = (...args) => JSON.parse(run('claude', ['plugin', ...args, '--json']));
 try {
   fs.mkdirSync(source);
-  for (const name of ['.claude-plugin','skills','scripts','templates','README.md','PRIVACY.md','LICENSE']) {
+  for (const name of ['.claude-plugin','skills','scripts','templates','icon.png','README.md','PRIVACY.md','LICENSE']) {
     fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
   }
   const manifest = path.join(source, '.claude-plugin', 'plugin.json');

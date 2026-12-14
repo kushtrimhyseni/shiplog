@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { entryKey, cleanEntry, pageLine, rebuildPage, standupFrom } from '../scripts/digest.mjs';
+import { entryKey, cleanEntry, pageLine, rebuildPage, standupFrom, redact } from '../scripts/digest.mjs';
 import { samePage } from '../scripts/lib/page.mjs';
 import { removePrivate } from '../scripts/lib/data-folder.mjs';
 
@@ -73,8 +73,10 @@ test('a project filter survives a rename and fails closed on a merge', () => {
 });
 test('standup uses one range and reconciles queued corrections', () => {
   const queued = [cleanEntry(row), { ...row, date: '2026-12-13' }];
+  // An entry queued as the page already has it is not reported twice. One queued for a later day moves the range to that day.
+  assert.equal(standupFrom(page(row), '2026-12-14', null, { queued: queued.slice(0, 1) }).pending, undefined);
   const result = standupFrom(page(row), '2026-12-14', null, { queued });
-  assert.equal(result.pending, undefined);
+  assert.deepEqual([result.from, result.pending.map(e => e.date)], ['2026-12-13', ['2026-12-13']]);
   const empty = standupFrom(page(), '2026-12-14', null, { queued });
   assert.equal(empty.from, '2026-12-13');
   assert.equal(empty.pending.length, 1);
@@ -115,11 +117,17 @@ test('approval format discloses cuts and rejects overlong identifiers', () => {
 });
 test('invalid config and partially invalid batches never overwrite state', () => {
   const { put, cli } = fixture();
-  for (const body of ['[]', '{"recordSessionTime":"yes"}', '{"artifact":42}', '{}']) {
+  for (const body of ['[]', '{', '{}']) {
     const f = put('config.json', body);
     const args = body === '{}' ? ['--set','repoRoots=relative'] : [];
     assert.equal(cli('--set','standupDays=tue', ...args).status, 2);
     assert.equal(fs.readFileSync(f, 'utf8'), body);
+  }
+  // One setting that cannot be used stays in the file as it is, until it is itself saved again.
+  for (const [key, bad] of [['recordSessionTime','yes'], ['artifact',42]]) {
+    const f = put('config.json', { [key]: bad });
+    assert.equal(cli('--set','standupDays=tue').status, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { standupDays: 'tue', [key]: bad });
   }
   assert.equal(cli('--set','artifact=not-a-url').status, 2);
 });
@@ -185,7 +193,7 @@ test('the release skills require destination, review and recovery', () => {
   assert.match(skill('note'),/\[what you did\]/);
 });
 
-test('private temporary page transfer requires a valid source and exclusive destination', () => {
+test('private temporary page transfer requires a valid source and a new folder to publish from', () => {
   const { dir, put, json, cli } = fixture();
   const source = path.join(root, "Claude's $download.html");
   fs.writeFileSync(source, page(row));
@@ -194,10 +202,22 @@ test('private temporary page transfer requires a valid source and exclusive dest
   assert.equal(fs.readFileSync(path.join(dir,'standup-page-'+run+'.html'),'utf8'),page(row));
   put('transfer-'+run+'.json',{action:'standup',path:script});
   assert.equal(cli('--transfer',file).status,2);
+  // The page read back after publishing is saved over this run's own earlier copy.
+  const later = page(row, { ...row, repo:'web' });
+  fs.writeFileSync(source, later);
+  for (const [action, kind] of [['standup','standup-page'], ['rebuild','page-old'], ['rebuild','page-old']]) {
+    put('transfer-'+run+'.json',{action,path:source});
+    assert.equal(json('--transfer',file).ok,true);
+    assert.equal(fs.readFileSync(path.join(dir,kind+'-'+run+'.html'),'utf8'),later);
+  }
   put('page-new-'+run+'.html', template);
   put('transfer-'+run+'.json',{action:'publish',path:root});
   assert.equal(json('--transfer',file).ok,true);
-  assert.equal(cli('--transfer',file).status,2);
+  // What goes out is only ever a folder made for it: one left from an earlier request is never reused.
+  const again = cli('--transfer',file);
+  assert.equal(again.status,2);
+  assert.match(again.stderr,/shiplog-publish-123456abcdef.*Delete that folder/);
+  assert.doesNotMatch(again.stderr,/EEXIST/);
 });
 test('unverified Git evidence stays unknown, including a failed upstream query', {skip:process.platform==='win32'}, () => {
   const { put, dir } = fixture();
@@ -221,7 +241,8 @@ test('a later commit prevents a stale open work suggestion', () => {
 });
 test('the directory listing and release CI include the install checks', () => {
   const read = name => fs.readFileSync(new URL('../'+name,import.meta.url),'utf8');
-  assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).icon, './.claude-plugin/icon.png');
+  assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).icon, './icon.png');
+  assert.ok(fs.statSync(new URL('../icon.png',import.meta.url)).isFile());
   assert.match(read('.github/workflows/test.yml'),/tests\/install/);
 });
 
@@ -368,4 +389,142 @@ test('standup reports malformed pending records without printing them', () => {
   assert.equal(result.unreadableQueueLines,1);
   assert.equal(result.pendingCount,1);
   assert.doesNotMatch(JSON.stringify(result),/damaged note/);
+});
+
+/* ---- 1.5.1: from a review of 1.5.0 ---- */
+// The form the artifact server gives: no /code/, and an id in mixed case.
+const shortRef = 'https://claude.ai/artifact/aB3dE6gH9jK2mN5pQ8sT1v';
+test('the address the artifact server gives is accepted, and kept in the form given', () => {
+  const { put, json, cli } = fixture();
+  assert.equal(json('--set','artifact='+shortRef+'/?from=share').config.artifact, shortRef);
+  assert.equal(json('--settings').artifact, shortRef);
+  const reviewed = {artifact:shortRef, owner:'me', audience:'private', revision:'1', entries:[cleanEntry(row)]};
+  put('review-'+run+'.json',reviewed);
+  assert.equal(json('--check-post',put('observed-'+run+'.json',reviewed)).same,true);
+  // One form is never read as the other: they are compared as saved.
+  const longForm = shortRef.replace('/artifact/','/code/artifact/');
+  assert.equal(cli('--check-post',put('observed-'+run+'.json',{...reviewed,artifact:longForm})).status,2);
+  assert.equal(json('--set','artifact='+longForm).config.artifact, longForm);
+  for (const bad of ['http://claude.ai/artifact/x','https://claude.ai/artifacts/x','https://claude.ai.example.org/artifact/x',
+      'https://claude.ai/artifact/a/b','https://claude.ai/artifact/','https://claude.ai/chat/artifact/x']) {
+    assert.equal(cli('--set','artifact='+bad).status,2,bad);
+  }
+  assert.equal(json('--settings').artifact, longForm);
+});
+test('one saved setting that cannot be used does not void the others, and is replaced by command', () => {
+  const { dir, put, json, cli } = fixture();
+  const bad = 'https://example.org/not-a-work-log';
+  const f = put('config.json', { artifact: bad, standupDays: 'mon,wed', ticketPattern: 'T\\d+' });
+  const saved = () => JSON.parse(fs.readFileSync(f,'utf8'));
+  const shown = cli('--settings');
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(JSON.parse(shown.stdout), { standupDays: 'mon,wed', ticketPattern: 'T\\d+' });
+  assert.match(shown.stderr, /artifact.*settings set artifact/);
+  // No address is not a first run: the digest says so, and nothing may make a second Work Log.
+  const d = json('--root', dir, '--no-git');
+  assert.equal(d.config.artifact, null);
+  assert.equal(d.config.ticketPattern, 'T\\d+');
+  assert.ok(d.warnings.some(w => /artifact/.test(w) && /do not create a new Work Log/.test(w)), JSON.stringify(d.warnings));
+  // A command that needs the setting stops and names it. One that does not need it runs.
+  const reviewed = {artifact:bad, owner:'me', audience:'private', revision:'1', entries:[cleanEntry(row)]};
+  put('review-'+run+'.json',reviewed);
+  const post = cli('--check-post',put('observed-'+run+'.json',reviewed));
+  assert.equal(post.status, 2);
+  assert.match(post.stderr, /artifact.*not valid/);
+  const sp = put('standup-page-'+run+'.html', page(row));
+  assert.equal(json('--standup', sp, '--date', '2026-12-14').basis, 'standup-days');
+  // Saving another setting keeps the one that cannot be used as it is: it may be an address a later version reads.
+  json('--set','recordSessionTime=true');
+  assert.deepEqual(saved(), { standupDays: 'mon,wed', ticketPattern: 'T\\d+', recordSessionTime: true, artifact: bad });
+  assert.equal(json('--set','artifact='+shortRef).config.artifact, shortRef);
+  assert.equal(saved().artifact, shortRef);
+  assert.equal(cli('--settings').stderr, '');
+  put('config.json', { artifact: shortRef, standupDays: 'funday' });
+  const st = cli('--standup', sp, '--date', '2026-12-14');
+  assert.equal(st.status, 2);
+  assert.match(st.stderr, /standupDays.*not valid/);
+  assert.equal(json('--set','standupDays=').config.artifact, shortRef);
+  assert.deepEqual(saved(), { artifact: shortRef });
+});
+test('a standup covers approved work queued after the last day on the page', () => {
+  const queued = (date, ticket) => [cleanEntry({ ...row, date, ticket })];
+  const s = standupFrom(page(row), '2026-12-14', null, { queued: queued('2026-12-13','AB-2') });
+  assert.deepEqual([s.from, s.to, s.basis, s.lastDay], ['2026-12-13', '2026-12-13', 'last-queued-day', '2026-12-11']);
+  assert.deepEqual(s.pending.map(e => e.ticket), ['AB-2']);
+  assert.deepEqual(s.entries, []);
+  // Queued work older than the page's last day does not move the range back.
+  const older = standupFrom(page(row), '2026-12-14', null, { queued: queued('2026-12-09','AB-1') });
+  assert.deepEqual([older.from, older.basis, older.pending], ['2026-12-11', 'last-logged-day', undefined]);
+  assert.equal(older.entries.length, 1);
+  const same = standupFrom(page(row), '2026-12-14', null, { queued: queued('2026-12-11','AB-3') });
+  assert.deepEqual([same.from, same.basis, same.pending.length, same.entries.length], ['2026-12-11', 'last-logged-day', 1, 1]);
+});
+test('a snapshot is repeated as it is, and never replaced under an open cursor', () => {
+  const { put, json, cli } = fixture();
+  const rows = Array.from({length: 60}, (_,i) => ({ ...row, ticket: 'AB-'+i, fix: 'long description '.repeat(60) }));
+  put('pending.jsonl', rows.map(pageLine).join('\n'));
+  const first = json('--snapshot', run, '--format-pending');
+  assert.ok(first.next);
+  assert.deepEqual(json('--snapshot', run, '--format-pending'), first);
+  put('pending.jsonl', rows.slice(30).map(pageLine).join('\n'));
+  const other = cli('--snapshot', run, '--format-pending');
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /snapshot-123456abcdef\.json/);
+  assert.doesNotMatch(other.stderr, /EEXIST/);
+  const next = json('--next-page', first.next);
+  assert.equal(JSON.parse(next.lines[0]).ticket, 'AB-' + first.lines.length);
+});
+test('a lock left by a run that has ended is taken over without the long wait', () => {
+  const { put, json } = fixture();
+  const ended = spawnSync(process.execPath, ['-e', '']).pid;
+  // Fresh, it is taken over within the time a command waits. A few seconds old, at once.
+  for (const ageMs of [0, 5000]) {
+    const lock = put('.lock', ended + '-1234567890abcdef');
+    const made = new Date(Date.now() - ageMs);
+    fs.utimesSync(lock, made, made);
+    assert.equal(json('--set','standupDays=mon').config.standupDays, 'mon');
+    assert.ok(!fs.existsSync(lock));
+  }
+});
+test('a lock whose owner cannot be checked is kept, and the reason names the file',
+    {skip: process.platform === 'win32' || process.getuid() === 0}, () => {
+  const { put, cli } = fixture();
+  // Process 1 belongs to the system: this account may not signal it.
+  const owner = '1-1234567890abcdef';
+  const lock = put('.lock', owner);
+  const old = new Date(Date.now()-120000);
+  fs.utimesSync(lock,old,old);
+  const r = cli('--set','standupDays=mon');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /another account.*remove .*\.lock/);
+  assert.doesNotMatch(r.stderr, /EPERM/);
+  assert.equal(fs.readFileSync(lock,'utf8'), owner);
+});
+test('two commands in one call are refused before anything is done', () => {
+  const { put, json, cli } = fixture();
+  const queue = put('pending.jsonl', pageLine(row) + '\n');
+  for (const pair of [['--queue-clear','--format-pending'], ['--settings','--set','standupDays=mon'], ['--run-id','--list-notes']]) {
+    const r = cli(...pair);
+    assert.equal(r.status, 2, pair.join(' '));
+    assert.match(r.stderr, /cannot be used together/);
+  }
+  assert.equal(fs.readFileSync(queue,'utf8'), pageLine(row) + '\n');
+  assert.equal(json('--settings').standupDays, undefined);
+  // What belongs to one command still goes together.
+  assert.equal(json('--set','standupDays=mon','--queue-clear').pendingCount, 0);
+});
+test('a bare AWS secret key with a slash and the newer Slack tokens are hidden', () => {
+  // Made-up values, assembled from pieces so that secret scanners do not report this file.
+  const aws = 'wJalrXUtnFEMI/K7MDENG/' + 'bPxRfiCYEXAMPLEKEY';
+  const app = 'xap' + 'p-1-A0123456789-0123456789012-abcdef0123456789';
+  const rotating = 'xox' + 'e-1-My0xLWFiY2RlZmdoaWprbG1ub3A';
+  for (const secret of [aws, app, rotating]) {
+    const out = redact('deployed with ' + secret + ' on staging');
+    assert.doesNotMatch(out, new RegExp(secret.slice(-12)), secret.slice(0,5));
+    assert.equal(redact(out), out);
+  }
+  for (const plain of ['feature/ACME-1234-rebuild-the-settings-page-for-billing', 'src/components/billing/invoices/InvoiceTable',
+      'packages/web/src/features/billing/invoices/table.test.ts', 'the xapp-level token and the xoxe prefix']) {
+    assert.equal(redact(plain), plain);
+  }
 });

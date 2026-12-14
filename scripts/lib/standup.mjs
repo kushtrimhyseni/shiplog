@@ -64,7 +64,7 @@ function standupLine(e, aliases) {
  * What a standup reports as done: the entries the page holds for the days since the last standup, optionally
  * for one project. The range ends the day before `today`. It starts on `since` when one is given, else on the
  * last of the person's standup `days` before today (work done after that standup was not reported in it),
- * else it is the last day before today that has entries. Entries are read as the page reads them, so a later
+ * else it is the last day before today that has entries, on the page or queued. Entries are read as the page reads them, so a later
  * line for the same work replaces the earlier one. Each is cut to what a standup line needs.
  *
  * `queued` holds the entries approved for the page but still queued on this machine. Those for the same range
@@ -115,7 +115,9 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
   const waiting = queued.filter(e => e.date < today && mine(e));
   const fallback = waiting.reduce((latest, e) => e.date > latest ? e.date : latest, '') || null;
-  let from = lastDay ?? fallback, to = from, basis = !lastDay && fallback ? 'last-queued-day' : 'last-logged-day';
+  // Work approved after the page's last day is still to be reported: the range starts at the later of the two.
+  const queuedLater = fallback !== null && (lastDay === null || fallback > lastDay);
+  let from = queuedLater ? fallback : lastDay, to = from, basis = queuedLater ? 'last-queued-day' : 'last-logged-day';
   if (since || (days && days.length)) {
     to = shiftDay(today, -1);
     if (since) { from = since; basis = 'since'; }
