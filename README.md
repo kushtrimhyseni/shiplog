@@ -118,8 +118,9 @@ end of the day.
   that checkout, and a start wakes the idle monitor of another window. If two
   windows watch the same checkout, the first to report a change gets the
   notification. Shiplog suppresses reports of the same tip for 12 seconds.
-  Monitor messages and their replies are excluded from work summaries and
-  session time.
+- A monitor message that starts a turn of its own, and the reply to it, are
+  left out of work summaries and session time. One that arrives while Claude
+  is busy is still counted.
 
 ## What counts as finished
 
