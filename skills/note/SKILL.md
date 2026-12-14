@@ -2,6 +2,7 @@
 description: Note work that will not show up in git, such as a call, a review, a deploy or an investigation, so that /shiplog:today offers it at the end of the day. Run with no text to see today's notes.
 argument-hint: "[what you did]"
 disable-model-invocation: true
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" *)
 ---
 
 # Note work that leaves no commit

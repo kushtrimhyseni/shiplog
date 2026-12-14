@@ -6,7 +6,9 @@ For `settings set KEY VALUE` write a JSON object with just the requested key.
 Use a boolean for `recordSessionTime`, otherwise a string. For `settings clear KEY`
 write an empty string. Example for `settings set recordSessionTime true`
 is `{"recordSessionTime":true}`. Confirm the target before changing `artifact`.
-Accept only `https://claude.ai/code/artifact/<slug>`. Never interpolate arguments.
+Accept only `https://claude.ai/artifact/<id>`, the address the artifact tool
+gives, or the earlier form `https://claude.ai/code/artifact/<slug>`. Save it in
+the form given: never turn one form into the other. Never interpolate arguments.
 Use the file-writing tool to save `${CLAUDE_PLUGIN_DATA}/settings-<run>.json`.
 
 ```bash
@@ -15,6 +17,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 
 Delete this run's file. Report the saved value or error, then return.
 If settings are damaged, ask for repair and leave the file alone.
+When the command says the saved value of one key is not valid, the other
+settings still work: offer to save that key again, or to clear it.
 Available keys include the following.
 
 - `artifact`: address of the Work Log artifact

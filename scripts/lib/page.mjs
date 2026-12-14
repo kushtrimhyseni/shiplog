@@ -98,7 +98,7 @@ export function dataLines(html) {
  * data block is made by hand, and a copy that lost lines gives a smaller number. Every other count of the rebuild
  * comes from the copy itself, so it cannot show that.
  */
-export function shownCount(lines, legacy = false) {
+function shownCount(lines, legacy = false) {
   const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
   const t = new Date(), horizon = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
   const keys = new Set();

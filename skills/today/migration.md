@@ -25,7 +25,7 @@ To update:
    `artifact://` address. With your file-writing tool write
    `{"action":"rebuild","path":"<absolute download path>"}` as JSON to
    `${CLAUDE_PLUGIN_DATA}/transfer-<run>.json`. Use only the temporary file
-   returned by that tool. Remove only your own earlier copy before a repeat.
+   returned by that tool. A repeat replaces this run's own earlier copy.
    Run this, then delete the downloaded file and transfer request with file tools.
 
    ```bash
@@ -137,7 +137,8 @@ To update:
    `{"action":"publish","path":"<absolute session scratchpad directory>"}`.
    It creates `shiplog-publish-<run>` there with only `index.html`.
    Publish that file from the returned directory. Delete the folder once
-   the tool has answered, also when publishing fails. Never type
+   the tool has answered, also when publishing fails: a new request is
+   refused while it is there. Never type
    the page out into `publish_version` or any other tool: a page retyped can
    lose or change a line. If the page cannot be published this way, tell the
    user what the tool said, queue any approved entry that is not posted and

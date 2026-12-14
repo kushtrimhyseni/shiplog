@@ -28,7 +28,11 @@ export function transfer(dir, request) {
   if (task.action === 'publish') {
     const page = readChecked(dataFile(dir, path.join(dir, `page-new-${run}.html`), '--transfer'));
     const dest = path.join(scratch, 'shiplog-publish-' + run);
-    fs.mkdirSync(dest, { mode: 0o700 });
+    // Never reused: the folder sits where other programs can write, and only one made here is known to hold this page alone.
+    try { fs.mkdirSync(dest, { mode: 0o700 }); } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      throw new Error(`${dest} is already there, from an earlier publish request of this run. Delete that folder, then run this again.`);
+    }
     writePrivate(path.join(dest, 'index.html'), page, true);
     return { ok: true, directory: dest };
   }
@@ -38,6 +42,7 @@ export function transfer(dir, request) {
   if (fs.statSync(scratch).size > 16 * 1024 * 1024) throw new Error('Downloaded file is too large');
   const page = readChecked(scratch);
   if (!dataLines(page)) throw new Error('Expected a Work Log');
-  writePrivate(dest, page, true);
+  // A repeat replaces this run's own earlier copy: the page is read back into the same file after publishing.
+  writePrivate(dest, page);
   return { ok: true };
 }

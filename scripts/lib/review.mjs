@@ -26,7 +26,7 @@ export function checkPost(dir, current) {
   const run = workFileId(observed, 'observed', '--check-post');
   const review = dataFile(dir, path.join(dir, 'review-' + run + '.json'), '--check-post');
   const { artifact } = loadConfig(dir);
-  refuseDamagedConfig();
+  refuseDamagedConfig('artifact');
   if (observation(review, artifact) !== observation(observed, artifact)) {
     throw new Error('The destination, sharing, revision or entries changed. Review again before posting.');
   }
