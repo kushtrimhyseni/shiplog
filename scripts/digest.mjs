@@ -30,6 +30,7 @@
  *   node digest.mjs --standup DIR/standup-page-RUN.html --data-dir DIR [--project NAME | --project-file DIR/standup-project-RUN.txt]
  *                   [--since YYYY-MM-DD] [--aliases DIR/standup-aliases-RUN.json] [--date ...]
  *   node digest.mjs --data-dir DIR --settings-rule DIR/declaration-RUN.json   the rules for the page's settings
+ *   node digest.mjs --data-dir DIR --doc settings|drafting|migration|page-settings   further instructions of the today skill
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -109,6 +110,7 @@ function parseArgs(argv) {
     else if (a === '--since') out.since = next();
     else if (a === '--aliases') out.aliases = next();
     else if (a === '--settings-rule') out.settingsRule = next();
+    else if (a === '--doc') out.doc = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -119,7 +121,7 @@ function parseArgs(argv) {
     ['--check-post', out.checkPost], ['--transfer', out.transfer], ['--next-page', out.nextPage], ['--template-version', out.templateVersion],
     ['--rebuild-page', out.rebuildPage], ['--same-page', out.samePage], ['--settings-rule', out.settingsRule], ['--format-pending', out.formatPending],
     ['--format-entries', out.formatEntries], ['--standup', out.standup], ['--run-id', out.runId], ['--add-note', out.addNote],
-    ['--clear-notes', out.clearNotes], ['--list-notes', out.listNotes], ['--queue-drop', out.queueDrop], ['--settings', out.settings], ['--inspect', out.inspect || undefined],
+    ['--clear-notes', out.clearNotes], ['--list-notes', out.listNotes], ['--queue-drop', out.queueDrop], ['--settings', out.settings], ['--inspect', out.inspect || undefined], ['--doc', out.doc],
     ['--set, --settings-file, --queue-entries or --queue-clear', out.set.length || out.settingsFile !== undefined || out.queueEntries !== undefined || out.queueClear || undefined],
   ].filter(([, v]) => given(v)).map(([name]) => name);
   if (commands.length > 1) fail(`${commands.join(' and ')} cannot be used together: each is a command of its own. Nothing was done. Run them one at a time.`);
@@ -173,16 +175,42 @@ function printHelp() {
     '                                      of page-new-RUN.html, in the same order',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
+    '  --doc NAME                          print further instructions of the today skill (' + DOCS.join(', ') + '),',
+    '                                      with the plugin\'s folder and --data-dir written into their commands',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, entryId (unticketed), title, type, problem, fix, why, hours.',
     ''
   ].join('\n'));
 }
 
+/* ---------------------------------------------------------------- the skill's further instructions */
+
+const DOCS = ['drafting', 'migration', 'page-settings', 'settings'];
+/**
+ * A file of the today skill that holds further steps, with the plugin's two folders written in. Claude Code fills
+ * in ${CLAUDE_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_DATA} in SKILL.md only, and opening a file of the plugin asks for
+ * permission, so the skill gets these files from here. Both folders are spelled as this command was given them,
+ * with forward slashes as Claude Code writes them, so that a command copied from the text is one the skill's
+ * allowed-tools rule covers.
+ */
+function skillDoc(name, dataDir) {
+  if (!DOCS.includes(name)) fail(`--doc takes one of ${DOCS.join(', ')}, got "${clip(name, 40)}"`);
+  if (!dataDir) fail('--doc needs --data-dir');
+  const slashes = (p) => p.split(path.sep).join('/');
+  const root = slashes(path.dirname(path.dirname(path.resolve(process.argv[1]))));
+  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'today', name + '.md'), 'utf8');
+  return text.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root).replaceAll('${CLAUDE_PLUGIN_DATA}', () => slashes(dataDir));
+}
+
 /* ---------------------------------------------------------------- main */
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  // Before anything looks at the data folder: this reads the plugin's own files only.
+  if (args.doc !== undefined) {
+    process.stdout.write(skillDoc(args.doc, args.dataDir));
+    return;
+  }
   tightenDataFolder(args.dataDir);
   sweepWorkFiles(args.dataDir);
 

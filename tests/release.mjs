@@ -528,3 +528,40 @@ test('a bare AWS secret key with a slash and the newer Slack tokens are hidden',
     assert.equal(redact(plain), plain);
   }
 });
+
+/* ---- 1.5.2: the skill's further instructions come from the script ---- */
+test('the script prints the skill\'s further instructions with the plugin\'s folders written in', () => {
+  const { dir, cli } = fixture();
+  const slashes = p => p.split(path.sep).join('/');
+  const pluginRoot = slashes(path.dirname(path.dirname(script)));
+  const folder = fileURLToPath(new URL('../skills/today/', import.meta.url));
+  const names = fs.readdirSync(folder).filter(f => f.endsWith('.md') && f !== 'SKILL.md').map(f => f.slice(0, -3)).sort();
+  assert.deepEqual(names, ['drafting', 'migration', 'page-settings', 'settings']);
+  const command = 'node "' + pluginRoot + '/scripts/digest.mjs" --data-dir "' + slashes(dir) + '"';
+  for (const name of names) {
+    const r = cli('--doc', name);
+    assert.equal(r.status, 0, r.stderr);
+    // Nothing is left for Claude to fill in, and a command copied from the text is the one the skill pre-approves.
+    assert.doesNotMatch(r.stdout, /\$\{CLAUDE_/, name);
+    assert.ok(r.stdout.includes(command), name);
+    assert.ok(r.stdout.length < 24000, name);
+    const file = fs.readFileSync(path.join(folder, name + '.md'), 'utf8');
+    assert.equal(r.stdout, file.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => pluginRoot).replaceAll('${CLAUDE_PLUGIN_DATA}', () => slashes(dir)));
+  }
+  for (const bad of ['SKILL', '../standup/SKILL', 'settings.md', '', 'nothing']) assert.equal(cli('--doc', bad).status, 2, bad);
+  assert.match(cli('--doc', 'settings', '--settings').stderr, /cannot be used together/);
+  // It only reads the plugin's own files: no data folder is needed, made or changed.
+  const absent = path.join(dir, 'not yet');
+  const first = spawnSync(process.execPath, [script, '--data-dir', absent, '--doc', 'settings'], { encoding: 'utf8' });
+  assert.equal(first.status, 0, first.stderr);
+  assert.ok(first.stdout.includes('--data-dir "' + slashes(absent) + '"'));
+  assert.ok(!fs.existsSync(absent));
+  assert.equal(spawnSync(process.execPath, [script, '--doc', 'settings'], { encoding: 'utf8' }).status, 2);
+});
+test('the today skill gets its further instructions from the script, never by opening a file', () => {
+  const skill = fs.readFileSync(new URL('../skills/today/SKILL.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(skill, /CLAUDE_SKILL_DIR/);
+  const asked = [...skill.matchAll(/--doc ([\w-]+)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(asked)].sort(), ['drafting', 'migration', 'page-settings', 'settings']);
+  assert.match(skill, /^allowed-tools: Bash\(node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/digest\.mjs" \*\)$/m);
+});
