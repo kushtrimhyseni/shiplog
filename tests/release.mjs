@@ -10,6 +10,9 @@ import { samePage } from '../scripts/lib/page.mjs';
 import { removePrivate } from '../scripts/lib/data-folder.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shiplog-release-'));
+// Git for Windows rejects Node's null device as a global config file.
+const emptyGitConfig = path.join(root, 'empty.gitconfig');
+fs.writeFileSync(emptyGitConfig, '');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const script = fileURLToPath(new URL('../scripts/digest.mjs', import.meta.url));
 const template = fs.readFileSync(new URL('../templates/work-log.html', import.meta.url), 'utf8');
@@ -160,7 +163,7 @@ test('mixed timestamp formats are not silently skipped', () => {
 test('fallback history excludes midnight of the next day', () => {
   const { dir, put, json } = fixture();
   const stamp = '2026-12-12T00:00:00Z';
-  const git = (...args) => execFileSync('git',['-C',dir,...args],{env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_AUTHOR_DATE:stamp,GIT_COMMITTER_DATE:stamp}});
+  const git = (...args) => execFileSync('git',['-C',dir,...args],{env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:emptyGitConfig,GIT_AUTHOR_DATE:stamp,GIT_COMMITTER_DATE:stamp}});
   git('init','-q','-b','main');
   git('config','core.logAllRefUpdates','false');
   git('config','user.email','test@example.org');
@@ -210,7 +213,7 @@ test('unverified Git evidence stays unknown, including a failed upstream query',
 test('a later commit prevents a stale open work suggestion', () => {
   const { put, dir, json } = fixture();
   const git = (...args) => execFileSync('git',['-C',dir,'-c','user.name=Test','-c','user.email=test@example.org',...args],
-      {env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_COMMITTER_DATE:'2026-12-12T12:00:00Z'}});
+      {env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:emptyGitConfig,GIT_COMMITTER_DATE:'2026-12-12T12:00:00Z'}});
   git('init','-q','-b','main');
   git('commit','--allow-empty','-qm','done later');
   put('s.jsonl', {type:'user',timestamp:'2026-12-11T12:00:00Z',cwd:dir,gitBranch:'main',message:{content:'Working'}});
