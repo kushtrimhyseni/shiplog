@@ -109,10 +109,19 @@ export function buildGroups(rawGroups, day, opts, warnings) {
     else if (!m.folderExists) {
       item.evidence = 'folder-missing';
       warnings.push({ repo: item.repo, text: `${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.` });
-    } else if (!m.isRepo) item.evidence = gitState.missing ? 'git-unavailable' : 'not-a-repository';
+    } else if (!m.isRepo) item.evidence = 'not-a-repository';
     else {
-      item.git = gitEvidence(m.cwd, m.branch, day);
-      if (item.git.commitScope === 'no-author-configured') {
+      const before = gitState.failures;
+      item.git = gitEvidence(m.cwd, m.branch, day, opts.openWork);
+      if (opts.openWork) item.openWork = item.git.open;
+      delete item.git.open;
+      if (gitState.failures !== before) {
+        item.evidence = 'cannot-tell';
+        item.git.pushed = null;
+        if (opts.openWork) item.openWork = null;
+        warnings.push({ repo: item.repo, text: `${item.repo}: a Git read failed. Verify the branch before reporting its status.` });
+      } else if (item.git.commitScope === 'no-author-configured') {
+        if (opts.openWork) item.openWork = null;
         item.evidence = 'cannot-tell';
         warnings.push({ repo: item.repo, text: `${item.repo}: no local history for ${m.branch || 'this branch'} and no git user.email is set, so its commits cannot be told apart from other people's.` });
       } else if (item.git.commitCount) {

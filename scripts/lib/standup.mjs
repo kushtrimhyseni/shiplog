@@ -1,7 +1,7 @@
 // shiplog digest: Standup lines from the page, by project.
 import { ymd, ALIAS_LIMIT, INVISIBLE, isPlainMap, clip, tidy } from './shared.mjs';
 import { realDate } from './dates.mjs';
-import { entryKey, redactEntry, asThePageReadsIt } from './entries.mjs';
+import { entryKey, historicalReader, asThePageReadsIt } from './entries.mjs';
 import { dataLines } from './page.mjs';
 
 /** The project an entry is filed under, by the page's own rule: its repository, else its ticket's letters. */
@@ -78,16 +78,17 @@ function standupLine(e, aliases) {
  * `ambiguousProject` with their names, spaces kept, and no work of any of them.
  * `repos` holds the names exactly as the page has them, for comparing: they are tidied only when printed.
  */
-export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [] } = {}) {
+export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [], paginate = false } = {}) {
   const lines = dataLines(html);
   if (lines === null) throw new Error('This page has no Work Log data block');
   const byKey = new Map();
+  const readEntry = historicalReader();
   let unreadable = 0;
   for (const l of lines) {
     if (l.note) continue;
     let e;
     // A line posted by an earlier version was never redacted, so it passes today's rules as it is read.
-    try { e = redactEntry(asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')))).entry; } catch { unreadable++; continue; }
+    try { e = readEntry(asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')))).entry; } catch { unreadable++; continue; }
     // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
     byKey.set(entryKey(e), e);
   }
@@ -112,7 +113,9 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   const mine = (e) => want === null || projectOf(e, aliases) === want;
   const before = [...byKey.values()].filter((e) => e.date < today && mine(e));
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
-  let from = lastDay, to = lastDay, basis = 'last-logged-day';
+  const waiting = queued.filter(e => e.date < today && mine(e));
+  const fallback = waiting.reduce((latest, e) => e.date > latest ? e.date : latest, '') || null;
+  let from = lastDay ?? fallback, to = from, basis = !lastDay && fallback ? 'last-queued-day' : 'last-logged-day';
   if (since || (days && days.length)) {
     to = shiftDay(today, -1);
     if (since) { from = since; basis = 'since'; }
@@ -122,9 +125,18 @@ export function standupFrom(html, today, project, { since = null, days = null, a
       basis = 'standup-days';
     }
   }
-  // The page keeps entries in the order they were posted. A standup reads them day by day.
-  const day = before.filter((e) => from !== null && e.date >= from).sort(byDate).map((e) => standupLine(e, aliases));
-  const out = { today, from, to, basis, lastDay, project: want === null ? null : tidy(want), entries: day.slice(0, STANDUP.entries) };
+  const pending = [], corrections = new Set();
+  for (const e of waiting.sort(byDate)) {
+    if (!from || e.date < from || e.date > to) continue;
+    const key = entryKey(e), published = byKey.get(key);
+    if (published && JSON.stringify(published) === JSON.stringify(e)) continue;
+    const line = standupLine(e, aliases);
+    if (published) { line.correction = true; corrections.add(key); }
+    pending.push(line);
+  }
+  const day = before.filter(e => from && e.date >= from && e.date <= to && !corrections.has(entryKey(e)))
+    .sort(byDate).map(e => standupLine(e, aliases));
+  const out = { today, from, to, basis, lastDay, project: want === null ? null : tidy(want), entries: day };
   if (want !== null) {
     // Every filed name shown under the project asked for, so that sessions, branches and notes, which know only
     // their repository, can be matched to it. The name itself counts too, unless the page shows it under another.
@@ -140,9 +152,21 @@ export function standupFrom(html, today, project, { since = null, days = null, a
     out.unknownProject = true;
     out.projects = printed([...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 20).map(([name]) => name));
   }
-  if (day.length > STANDUP.entries) out.entryCount = day.length;
+  if (queued.damaged?.length) out.unreadableQueueLines = queued.damaged.length;
   if (unreadable) out.unreadableLines = unreadable;
-  const pending = queued.filter((e) => e.date < today && (from === null || e.date >= from) && mine(e));
-  if (pending.length) out.pending = pending.sort(byDate).slice(0, STANDUP.entries).map((e) => standupLine(e, aliases));
+  if (pending.length) out.pending = pending;
+  if (paginate || day.length > STANDUP.entries) out.entryCount = day.length;
+  if (paginate || pending.length > STANDUP.entries) out.pendingCount = pending.length;
+  if (!paginate) {
+    out.entries = day.slice(0, STANDUP.entries);
+    if (out.pending) out.pending = pending.slice(0, STANDUP.entries);
+    // Older callers get a bounded preview with explicit totals.
+    while (JSON.stringify(out).length > 23900 && (out.entries.length || out.pending?.length)) {
+      if (out.entries.length >= (out.pending?.length ?? 0)) out.entries.pop();
+      else out.pending.pop();
+      out.entryCount = day.length;
+      out.pendingCount = pending.length;
+    }
+  }
   return out;
 }

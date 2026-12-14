@@ -4,12 +4,13 @@ A Claude Code plugin that writes your ticket log for you. At the end of the day
 you run one command. It reads that day's Claude Code sessions and git history on
 your machine, drafts one entry per finished ticket (what the problem was, what
 fixed it, and why), shows you the draft, and posts the entries you approve to a
-private Work Log artifact on claude.ai with a day-by-day log and charts.
+Work Log artifact on claude.ai with a day-by-day log and charts. New pages start private.
 
 ```text
 /shiplog:today                 draft and post today's entries
 /shiplog:today yesterday       or another day: yesterday, 2026-12-03
-/shiplog:note <what you did>   note work that leaves no commit: a call, a review, a deploy
+/shiplog:today settings        show saved settings without reading sessions
+/shiplog:note [what you did]   note work that leaves no commit: a call, a review, a deploy
 /shiplog:standup [project]     a standup update since your last standup, ready to paste
 /shiplog:standup days mon wed fri   say once which days you have standups
 ```
@@ -41,7 +42,7 @@ until you run `/shiplog:today`, which shows them next to the day's git work. A
 note that names a ticket you also committed to goes into that ticket's entry;
 any other note becomes an entry of its own. As with everything else, nothing is
 posted until you approve it. A note that only plans work, such as "look into
-the cache tomorrow", is shown to you but not drafted.
+the cache tomorrow", stays on your machine until you log it or explicitly drop it.
 
 A note is filed under the repository of the folder you wrote it in. A note
 written outside a repository is asked about at the end of the day. Notes are
@@ -57,6 +58,8 @@ for the next run.
 ```text
 /shiplog:standup
 /shiplog:standup Kestrel
+/shiplog:standup --project Days Off
+/shiplog:standup days
 /shiplog:standup days mon wed fri
 /shiplog:standup since 2026-12-01
 ```
@@ -69,17 +72,20 @@ Writes a standup update you can paste into chat:
   covers Friday and the weekend, Wednesday's covers Monday and Tuesday. With
   no days set, it covers the last day before today that has entries. `since
   <date>` sets the start for one update.
-- **Today**: work from the most recent day worked that is still open (worked on but not
-  committed, or committed but not pushed), and today's notes. It is a
-  suggestion, not a plan.
+- **Today** uses the latest day with sessions or outside commits in the
+  previous seven calendar days, plus today's notes. Later commits suppress
+  stale suggestions. Unknown Git states are reported as unverified.
 - **Blockers**: "none", unless a note names one. Claude asks whether to add
   any.
 
-With a project name, only that project's entries, open work and notes are
-used, so you can give separate updates to separate teams. The script still
-reads every project's sessions and notes on this machine, but prints only
-that project's into the conversation; Claude still reads the whole Work Log
-page, so other projects' posted entries are in the conversation too. The name is the one
+Bare `days` shows the schedule. Use `days off` to clear it and `--project Days Off`
+to select that project. The queue uses the same dates as published work.
+A matching entry appears once. A changed version is marked as a queued correction.
+Without a schedule or prior publication the latest prior queued day is used.
+
+With a project name, the script filters sessions, commits and notes locally.
+The settings document still enters the conversation. A manual copy of the
+data block includes all projects and requires your consent. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
 settings covers all of them. Capitals count, as they do on the page: `Acme`
 and `ACME` are two projects. A name typed with other capitals or spaces is
@@ -118,8 +124,10 @@ evidence:
 - If git is missing, or a folder no longer exists, the plugin says so. It does
   not report that as "nothing was committed".
 
-The draft lists the commits each entry rests on. Nothing is posted until you
-approve it.
+The draft lists the commits each entry rests on. Before posting, review
+the formatted entries, destination, owner and sharing. An existing
+page may already be shared. If the destination changes, review it again.
+You can approve local queueing without publishing.
 
 ## Projects
 
@@ -127,13 +135,16 @@ Each entry is filed under the repository it came from, named as GitHub or
 GitLab names it: the last part of the repository's `origin` address, such as
 `Juniper` for `git@github.com:you/Juniper.git`. A project you cloned
 into a folder with another name, or on another machine, is still one project.
-A repository with no remote is named after its folder. Only the name is used:
+A repository with no remote is named after its folder. Labels longer than
+80 characters are shortened with a stable hash suffix. Check the spelling
+against older rows before making a correction. Only the name is used:
 the address itself, which can hold a user name or a token, is never passed on.
 
 The Work Log has a project filter and a chart by project. The first three
 projects in your log each get a marker of their own beside their name. "Copy as text"
 copies what the filters show, so a copy made with one project selected holds
-only that project's entries.
+only that project's entries. Renames follow the selected repositories.
+A merge or split that changes the selection disables copying until you choose again.
 
 Entries logged without a repository, such as work you add by hand, fall back to
 their ticket's letters (`ACME` for `ACME-7244`), or to "No project". A
@@ -174,8 +185,11 @@ only.
 
 ## Requirements
 
-- Claude Code, signed in with a claude.ai account (`/login`). Artifacts are not
-  available to sessions that use an API key or a cloud provider.
+- For [Claude Code artifacts](https://code.claude.com/docs/en/artifacts),
+  sign in with `/login` on Pro, Max, Ultra, Team or Enterprise. Use the
+  Anthropic provider and a session where organization policy permits
+  artifacts. API keys, gateway tokens and cloud-provider credentials
+  cannot publish. In headless mode (`-p`) artifacts are off by default.
 - Node.js 18 or later.
 - git, for the commit checks.
 
@@ -184,7 +198,9 @@ posts to a claude.ai artifact, so it does not work in other coding agents such
 as Codex, even where they can install a Claude Code plugin.
 
 If artifacts are unavailable in a session, approved entries are queued on the
-machine and offered again on the next run.
+machine and offered again on the next run. Standup can summarize just the
+local queue with your consent. If database tools are unavailable, page
+settings may be unavailable and standup falls back to repository names.
 
 ## Install
 
@@ -210,8 +226,8 @@ Auto-update is off for this marketplace unless you turn it on, so nothing
 changes on your machine until you run the update yourself.
 
 On the first run the command asks whether to create a new Work Log artifact from
-the bundled template or to use one you already have. The artifact is created in
-your own claude.ai account and is private to you. The plugin's author has no
+the bundled template or to use one you already have. A new artifact starts private in
+your own claude.ai account. The plugin's author has no
 access to it.
 
 ## What the plugin runs
@@ -222,11 +238,9 @@ When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude run
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
 installs nothing. git is started with only the environment variables it needs
-to run, so nothing else from your shell is passed to it. Claude also copies files with a one-line Node.js command
-(`fs.copyFileSync`), so that no line of your page is retyped: the page it downloaded into the plugin's
-data folder, for a standup and when your page is rebuilt (moved to a newer template, or rebuilt without
-an earlier version of an entry), and the rebuilt page into a folder of its scratchpad to publish it. After you approve the draft, Claude publishes the approved
-entries to your own Work Log artifact with Claude Code's artifact tool. See
+to run, so nothing else from your shell is passed to it. The script's `--transfer` mode accepts a JSON request
+for an artifact download or a fresh scratch folder for publishing. Claude
+uses artifact tools to publish the exact entries and destination you approved. See
 [PRIVACY.md](PRIVACY.md).
 
 ## What it reads, and what leaves your machine
@@ -276,13 +290,12 @@ Branch names, folder paths and repository names are passed as they are. The whol
 summary is capped at about 24,000 characters.
 
 Redaction is best effort and will miss things. Read the draft before you
-approve it. What you approve is published to your artifact, which is private
-until you share it. When you post a corrected version of an entry, Claude
+approve it. A post reaches everyone who can view the selected artifact. When you post a corrected version of an entry, Claude
 offers to rebuild the page without the earlier line, which otherwise stays in
 the page's HTML. Earlier versions of the artifact are kept by Claude and may
 still hold it, so a credential that reached the page has to be changed. The page's settings (ticket link addresses, project names,
-date format) are kept in that artifact's database, readable by whoever the
-page is shared with and changeable only by you. `/shiplog:standup` reads them
+date format) are kept in the artifact's database. Existing read restrictions
+are preserved. New settings default to viewer read access and owner writes. `/shiplog:standup` reads them
 from there, to name projects as the page does. Check that your employer allows ticket details to be kept
 there.
 
@@ -295,8 +308,9 @@ What protects you:
 
 - The script reads and writes only what is described above. A file it reads
   or writes for Claude, such as the approved entries or a copy of your page,
-  must be a plain file directly in the plugin's data folder: any other path,
-  and any link, is refused. The data folder, with the settings, the queue, the
+  must be a plain file directly in the plugin's data folder. The only
+  exception is an artifact transfer using temporary storage. The helper
+  refuses linked files and creates a new folder for publishing. The data folder, with the settings, the queue, the
   notes and the working files of a run, is readable by your user account only
   on macOS and Linux. A run that would write there first checks this, and
   stops when another account could open the folder.
@@ -346,13 +360,15 @@ MCP server names included, and the folder it read.
   draft.
 - A commit is evidence of work, not proof that a ticket is finished. The draft
   lists the commits each entry rests on, so check them before you approve.
-- A project is named after its repository, not its owner. Two repositories with
-  the same name under different owners are one project, so the same issue
-  number, such as `#12`, from both on the same day is posted once.
-- An entry with no ticket is known by its day and its title. Two such entries
-  on one day whose titles differ only in text that redaction hides have the
-  same title afterwards, and are taken for one: the later replaces the
-  earlier. Give them a ticket, or titles that differ in other words.
+- The exact repository label scopes local issues (`#12`) and unticketed
+  work. Use distinct labels for repositories with the same name under
+  different owners. The default label omits the owner. Shared tickets
+  such as `ABC-12` still group across repositories.
+- New unticketed entries use an `entryId`. Corrections retain it. Legacy
+  rows without IDs use the title within the repository and day. A rebuild
+  preserves rows whose titles become identical through redaction. Review
+  changed or superseded lines before approving an upgrade to template 13.
+  Earlier releases may already have discarded work that a migration cannot recover.
 - Commits made outside Claude Code are found through each repository's own
   history of the folders you used with Claude Code. A commit made in a second
   working folder of the same repository (`git worktree`) that no session used
@@ -390,21 +406,30 @@ MCP server names included, and the folder it read.
 - The charts count tickets, not time. `hours` is recorded only when you state
   it, or when you turn on `recordSessionTime`, which measures activity in
   Claude Code and not time worked. Such entries are labelled "in session".
-- Two commands that run at the same moment are kept apart by a lock in the
-  plugin's data folder. A command that is paused for more than 30 seconds
-  while it holds the lock loses it to the next one, and then stops before its
-  next write. In the instant between its check and its write, the two can
-  still both write.
-- The tests run on Linux, macOS and Windows with Node 18, 22 and the current LTS
-  on every change. One check, that git is not handed the shell's other
-  variables, is skipped on Windows.
+- Commands serialize changes to the queue, notes and settings with a
+  local lock. An active writer keeps its lock while paused. A competing
+  command times out after three seconds. After 30 seconds the plugin
+  checks for a dead writer before reclaiming a lock.
+- CI runs the digest tests on Linux, macOS and Windows with Node 18,
+  22 and current LTS. Some POSIX permission and Git wrapper checks skip
+  Windows. The install and browser checks run on Linux.
 
 ## Settings
 
-Ask Claude to change a setting, or run the script yourself:
+Use the settings command before drafting.
+
+```text
+/shiplog:today settings show
+/shiplog:today settings set repoRoots ~/code
+/shiplog:today settings set recordSessionTime true
+/shiplog:today settings clear recordSessionTime
+```
+
+From a checkout, this shell example uses the marketplace installation's data folder.
 
 ```bash
-node scripts/digest.mjs --data-dir <plugin data dir> --set ticketPattern='(?:^|/)(T\d{4,})'
+DATA="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/data/shiplog-kushtrimhyseni"
+node scripts/digest.mjs --data-dir "$DATA" --set ticketPattern='(?:^|/)(T\d{4,})'
 ```
 
 That example reads `T10482` from `feature/T10482-login`. An id captured
@@ -423,8 +448,12 @@ two repositories with the same id on the same day make one entry.
 
 ```bash
 node tests/run.mjs          # builds throwaway repositories and session folders, then checks the digest
-claude plugin validate .
+node --test tests/release.mjs
+node tests/install.mjs       # Claude Code CLI, isolated local profile
+node tests/browser.cjs       # Playwright with Chromium, see the CI job
 ```
+
+Before release, follow the [private artifact smoke test](docs/release-check.md).
 
 Layout:
 

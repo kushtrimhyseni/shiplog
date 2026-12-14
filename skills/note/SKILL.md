@@ -1,6 +1,6 @@
 ---
 description: Note work that will not show up in git, such as a call, a review, a deploy or an investigation, so that /shiplog:today offers it at the end of the day. Run with no text to see today's notes.
-argument-hint: "<what you did>"
+argument-hint: "[what you did]"
 disable-model-invocation: true
 ---
 
@@ -58,4 +58,5 @@ could not be read. Then stop.
    say that, if it lost its meaning, they can note it again in other words. If
    the command fails, show its message.
 
-Do nothing else.
+If `cleanupWarning` appears, the note was saved. Report the remaining
+draft path and remove only that draft with a file tool. Never save it twice.

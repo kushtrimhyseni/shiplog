@@ -1,0 +1,54 @@
+// Exercise exactly the published installation path in an empty Claude profile.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shiplog-install-'));
+const source = path.join(tmp, 'marketplace');
+const config = path.join(tmp, '.claude');
+const root = fileURLToPath(new URL('../', import.meta.url));
+const env = { HOME: tmp, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: config,
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1' };
+const run = (exe, args) => execFileSync(exe, args, { cwd: tmp, env, timeout: 60000, encoding: 'utf8' }).trim();
+const plugin = (...args) => JSON.parse(run('claude', ['plugin', ...args, '--json']));
+try {
+  fs.mkdirSync(source);
+  for (const name of ['.claude-plugin','skills','scripts','templates','README.md','PRIVACY.md','LICENSE']) {
+    fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
+  }
+  const manifest = path.join(source, '.claude-plugin', 'plugin.json');
+  const { version, icon } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  const check = plugin('validate', path.join(root, '.claude-plugin/plugin.json'), '--profile', 'directory', '--strict');
+  assert.equal(check.success, true);
+  assert.deepEqual(check.provides.skills.sort(), ['shiplog:note','shiplog:standup','shiplog:today']);
+  for (const key of ['commands','agents','hooks','mcpServers']) assert.deepEqual(check.provides[key], []);
+  assert.ok(plugin('validate', path.join(source, '.claude-plugin', 'marketplace.json'), '--strict').success);
+  plugin('marketplace', 'add', source);
+  plugin('install', 'shiplog@kushtrimhyseni');
+  const cached = path.join(config, 'plugins/cache/kushtrimhyseni/shiplog', version);
+  assert.ok(fs.statSync(path.join(cached, icon)).isFile());
+  for (const name of ['note','today','standup']) {
+    const dir = path.join(cached, 'skills', name);
+    const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+    assert.match(skill, /^disable-model-invocation: true$/m);
+    for (const [, file] of skill.matchAll(/\$\{CLAUDE_SKILL_DIR\}\/([\w-]+\.md)/g)) {
+      assert.ok(fs.statSync(path.join(dir, file)).isFile());
+    }
+  }
+  const digest = (...args) => run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), ...args]);
+  assert.equal(digest('--template-version'), '13');
+  const data = path.join(tmp, 'private data');
+  const { run: id } = JSON.parse(digest('--data-dir', data, '--run-id'));
+  const setting = String.raw`ticketPattern=(?:^|/)(T\d{4,})`;
+  assert.equal(JSON.parse(digest('--data-dir', data, '--set', setting)).config.ticketPattern, setting.slice(14));
+  const file = path.join(data, 'approved-' + id + '.json');
+  fs.writeFileSync(file, JSON.stringify([{ date:'2026-12-11', title:'Review', repo:'api', entryId:id+'-1' }]));
+  assert.equal(JSON.parse(digest('--data-dir', data, '--format-entries', file)).title, 'Review');
+  assert.deepEqual(JSON.parse(digest('--root', data, '--no-git')).groups, []);
+  console.log('Both strict validations, local marketplace install and installed commands passed for ' + version);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

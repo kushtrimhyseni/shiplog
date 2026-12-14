@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { fail } from './shared.mjs';
 import { ensureDir, readPrivate, replacePrivate, withLock, appendPrivate, removePrivate } from './data-folder.mjs';
-import { entryKey, redactEntry } from './entries.mjs';
+import { entryKey, historicalReader } from './entries.mjs';
 
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
 
@@ -12,12 +12,13 @@ function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
  * Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen.
  */
 export function readPending(dataDir) {
+  const readEntry = historicalReader();
   const out = [];
   out.damaged = [];
   if (!dataDir) return out;
   for (const line of (readPrivate(pendingFile(dataDir)) ?? '').split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(redactEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
+    try { out.push(readEntry(JSON.parse(line)).entry); } catch { out.damaged.push(line); }
   }
   return out;
 }

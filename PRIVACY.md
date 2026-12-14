@@ -13,8 +13,9 @@ When you run `/shiplog:today`, a script bundled with the plugin
 
 - the Claude Code session files under `~/.claude/projects/` that were changed
   on or after the start of the chosen day. Each such file is read in full, and
-  only its records from the chosen day, plus the day before to see whether one
-  of this plugin's commands was still running at midnight, are used. When you
+  the digest includes only events from the chosen day. Earlier records
+  supply the working folder, branch and whether a plugin command was
+  still running at midnight. When you
   log a day in the past, the files of every later day are read too. These files
   can contain anything that appeared in your sessions, including personal data
   and secrets
@@ -34,7 +35,9 @@ your other notes, to count that day's, and the git settings of the folder you
 are in, for the repository's name. A note that is refused for its text, such
 as an empty one, is deleted too. A file that is refused for its name or its
 place, such as one that is not a draft of this run or is a link, is left
-where it is: it can hold the note as you wrote it, before redaction.
+where it is. If removal fails after saving, the command reports the
+remaining draft. It can contain the original text. Remove that draft
+without saving the note again.
 
 When you run `/shiplog:standup`, Claude saves a copy of your Work Log page (the
 whole page when its artifact tool can download it, the entries alone when Claude
@@ -42,14 +45,16 @@ copies them by hand) to the plugin's data folder, the script reads the entries o
 standup from it, and from the queue of entries that are approved but not posted yet, and Claude deletes
 the copy. Claude also reads the page's settings from the artifact's database
 and saves a copy in the plugin's data folder, so that the script can name
-projects as the page does, and deletes that copy too. It also reads the sessions of the last day worked and today's notes as described here. The
+projects as the page does, and deletes that copy too. It looks back up to seven calendar days for the most recent sessions
+or outside commits, and reads today's notes. A queue-only standup skips
+the remote page and settings. The
 update is shown to you only.
 
 With a project name, the script prints only that project's sessions, commits,
 notes and warnings: the standup writes the project's repository names to a
 working file of the run, which the script reads and Claude deletes after. The
-page's settings are still read into the conversation. When Claude copies the
-entries by hand, so is the whole page, every project's entries with it. In
+page's settings are still read into the conversation. If you consent to a manual copy, the data block of every project
+also enters the conversation. In
 Claude Code, a downloaded page is saved as a file, and Claude does not read it
 into the conversation.
 
@@ -105,8 +110,7 @@ agreement with Anthropic, not by this policy.
 
 - **On your computer:** a settings file holding the address of your Work Log
   and your preferences, a queue
-  of entries you approved that could not be posted yet, your notes until the
-  day they belong to is logged, and, if a line of
+  of entries you approved that could not be posted yet, notes until you post, queue or explicitly drop them, and, if a line of
   the queue or the notes was ever damaged, a file holding the damaged lines.
   While a standup is being written there is also a copy of your Work Log
   page (or of its entries) and of its settings, the name of the project you
@@ -122,7 +126,9 @@ agreement with Anthropic, not by this policy.
   page has been read back and compared with the rebuilt one; and when a
   run checks who may change the page's settings, for that moment a copy of
   what the page declares (its capabilities and database rules), deleted when
-  the check is done. Each run asks the script for an id and names its
+  the check is done. Temporary files may also hold settings changes,
+  download paths, reviewed entries, destination and audience metadata, and paginated copies of the redacted queue or standup.
+  Each run asks the script for an id and names its
   working files with it, so that two Claude windows do not use the same
   file. The script refuses a working file under any other name; that a run
   uses the id it was given is an instruction Claude follows. A run that
@@ -147,12 +153,15 @@ agreement with Anthropic, not by this policy.
   the published page is read back. To publish the rebuilt page, Claude copies
   it for that moment into a new folder there, since the artifact tool usually sends
   no file from the plugin's data folder, and deletes that folder once the tool
-  has answered. The plugin's commands do not look in that folder, so a run
+  has answered. The transfer helper checks the temporary file or directory specified in
+  a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
 - **In your claude.ai account:** the entries you approve are published to a
-  Work Log artifact that you own. It is private to you unless you choose to
-  share it. Each entry holds a date, a ticket id, a repository name, a
+  Work Log artifact. A new page starts private. An existing page can
+  have other owners or viewers, including the public. Review the destination
+  and sharing before posting. Each entry can hold a date, a ticket id, a
+  repository name, an unticketed entry ID, a
   title, a type, short descriptions of the
   problem, the fix and the reason, and hours if you stated them or turned on
   `recordSessionTime`. When you post a corrected version of an entry,

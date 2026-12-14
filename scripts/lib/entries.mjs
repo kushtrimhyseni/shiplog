@@ -1,5 +1,6 @@
 // shiplog digest: Approved entries: cleaning, keys, page lines and reading entry files.
-import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readChecked } from './data-folder.mjs';
 import { fail, TEXT_FIELDS, tidy, wholeChars } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { settle } from './redact.mjs';
@@ -33,6 +34,10 @@ export function cleanEntry(obj) {
     if (f === 'ticket') text = text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
     if (text || f === 'ticket') out[f] = wholeChars(text, max);
   }
+  if (!out.ticket && obj.entryId !== undefined) {
+    if (typeof obj.entryId !== 'string' || !/^[a-f0-9]{12}-[1-9]\d{0,5}$/.test(obj.entryId)) throw new Error('Invalid entryId');
+    out.entryId = obj.entryId;
+  }
   if (!out.title) throw new Error('An entry needs a title');
   const type = String(obj.type ?? '').toLowerCase();
   out.type = ENTRY_TYPES.includes(type) ? type : 'other';
@@ -40,17 +45,17 @@ export function cleanEntry(obj) {
   if (obj.hours !== undefined && obj.hours !== null && obj.hours !== '' && Number.isFinite(h) && h > 0) out.hours = Math.round(h * 100) / 100;
   if (out.hours !== undefined && obj.hoursSource === 'session') out.hoursSource = 'session';
   const ordered = {};
-  for (const k of ['date', 'ticket', 'repo', 'title', 'type', 'problem', 'fix', 'why', 'hours', 'hoursSource']) if (out[k] !== undefined) ordered[k] = out[k];
+  for (const k of ['date', 'ticket', 'repo', 'entryId', 'title', 'type', 'problem', 'fix', 'why', 'hours', 'hoursSource']) if (out[k] !== undefined) ordered[k] = out[k];
   return ordered;
 }
 
-/** Two entries are the same work when they share a date and a ticket (and a repository, for issue numbers), or a date and a title when there is no ticket. */
+// Template 13 uses the same tuple. Preserve the original repository spelling.
 export function entryKey(e) {
   const ticket = String(e.ticket ?? '').trim().toUpperCase();
-  if (!ticket) return `${e.date}|n:${String(e.title ?? '').trim().toLowerCase()}`;
-  // An issue number such as #12 is only unique inside its repository.
-  const repo = ticket.startsWith('#') ? '@' + String(e.repo ?? '').trim().toLowerCase() : '';
-  return `${e.date}|t:${ticket}${repo}`;
+  const repo = String(e.repo ?? '').trim();
+  const identity = ticket ? ['ticket', ticket, ticket.startsWith('#') ? repo : '']
+    : e.entryId ? ['id', repo, e.entryId] : ['title', repo, String(e.title ?? '').trim().toLowerCase()];
+  return e.date + '|' + JSON.stringify(identity);
 }
 
 /**
@@ -73,16 +78,37 @@ export function pageLine(entry) {
  */
 const ENTRY_PROSE = ['title', 'problem', 'fix', 'why'];
 export function redactEntry(obj) {
-  cleanEntry(obj);   // refuses what is not an entry, in its own words
+  cleanEntry(obj);
+  for (const field of ['repo', 'ticket']) {
+    if (tidy(obj[field] ?? '').length > TEXT_FIELDS[field]) throw new Error(field + ' is too long');
+  }
   const copy = { ...obj }, changed = [];
   for (const f of ENTRY_PROSE) {
     if (obj[f] === undefined || obj[f] === null) continue;
     // Redacted before the text is cut to its length, so that a cut never leaves half a secret no rule knows.
     copy[f] = settle(obj[f], TEXT_FIELDS[f]);
-    // Only what redaction changed is reported: a long text that was merely cut is not shown for a second yes.
+    // Formatting changes are reported separately from redactions.
     if (copy[f] !== settle(obj[f], TEXT_FIELDS[f], false)) changed.push(f);
   }
   return { entry: cleanEntry(copy), changed };
+}
+
+// Legacy titles doubled as IDs. Redaction or clipping can make unrelated
+// titles identical. Derive replacement IDs only from the already safe entry,
+// distinguishing even identical redacted rows by their occurrence in the file.
+export function historicalReader() {
+  const seen = new Map();
+  return obj => {
+    const result = redactEntry(obj);
+    const e = result.entry;
+    if (!e.entryId && !e.ticket && String(obj.title).trim() !== e.title) {
+      const hash = createHash('sha256').update(pageLine(e)).digest('hex').slice(0, 12);
+      const n = (seen.get(hash) ?? 0) + 1;
+      seen.set(hash, n);
+      result.entry = cleanEntry({ ...e, entryId: hash + '-' + n });
+    }
+    return result;
+  };
 }
 
 /**
@@ -93,19 +119,22 @@ export function readEntriesFile(file, hide = false) {
   let data;
   // The reason is given without the text of the file: an error from the JSON reader quotes the start of it.
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { fail(`Could not read ${file}.`); }
+  try { text = readChecked(file); } catch { fail(`Could not read ${file}.`); }
   try { data = JSON.parse(text); } catch { fail(`${file} is not valid JSON. It must hold a JSON array of entries.`); }
   const list = Array.isArray(data) ? data : [data];
   if (!list.length) fail(`${file} holds no entries`);
-  const redacted = [];
+  const redacted = [], normalized = [];
   const out = list.map((e, i) => {
     try {
       if (!hide) return cleanEntry(e);
       const r = redactEntry(e);
+      const fields = Object.keys(e).filter((key) => e[key] !== r.entry[key] && !r.changed.includes(key));
+      if (fields.length) normalized.push({ entry: i + 1, fields: fields.map(k => Object.hasOwn(r.entry, k) || ENTRY_TEXT.includes(k) ? k : 'removed field') });
       if (r.changed.length) redacted.push({ entry: i + 1, fields: r.changed });
       return r.entry;
     } catch (err) { return fail(`Entry ${i + 1} in ${file}: ${err.message}`); }
   });
   out.redacted = redacted;
+  out.normalized = normalized;
   return out;
 }

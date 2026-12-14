@@ -51,10 +51,11 @@ async function folderOf(file) {
  * directly inside it that is one. One level only. A folder is a repository when it holds .git, so a folder
  * that merely sits inside some other repository, such as a home folder kept in git, is not taken for one.
  */
-export function configuredRepos(text, warnings) {
+export function configuredRepos(text, warnings, deadline = Infinity) {
   const found = [];
   const isRepo = (dir) => { try { return fs.existsSync(path.join(dir, '.git')); } catch { return false; } };
   for (const folder of String(text ?? '').split(',').map((p) => p.trim()).filter(Boolean)) {
+    if (Date.now() >= deadline) break;
     let st;
     try { st = fs.statSync(folder); } catch { warnings.push(`repoRoots: ${cut(folder, 200)} no longer exists, so it was not looked at.`); continue; }
     if (!st.isDirectory()) { warnings.push(`repoRoots: ${cut(folder, 200)} is not a folder, so it was not looked at.`); continue; }
@@ -62,22 +63,27 @@ export function configuredRepos(text, warnings) {
     let kids = [];
     try { kids = fs.readdirSync(folder, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); }
     catch { warnings.push(`repoRoots: the folders in ${cut(folder, 200)} could not be listed.`); }
-    for (const k of kids) if (isRepo(path.join(folder, k))) found.push(path.join(folder, k));
+    for (const k of kids) {
+      if (Date.now() >= deadline) break;
+      if (isRepo(path.join(folder, k))) found.push(path.join(folder, k));
+    }
   }
   return [...new Set(found)];
 }
 
 /** Working folders of projects with a session since `sinceMs`, most recent first. One session file is opened per project. */
-export async function recentFolders(root, sinceMs, warnings) {
+export async function recentFolders(root, sinceMs, warnings, deadline = Infinity) {
   let dirs;
   try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return []; }
   const newest = [];
   for (const d of dirs) {
+    if (Date.now() >= deadline) break;
     const dir = path.join(root, d.name);
     let best = null;
     let items;
     try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const it of items) {
+      if (Date.now() >= deadline) break;
       if (!it.isFile() || !it.name.endsWith('.jsonl')) continue;
       let st;
       try { st = fs.statSync(path.join(dir, it.name)); } catch { continue; }
@@ -89,6 +95,7 @@ export async function recentFolders(root, sinceMs, warnings) {
   if (newest.length > OUTSIDE.folders) warnings.push(`${newest.length} projects had a session in the last ${OUTSIDE.days} days. Commits outside sessions were looked for in the ${OUTSIDE.folders} used most recently only.`);
   const folders = [];
   for (const n of newest.slice(0, OUTSIDE.folders)) {
+    if (Date.now() >= deadline) break;
     const cwd = await folderOf(n.file);
     if (cwd && !folders.includes(cwd)) folders.push(cwd);
   }
@@ -142,42 +149,24 @@ export function newGroup(cwd, branch) {
   return { cwd, branch, sessions: new Set(), times: [], prompts: [], promptCount: 0, notes: [], files: new Set(), gitCommands: [] };
 }
 
-export async function scanFile(file, day, utcDays, groups, stats, inspect, seen) {
+export async function scanFile(file, day, groups, stats, inspect, seen) {
   const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
   let lastCwd = '', lastBranch = '';
-  let lines = 0, isoLines = 0, usePrefilter = true;
+  let lines = 0, isoLines = 0;
   let hits = 0;
   // True from one of this plugin's commands until the user next asks for something.
   let ownTurn = false;
   const fallbackSession = path.basename(file, '.jsonl');
-  // The day before is read too, but only to see whether one of this plugin's commands was still running at
-  // midnight: a reply just after midnight to a command run just before it is not work either.
-  const before = new Date(day.start.getTime() - 1).toISOString().slice(0, 10);
-  const wanted = utcDays.includes(before) ? utcDays : [before, ...utcDays];
-  const head = [];
+  // Only the top-level timestamp belongs to this event. Nested tool output
+  // may include other dates even on a row whose own timestamp is numeric.
   for await (const line of rl) {
     if (!line) continue;
     lines++;
-    // Timestamps are expected as UTC ISO strings. The first lines decide: if none of them shows that form,
-    // every line is read. They are held back until then, so that they are read either way.
-    if (lines <= 25) {
-      if (line.includes('"timestamp":"')) isoLines++;
-      head.push(line);
-      if (lines < 25) continue;
-      if (isoLines === 0) usePrefilter = false;
-      for (const l of head.splice(0)) handle(l);
-      continue;
-    }
     handle(line);
-  }
-  if (head.length) {
-    if (isoLines === 0) usePrefilter = false;
-    for (const l of head.splice(0)) handle(l);
   }
   if (lines && !hits && isoLines === 0) stats.oddFiles++;
 
   function handle(line) {
-    if (usePrefilter && !wanted.some((d) => line.includes(d))) return;
     let o;
     try { o = JSON.parse(line); } catch { stats.badLines++; return; }
     if (!o || typeof o !== 'object') return;
@@ -187,7 +176,8 @@ export async function scanFile(file, day, utcDays, groups, stats, inspect, seen)
     if (o.timestamp === undefined) { stats.noTimestamp++; return; }
     const ts = toDate(o.timestamp);
     if (!ts) { stats.badTimestamp++; return; }
-    if (typeof o.timestamp !== 'string') stats.oddTimestamp++;
+    if (typeof o.timestamp === 'string') isoLines++;
+    else stats.oddTimestamp++;
     const user = o.type === 'user' && o.isSidechain !== true && o.isMeta !== true && o.isCompactSummary !== true;
     if (ts < day.start) {
       if (user) ownTurn = turnState(ownTurn, o.message && o.message.content);

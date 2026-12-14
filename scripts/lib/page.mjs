@@ -1,35 +1,51 @@
 // shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
 import { REDACT_INPUT_CHARS, clip, capList } from './shared.mjs';
 import { settle } from './redact.mjs';
-import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, redactEntry, asThePageReadsIt } from './entries.mjs';
+import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, historicalReader, redactEntry, asThePageReadsIt } from './entries.mjs';
 import { realDate } from './dates.mjs';
 
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
 const UNREADABLE_NOTE = '# UNREADABLE LINE KEPT FROM THE OLD PAGE: ';
 export const TEMPLATE_VERSION = /<meta name="worklog-template" content="(\d+)">/;
 
-/**
- * Where the data block of a Work Log page starts: just after the opening tag of the script element with the id
- * worklog-data, or -1. Each part of the page is looked at once, so no page, however odd, makes this slow.
- */
-function dataBlockStart(html) {
-  for (let from = 0; ;) {
-    const tag = html.indexOf('<script', from);
-    const close = tag < 0 ? -1 : html.indexOf('>', tag);
-    if (close < 0) return -1;
-    if (/\bid="worklog-data"/.test(html.slice(tag, close))) return close + 1;
-    // A later tag that opens before this one closes ends at the same place, and holds less.
-    from = close + 1;
-  }
-}
-
-/** The data block of a Work Log page: its text, and the number of the page's line it starts on. Or null. */
+// Accept the plugin's current and legacy script elements. Skip comments, quoted
+// attributes and raw script bodies. Refuse multiple sources of truth.
 function dataBlock(html) {
-  const start = dataBlockStart(html);
-  if (start < 0) return null;
-  const end = html.indexOf('</script>', start);
-  if (end < 0) return null;
-  return { before: html.slice(0, start).split('\n').length, block: html.slice(start, end) };
+  const tags = /<!--|<[a-zA-Z][\w:-]*(?=[\s/>])/g;
+  const attrs = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  let found = null, match;
+  while ((match = tags.exec(html))) {
+    if (match[0] === '<!--') {
+      const end = html.indexOf('-->', tags.lastIndex);
+      if (end < 0) throw new Error('Unclosed HTML comment');
+      tags.lastIndex = end + 3;
+      continue;
+    }
+    const tag = match[0].slice(1).toLowerCase();
+    let end = tags.lastIndex;
+    for (; end < html.length && html[end] !== '>'; end++) {
+      if (html[end] === '"' || html[end] === "'") {
+        end = html.indexOf(html[end], end + 1);
+        if (end < 0) throw new Error('Unclosed attribute');
+      }
+    }
+    if (end >= html.length) throw new Error('Unclosed HTML tag');
+    const ids = [...html.slice(tags.lastIndex, end).matchAll(attrs)]
+      .filter(a => a[1].toLowerCase() === 'id').map(a => a[2] ?? a[3] ?? a[4]);
+    tags.lastIndex = end + 1;
+    if (!['script', 'style', 'textarea', 'title'].includes(tag)) continue;
+    const close = new RegExp('</' + tag + '\\s*>', 'ig');
+    close.lastIndex = end + 1;
+    const last = close.exec(html);
+    if (!last) throw new Error('Missing closing tag for ' + tag);
+    tags.lastIndex = close.lastIndex;
+    if (tag !== 'script' || !ids.includes('worklog-data')) continue;
+    if (found || ids.length !== 1) throw new Error('Ambiguous Work Log data block');
+    const start = end + 1;
+    found = { before: html.slice(0, start).split('\n').length, block: html.slice(start, last.index),
+      start, end: last.index, whole: html.slice(0, match.index).trim() !== '' || html.slice(tags.lastIndex).trim() !== '' };
+  }
+  return found;
 }
 
 /** Lines of the data block of a Work Log page that hold entries: [{n, text}]. Notes and the old wrapper are left out. */
@@ -76,13 +92,13 @@ export function dataLines(html) {
  */
 /**
  * The number of entries the page itself shows at its top ("N entries"), counted from the lines of its data block
- * by the page's own rules, the same in every released template: a line that reads as a JSON object, with a real
+ * by the rules of its template version: a line that reads as a JSON object, with a real
  * date no later than tomorrow and fields that are text or numbers, and one per day and ticket (an issue number such as #12 also per repository, and
  * no ticket per title). The person compares it with the live page before an update is published: the copy of the
  * data block is made by hand, and a copy that lost lines gives a smaller number. Every other count of the rebuild
  * comes from the copy itself, so it cannot show that.
  */
-export function shownCount(lines) {
+export function shownCount(lines, legacy = false) {
   const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
   const t = new Date(), horizon = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
   const keys = new Set();
@@ -98,6 +114,7 @@ export function shownCount(lines) {
       for (const f of [...ENTRY_TEXT, 'type']) str(o[f]);
       Number(o.hours);
       const ticket = str(o.ticket);
+      if (!legacy) { keys.add(entryKey({ ...o, date })); continue; }
       keys.add(date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
     } catch { continue; }
   }
@@ -128,6 +145,16 @@ const named = (e) => `${e.date} ${e.ticket || 'no ticket'}: ${clip(e.title, 80)}
  * that fails that is not complete, and no page is built from it.
  */
 export function rebuildPage(oldHtml, templateHtml, posted = null) {
+  const source = dataBlock(oldHtml);
+  if (source) {
+    const rows = source.block.split('\n').map(line => line.trim()).filter(Boolean);
+    const count = rows.filter(line => line === MARKER).length;
+    if (count > 1 || (count && rows.at(-1) !== MARKER) ||
+        (!count && Number(TEMPLATE_VERSION.exec(oldHtml)?.[1]) >= 12)) {
+      throw new Error('The Work Log has a missing, duplicate or misplaced marker. Check the original page.');
+    }
+  }
+  const readEntry = historicalReader();
   const lines = dataLines(oldHtml);
   if (lines === null) throw new Error('This page has no Work Log data block');
   if (templateHtml.split(MARKER).length !== 2) throw new Error('The bundled template is damaged: its marker is missing');
@@ -176,7 +203,7 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
     let item = null;
     try {
       const was = asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')));
-      const plain = cleanEntry(was), hidden = redactEntry(was);
+      const plain = cleanEntry(was), hidden = readEntry(was);
       // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
       // the stored form, and the line is reported so that the person can look at what was cut.
       const cut = ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (plain[f] ?? ''));
@@ -204,7 +231,7 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
   const details = [...new Set([...superseded, ...redacted, ...changed])].sort((x, y) => x - y).filter((n) => about.has(n)).map((n) => ({ line: n, ...about.get(n) }));
   const html = templateHtml.replace(MARKER, () => [...kept.map((k) => k.text), MARKER].join('\n'));
   return {
-    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines), check: pageCheck(lines), unreadable, superseded, redacted, changed, details,
+    html, linesIn: lines.length - notes, entries: entries.length, shown: shownCount(lines, Number(TEMPLATE_VERSION.exec(oldHtml)?.[1] ?? 13) < 13), check: pageCheck(lines), unreadable, superseded, redacted, changed, details,
     notes, from: (TEMPLATE_VERSION.exec(oldHtml) || [])[1] || null, to: (TEMPLATE_VERSION.exec(templateHtml) || [])[1] || null,
     posted: posted ? latest.size : undefined,
   };
@@ -236,5 +263,10 @@ export function samePage(builtHtml, readHtml) {
     if (markers.length !== 1) differs = `Its data block has ${markers.length ? `the marker line ${MARKER} ${markers.length} times` : `no marker line ${MARKER}`}: the next entries could not be posted to it.`;
     else if (below) differs = `${below} line(s) of its data block stand below the marker line ${MARKER}: the next entries would be put above them.`;
   }
-  return { lines: built.length, differs };
+  const source = dataBlock(readHtml);
+  if (!differs && source.whole) {
+    const normalize = html => html.replace(/\r\n/g, '\n').trim();
+    if (normalize(builtHtml) !== normalize(readHtml)) differs = 'The published template or rendering code differs.';
+  }
+  return { lines: built.length, differs, fullPage: source.whole };
 }
