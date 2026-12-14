@@ -259,6 +259,8 @@ export const WORK = {
     review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json',
     'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
     approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json',
+    // An event of the watch: written by its monitor, read when Claude runs the command the monitor printed.
+    'watch-event': '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [

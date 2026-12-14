@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redact, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
+import { step, WATCH } from '../scripts/lib/watch.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
 // which look for the complete shape in source files, do not report this test file.
@@ -57,7 +58,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json' };
+const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json', 'watch-event': '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -2102,7 +2103,7 @@ try {
     const modules = fs.existsSync(lib) ? fs.readdirSync(lib).filter((f) => f.endsWith('.mjs')).sort().map((f) => path.join(lib, f)) : [];
     const parser = [script, ...modules].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
     const named = new Set();
-    for (const f of ['today', 'note', 'standup']) {
+    for (const f of ['today', 'note', 'standup', 'watch']) {
       const text = readSkill(f);
       for (const m of text.matchAll(/digest\.mjs"?([^\n`]*)/g)) for (const flag of m[1].matchAll(/(?:^|\s)(--[a-z-]+)/g)) named.add(flag[1]);
     }
@@ -2967,6 +2968,130 @@ try {
       const fresh = path.join(tmp, 'fresh-data', 'inner');
       ok('a folder that is not there yet is made private and gives an id', () => { fs.mkdirSync(path.dirname(fresh)); assert.match(JSON.parse(node(['--data-dir', fresh, '--run-id'])).run, /^[0-9a-f]{12}$/); assert.equal(mode(fresh), 0o700); });
     }
+  }
+
+  /* ============================================================ watching a checkout for new commits */
+  section('watching a checkout for new commits');
+  {
+    // The monitor's check, one call per look at the checkout. Here it is given HEAD as it was at each second.
+    const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40), D = 'd'.repeat(40);
+    const on = { active: true, token: 'first' };
+    const play = (until, tipAt, controlAt = () => on) => {
+      const events = [];
+      let state = null, reads = 0;
+      for (let sec = 0; sec <= until; sec += WATCH.tickMs / 1000) {
+        const r = step(state, controlAt(sec), sec * 1000, () => { reads++; return tipAt(sec); });
+        state = r.state;
+        if (r.event) events.push({ sec, ...r.event });
+      }
+      return { events, reads };
+    };
+    ok('the monitor looks every two seconds and waits for six quiet ones', () => assert.deepEqual([WATCH.tickMs, WATCH.quietMs], [2000, 6000]));
+    ok('a watch that is off, or was never started, reads nothing of the checkout', () => {
+      for (const control of [null, { active: false, token: 'first' }]) assert.deepEqual(play(60, () => B, () => control), { events: [], reads: 0 });
+    });
+    ok('history that was there when the watch started is not reported', () => assert.deepEqual(play(60, () => A).events, []));
+    ok('a burst of commits and an amend is reported once, six quiet seconds after the last of them', () => {
+      assert.deepEqual(play(60, (s) => (s < 10 ? A : s < 12 ? B : s < 16 ? C : D)).events, [{ sec: 22, from: A, to: D }]);
+    });
+    ok('a commit that is reset away before the wait is over is not reported', () => assert.deepEqual(play(60, (s) => (s >= 10 && s < 14 ? B : A)).events, []));
+    ok('no answer from git is not a change, and does not lose one', () => {
+      assert.deepEqual(play(60, (s) => (s >= 10 && s < 30 ? null : A)).events, []);
+      assert.deepEqual(play(60, (s) => (s < 10 ? A : s < 12 ? B : s < 30 ? null : B)).events, [{ sec: 30, from: A, to: B }]);
+    });
+    ok('the first commit of an empty repository is reported', () => assert.deepEqual(play(60, (s) => (s < 10 ? null : A)).events, [{ sec: 16, from: null, to: A }]));
+    ok('a watch started again takes a new baseline: commits made while it was off are not reported', () => {
+      const control = (s) => (s < 10 ? on : s < 20 ? { active: false, token: 'off' } : { active: true, token: 'second' });
+      assert.deepEqual(play(60, (s) => (s < 12 ? A : B), control).events, []);
+      // A stop and a start between two looks: the monitor never saw the watch off, and the start still counts.
+      assert.deepEqual(play(60, (s) => (s < 10 ? A : B), (s) => (s < 10 ? on : { active: true, token: 'second' })).events, []);
+    });
+
+    // The commands of the skill, and the monitor itself as Claude Code starts it: in the session's folder.
+    const wd = path.join(tmp, 'watch-data'); fs.mkdirSync(wd, { mode: 0o700 });
+    const repo = makeRepo('watched');
+    const watch = (...args) => JSON.parse(node(['--data-dir', wd, ...args], { cwd: repo }));
+    const refused = (args, cwd = repo) => { try { node(['--data-dir', wd, ...args], { cwd }); return null; } catch (e) { return String(e.stderr || e.message); } };
+    const elsewhere = path.join(tmp, 'no-checkout'); fs.mkdirSync(elsewhere);
+    ok('outside a checkout there is nothing to watch, and the answer names the end-of-day run', () => assert.match(refused(['--watch', 'start'], elsewhere), /not inside a git checkout.*\/shiplog:today/));
+    ok('--watch takes start or stop, nothing else', () => assert.match(refused(['--watch', 'pause']), /--watch takes start or stop/));
+    const alone = watch('--watch', 'start');
+    ok('with no monitor running, the watch does not claim to be on, and a monitor started later finds it off', () => {
+      assert.deepEqual([alone.watching, alone.monitor], [false, false]);
+      const control = fs.readdirSync(wd).filter((f) => /^watch-[0-9a-f]{12}\.json$/.test(f));
+      assert.equal(control.length, 1);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(wd, control[0]), 'utf8')).active, false);
+    });
+
+    const monitor = spawn(process.execPath, [script, '--data-dir', wd, '--watch-monitor'], { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+    const closed = new Promise((done) => monitor.on('close', done));
+    let printed = '', complaints = '';
+    monitor.stdout.on('data', (d) => { printed += d; });
+    monitor.stderr.on('data', (d) => { complaints += d; });
+    try {
+      const started = watch('--watch', 'start');
+      ok('with the monitor running, the watch is on and names the checkout', () => {
+        assert.deepEqual([started.watching, started.monitor, started.checkout], [true, true, 'watched']);
+        assert.equal(fs.realpathSync(started.path), fs.realpathSync(repo));
+      });
+      const before = sh(repo, 'rev-parse', 'HEAD').trim();
+      commit(repo, 'PINEAPPLE fix the checkout timeout');
+      commit(repo, 'PINEAPPLE second step');
+      const after = sh(repo, 'rev-parse', 'HEAD').trim();
+      for (const end = Date.now() + 60000; !printed.includes('\n') && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+      const line = printed.trim();
+      const m = /^shiplog watch: .* --watch-event ([0-9a-f]{12})$/.exec(line);
+      const id = m ? m[1] : 'none';
+      const slashes = (p) => p.split(path.sep).join('/');
+      ok('a burst of commits reaches the session as one line: fixed words, the command to run and an event id', () => {
+        assert.ok(m, 'printed: ' + line);
+        assert.ok(line.includes(`node "${slashes(path.resolve(script))}" --data-dir "${slashes(wd)}" --watch-event ${id}`), line);
+      });
+      ok('the line holds nothing of the commits: no subject and no commit id', () => { assert.ok(!/pineapple/i.test(line)); assert.ok(!line.includes(after.slice(0, 7))); });
+      const file = path.join(wd, 'watch-event-' + id + '.json');
+      ok('the event is kept in the data folder, private, with the two ends of the new history and no commit text', () => {
+        const event = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.deepEqual([event.from, event.to], [before, after]);
+        assert.deepEqual(Object.keys(event).sort(), ['at', 'from', 'root', 'to']);
+        if (!windows) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      });
+      ok('the command of the line names the checkout and says what to tell the user, with nothing of the commits', () => {
+        const shown = watch('--watch-event', id);
+        assert.deepEqual([shown.event, shown.checkout], [id, 'watched']);
+        assert.match(shown.next, /nothing is drafted or posted/);
+        assert.ok(!/pineapple/i.test(JSON.stringify(shown)));
+      });
+      ok('an event that is not there, or an id that is not one, is refused', () => {
+        assert.match(refused(['--watch-event', '0'.repeat(12)]), /does not exist/);
+        assert.match(refused(['--watch-event', '../config']), /--watch-event takes the event id/);
+      });
+      const stopped = watch('--watch', 'stop');
+      ok('stop turns the watch off, and the running monitor confirms that it saw the stop', () => assert.deepEqual([stopped.watching, stopped.monitor, stopped.checkout], [false, true, 'watched']));
+      ok('the monitor printed one line for the burst and had nothing to complain about', () => { assert.equal(printed.trim().split('\n').length, 1); assert.equal(complaints, ''); });
+    } finally {
+      monitor.kill();
+      await closed;
+    }
+
+    const skill = readSkill('watch').replace(/\s+/g, ' ');
+    ok('only a person starts the watch, and the skill starts and stops it with the script', () => {
+      assert.match(skill, /disable-model-invocation: true/);
+      assert.match(skill, /--watch start/);
+      assert.match(skill, /--watch stop/);
+    });
+    ok('the watch skill says how to stop, that earlier commits are ignored, and that starting it approves no post', () => {
+      assert.match(skill, /`\/shiplog:watch stop`/);
+      assert.match(skill, /commits made before now are ignored/);
+      assert.match(skill, /It is not a yes to any draft or post/);
+    });
+    ok('when the monitor did not answer, the skill says the watch is not on and names the end-of-day run', () => assert.match(skill, /`monitor` is false.*the watch is not on.*`\/shiplog:today`/));
+    ok('when the monitor reports commits, the skill runs the printed command as it is and reads nothing else', () => assert.match(skill, /Run that command exactly as printed.*Do not read the repository/));
+    const monitors = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8')).experimental?.monitors;
+    ok('the one monitor starts only when /shiplog:watch runs, so the other commands start no process', () => {
+      assert.equal(monitors?.length, 1);
+      assert.equal(monitors[0].when, 'on-skill-invoke:watch');
+      assert.equal(monitors[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --watch-monitor');
+    });
   }
 
   console.log(`\n${passed} checks passed`);
