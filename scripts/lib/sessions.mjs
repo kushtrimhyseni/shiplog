@@ -118,6 +118,22 @@ function watchNotification(o) {
     /<event>shiplog watch: [^\n]* --watch-event [0-9a-f]{12}<\/event>/.test(raw);
 }
 
+// An alert that arrives while Claude is busy starts no turn: it is an attachment in the turn of the work, and no row
+// says where Claude's answer to it ends. So only what is plainly the watch is left out: its command, with the result,
+// and the part of a reply from a line that begins as the watch's instructions ask. The rest of that turn is work.
+const WATCH_CMD = /digest\.mjs"? .*--watch-event [0-9a-f]{12}\s*$/;
+const WATCH_REPLY = /^[ \t*_]{0,8}shiplog watch:[\s\S]*/m;
+/** Whether a message is the watch's command, its result or a reply about it and nothing else. `calls` keeps the ids of the commands. */
+function aboutWatch(content, calls) {
+  if (!Array.isArray(content) || content.length !== 1 || !content[0]) return false;
+  const [c] = content;
+  if (c.type === 'tool_result') return calls.has(c.tool_use_id);
+  if (c.type === 'text') return typeof c.text === 'string' && WATCH_REPLY.test(c.text) && !c.text.replace(WATCH_REPLY, '').trim();
+  if (c.type !== 'tool_use' || c.name !== 'Bash' || !WATCH_CMD.test(c.input?.command)) return false;
+  calls.add(c.id);
+  return true;
+}
+
 /** The text of a message as it was stored, whatever it holds. */
 function rawText(content) {
   if (typeof content === 'string') return content;
@@ -167,6 +183,7 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
   let ownTurn = false;
   const watchTurns = new Set();
   let inWatch = false;
+  const watchCalls = new Set();
   const fallbackSession = path.basename(file, '.jsonl');
   // Only the top-level timestamp belongs to this event. Nested tool output
   // may include other dates even on a row whose own timestamp is numeric.
@@ -239,7 +256,7 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
     // One of this plugin's own commands starts a turn that is about the log, and the next thing the user asks
     // for ends it. Nothing in between is work: it adds no folder, no time, no prompt and no note to the day.
     if (user) ownTurn = turnState(ownTurn, content);
-    if (ownTurn || inWatch) { stats.own++; return; }
+    if (ownTurn || inWatch || aboutWatch(content, watchCalls)) { stats.own++; return; }
 
     const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
     if (!cwd) { stats.noCwd++; return; }
@@ -266,8 +283,9 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
       if (!Array.isArray(content)) return;
       for (const c of content) {
         if (!c || typeof c !== 'object') continue;
-        if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
-          g.notes.push({ t, text: clip(redact(c.text), LIMITS.noteChars) });
+        const said = c.type === 'text' && !side && typeof c.text === 'string' ? c.text.replace(WATCH_REPLY, '') : '';
+        if (said.trim().length > 40) {
+          g.notes.push({ t, text: clip(redact(said), LIMITS.noteChars) });
           if (g.notes.length > 40) g.notes.splice(0, 20);
         } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
           stats.toolUses++;

@@ -114,9 +114,13 @@ keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.
 
 The monitor of `/shiplog:watch` prints one line into the conversation when you
-have made commits: fixed words, a command and an event id. The command's
-answer adds the name of the checkout and the number of commits. Neither holds
-a commit id, a commit message or a diff.
+have made commits: fixed words, a command and an event id, and nothing of a
+commit. The answer of that command does hold what the commits say: the name of
+the repository, the branches, the ticket ids found in their names, and the
+subject, short id, time and number of the commits. The subjects are passed
+through the same redaction. It holds no diff and no folder path, and nothing
+of your sessions, your notes or the queue. Claude asks you about these commits
+and can draft an entry in the conversation. This saves and posts nothing.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.

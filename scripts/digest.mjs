@@ -33,7 +33,7 @@
  *   node digest.mjs --data-dir DIR --doc settings|drafting|migration|page-settings   further instructions of the today skill
  *   node digest.mjs --data-dir DIR --watch start|stop      turn the watch of this folder's checkout on or off
  *   node digest.mjs --data-dir DIR --watch-monitor         the monitor of the watch: runs until the session ends
- *   node digest.mjs --data-dir DIR --watch-event ID        what to do about one event the monitor printed
+ *   node digest.mjs --data-dir DIR --watch-event ID        the tasks of one event the monitor printed, and what to do
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -197,8 +197,8 @@ function printHelp() {
     '  --watch-monitor                     the monitor Claude Code starts for /shiplog:watch: every ' + WATCH.tickMs / 1000 + ' seconds it reads which',
     '                                      commit HEAD names. When that has changed and then stayed the same for ' + WATCH.quietMs / 1000 + ' seconds,',
     '                                      it prints one line with an event id if the user made commits, and nothing of them',
-    '  --watch-event ID                    count the commits of the event ID that the monitor printed, as they are now, and',
-    '                                      print what to do about them',
+    '  --watch-event ID                    print the commits of the event ID that the monitor printed, as they are now, by',
+    '                                      task (ticket or branch), with redacted subjects, and how to ask about them',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, entryId (unticketed), title, type, problem, fix, why, hours.',
     ''
