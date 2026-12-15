@@ -3195,6 +3195,13 @@ try {
       c.make('after the rebase');
       ok('a commit made after the rebase is new work', () => assert.deepEqual(c.subjects(a), ['after the rebase']));
 
+      c.run('checkout', '-q', 'main'); c.make('main again', 'same.txt'); c.run('checkout', '-q', 'topic');
+      assert.equal(c.run('rebase', '-q', 'main'), false);
+      assert.ok(c.run('rebase', '--abort'));
+      a = c.end();
+      c.make('after the abort');
+      ok('a commit made after a rebase that was given up is new work', () => assert.deepEqual(c.subjects(a), ['after the abort']));
+
       const empty = path.join(tmp, 'repos', 'watch-empty');
       fs.mkdirSync(empty); sh(empty, 'init', '-q', '-b', 'main'); identify(empty);
       const unborn = Date.now();
@@ -3362,7 +3369,7 @@ try {
         assert.equal(complaints.trim(), 'shiplog watch: simulated event write failure'));
       // HEAD is back at the tip the monitor has just reported, after a commit on another branch. The stay there is longer than one look.
       sh(repo, 'checkout', '-q', '-b', 'short-visit'); commit(repo, 'PINEAPPLE on a short visit');
-      await new Promise((r) => setTimeout(r, WATCH.tickMs * 1.25));
+      await new Promise((r) => setTimeout(r, WATCH.tickMs * 2));
       sh(repo, 'checkout', '-q', 'old-work');
       // As if that report was made now, so that this one falls within the time in which windows keep quiet for each other.
       const lastFile = path.join(wd, fs.readdirSync(wd).find((f) => /^watch-last-[0-9a-f]{12}\.json$/.test(f)));

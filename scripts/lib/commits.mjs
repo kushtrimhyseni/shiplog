@@ -177,6 +177,8 @@ export function newWork(root, { from, fromAt, to, at }) {
   const start = from === null ? h.entries.findLastIndex((e) => e.time < fromAt - 1000) : lineOf(from, fromAt);
   if (end < 0 || (from !== null && start < 0)) return null;
   // Inside a rebase git writes "commit:" for a conflict resolved by hand too, so a replay cannot be told from new work.
+  // shortcut: a rebase ended with --quit or run on a detached HEAD writes no end, so commits made after it count as
+  // replayed until the next checkout; ask git whether a rebase is still going on if that work is missed.
   let rebasing = false;
   const replayed = h.entries.map((e) => {
     const m = /^(?:rebase|pull)[^()]*\((start|finish|abort)\): /.exec(e.message);

@@ -109,7 +109,8 @@ you reset away before the report. An amend counts as the commit it made. A
 commit on another branch that you leave again within two seconds is reported
 together with your next one. The plugin reads this from git's local history (the reflog). When that history
 does not tell, as with the reflog switched off or a conflict you resolved with
-`git commit` in the middle of a rebase, there is no report.
+`git commit` in the middle of a rebase, there is no report. The same holds for
+commits on a detached `HEAD` after a rebase there, until the next checkout.
 
 This version only says how many commits it saw. It drafts nothing and posts
 nothing: `/shiplog:today` is still the review at the end of the day.
