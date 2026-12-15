@@ -109,8 +109,14 @@ drafts nothing and posts nothing: `/shiplog:today` is still the review at the
 end of the day.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
-  runs plugin monitors, started in a folder of the checkout. When the monitor
-  does not answer, the command says that the watch is not on.
+  runs plugin monitors, started in a folder of the checkout. It was tested on
+  Claude Code 2.1.347. When the monitor does not answer, the command says
+  that the watch is not on.
+- When a report arrives, Claude runs one shiplog command to read it. Unless
+  your permission mode or your permission rules allow that command, Claude
+  Code asks you first, for every report: your approval of `/shiplog:watch`
+  covers only the turn that started it. In auto mode the command ran without
+  a question.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
 - The watch belongs to the checkout, not to one session, so a stop still

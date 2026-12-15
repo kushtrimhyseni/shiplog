@@ -37,7 +37,11 @@ plugin. Verify ordinary commands start no monitor. Run `/shiplog:watch` in
 one window and confirm the monitor answers. Make two quick commits from a
 terminal and check for one alert after 6–8 seconds of quiet. Check that no
 commit text appears and nothing is queued or posted. Repeat while Claude is
-busy and after a plugin reload. Start the second watch and verify only one
+busy and after a plugin reload. With the watch on, commit and run
+`digest.mjs --data-dir <data folder> --watch start` from a terminal three
+seconds later: the commit is still reported, once. In a session that is not
+in auto mode, check that Claude Code asks before the command of an alert
+runs. Start the second watch and verify only one
 window announces a shared change. Stop in one window and verify that neither
 announces a later commit. Start again, run `/clear`, stop, and verify that the
 monitor confirms the stop and later commits produce no alert. Check
