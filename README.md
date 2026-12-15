@@ -144,8 +144,9 @@ the post at the end of the day. A later commit for the same task asks again.
 - The report, the command Claude runs for it and what Claude says about it are
   left out of work summaries and session time. When a report arrives while
   Claude is busy, or the talk goes on after your answer, that depends on
-  Claude beginning its words with `shiplog watch:`, as it is told to. Your own
-  answers are still counted as prompts of the session.
+  Claude beginning its words with `shiplog watch:`, as it is told to. Still
+  counted: a sentence Claude writes before it runs that command, and your own
+  answers, as prompts of the session.
 
 ## What counts as finished
 
