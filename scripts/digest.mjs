@@ -31,6 +31,9 @@
  *                   [--since YYYY-MM-DD] [--aliases DIR/standup-aliases-RUN.json] [--date ...]
  *   node digest.mjs --data-dir DIR --settings-rule DIR/declaration-RUN.json   the rules for the page's settings
  *   node digest.mjs --data-dir DIR --doc settings|drafting|migration|page-settings   further instructions of the today skill
+ *   node digest.mjs --data-dir DIR --watch start|stop      turn the watch of this folder's checkout on or off
+ *   node digest.mjs --data-dir DIR --watch-monitor         the monitor of the watch: runs until the session ends
+ *   node digest.mjs --data-dir DIR --watch-event ID        what to do about one event the monitor printed
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,6 +55,7 @@ import { gitState, rootCache, repoRoot, rootName } from './lib/git.mjs';
 import { readNotes, dayNotes, notesOtherDays, addNote, clearNotes } from './lib/notes.mjs';
 import { listSessionFiles, configuredRepos, recentFolders, scanFile } from './lib/sessions.mjs';
 import { REFLOG_LINES, commitsOutsideSessions } from './lib/commits.mjs';
+import { WATCH, monitor, setWatch, watchEvent } from './lib/watch.mjs';
 import { buildGroups, fitToBudget } from './lib/build.mjs';
 export { parseDays, parseRoots } from './lib/config.mjs';
 export { redact, settle } from './lib/redact.mjs';
@@ -117,6 +121,9 @@ function parseArgs(argv) {
     else if (a === '--aliases') out.aliases = next();
     else if (a === '--settings-rule') out.settingsRule = next();
     else if (a === '--doc') out.doc = next();
+    else if (a === '--watch') out.watch = next();
+    else if (a === '--watch-monitor') out.watchMonitor = true;
+    else if (a === '--watch-event') out.watchEvent = next();
     else if (a === '--help' || a === '-h') { printHelp(); process.exit(0); }
     else fail(`Unknown option ${a}. Run with --help.`);
   }
@@ -128,6 +135,7 @@ function parseArgs(argv) {
     ['--rebuild-page', out.rebuildPage], ['--same-page', out.samePage], ['--settings-rule', out.settingsRule], ['--format-pending', out.formatPending],
     ['--format-entries', out.formatEntries], ['--standup', out.standup], ['--run-id', out.runId], ['--add-note', out.addNote],
     ['--clear-notes', out.clearNotes], ['--list-notes', out.listNotes], ['--queue-drop', out.queueDrop], ['--settings', out.settings], ['--inspect', out.inspect || undefined], ['--doc', out.doc],
+    ['--watch', out.watch], ['--watch-monitor', out.watchMonitor], ['--watch-event', out.watchEvent],
     ['--set, --settings-file, --queue-entries or --queue-clear', out.set.length || out.settingsFile !== undefined || out.queueEntries !== undefined || out.queueClear || undefined],
   ].filter(([, v]) => given(v)).map(([name]) => name);
   if (commands.length > 1) fail(`${commands.join(' and ')} cannot be used together: each is a command of its own. Nothing was done. Run them one at a time.`);
@@ -184,6 +192,12 @@ function printHelp() {
     '                                      page\'s settings, with who may read them left as it is',
     '  --doc NAME                          print further instructions of the today skill (' + DOCS.join(', ') + '),',
     '                                      with the plugin\'s folder and --data-dir written into their commands',
+    '  --watch start|stop                  turn the watch of the checkout that holds this folder on or off, and say',
+    '                                      whether the monitor of this session took it',
+    '  --watch-monitor                     the monitor Claude Code starts for /shiplog:watch: every ' + WATCH.tickMs / 1000 + ' seconds it reads which',
+    '                                      commit HEAD names, and prints one line with an event id when that has changed',
+    '                                      and then stayed the same for ' + WATCH.quietMs / 1000 + ' seconds. It prints nothing of a commit',
+    '  --watch-event ID                    print what to do about the event ID that the monitor printed',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, entryId (unticketed), title, type, problem, fix, why, hours.',
     ''
@@ -354,6 +368,28 @@ async function main() {
       return;
     }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    return;
+  }
+  if (args.watch !== undefined || args.watchMonitor || args.watchEvent !== undefined) {
+    if (!args.dataDir) fail('The watch needs --data-dir');
+    if (args.watchMonitor) {
+      // Claude Code closes the monitor's output when the session ends.
+      process.stdout.on('error', () => process.exit(0));
+      const running = monitor(args.dataDir, process.cwd(), path.resolve(process.argv[1]), (line) => process.stdout.write(line + '\n'));
+      if (!running) process.stderr.write('shiplog watch: the session\'s folder is not inside a git checkout, so nothing is watched.\n');
+      return;
+    }
+    if (args.watchEvent !== undefined) {
+      process.stdout.write(JSON.stringify(watchEvent(args.dataDir, args.watchEvent), null, 2) + '\n');
+      return;
+    }
+    if (!['start', 'stop'].includes(args.watch)) fail('--watch takes start or stop.');
+    // The switch of the watch is written here, so the folder is there, and private, first.
+    ensureDir(args.dataDir);
+    tightenDataFolder(args.dataDir);
+    const open = notPrivate(args.dataDir);
+    if (open) fail(open);
+    process.stdout.write(JSON.stringify(setWatch(args.dataDir, process.cwd(), args.watch === 'start'), null, 2) + '\n');
     return;
   }
   if (args.runId) {

@@ -5,7 +5,7 @@ profile with a supported claude.ai account and disposable local fixtures.
 Keep the test page private and use invented entries. Record the CLI and
 plugin versions, tool availability, results and any cleanup errors.
 
-1. Install the candidate from a local marketplace. Verify the three
+1. Install the candidate from a local marketplace. Verify the four
    `/shiplog:` skills appear. Check `today settings show`, set a boolean,
    and clear it. Verify `standup days` only reads the schedule and
    `standup --project Days Off` leaves it unchanged.
@@ -29,3 +29,20 @@ plugin versions, tool availability, results and any cleanup errors.
    projects and verify clipboard scope after a project rename and merge.
 7. Inspect only the disposable profile and scratchpad for leftover drafts,
    downloads and snapshots. Remove test data and the test artifact.
+
+## Interactive watch
+
+In a disposable checkout, open two interactive sessions with the installed
+plugin. Verify ordinary commands start no monitor. Run `/shiplog:watch` in
+one window and confirm the monitor answers. Make two quick commits from a
+terminal and check for one alert after 6–8 seconds of quiet. Check that no
+commit text appears and nothing is queued or posted. Repeat while Claude is
+busy and after a plugin reload. With the watch on, commit and run
+`digest.mjs --data-dir <data folder> --watch start` from a terminal three
+seconds later: the commit is still reported, once. In a session that is not
+in auto mode, check that Claude Code asks before the command of an alert
+runs. Start the second watch and verify only one
+window announces a shared change. Stop in one window and verify that neither
+announces a later commit. Start again, run `/clear`, stop, and verify that the
+monitor confirms the stop and later commits produce no alert. Check
+that `today` and `standup` exclude the alerts and replies from work and time.

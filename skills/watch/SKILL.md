@@ -1,0 +1,62 @@
+---
+description: Watch this checkout for new commits, so that shiplog speaks up a few seconds after you commit and not only at the end of the day. Run with stop to end the watch.
+argument-hint: "[stop]"
+disable-model-invocation: true
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" *)
+---
+
+# Watch this checkout for new commits
+
+Argument: `$ARGUMENTS` (empty starts the watch, `stop` ends it). For any other
+argument, say that the command takes nothing or `stop`, and stop.
+
+The user ran this to let shiplog notice commits in the checkout this session
+works in. It is not a yes to any draft or post: nothing reaches the Work Log
+because the watch is on.
+
+## Start
+
+Run this from the folder this session works in:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --watch start
+```
+
+It can take a few seconds: it waits for the monitor of this session to
+answer. If it fails, show its message and stop.
+
+- If `watching` is true, say in a few lines: shiplog watches `checkout`
+  (`path`) for as long as this session is open; commits made before the watch
+  was turned on are ignored, and if it was already on, in this window or
+  another, it goes on as it was; a few seconds after a commit it tells this
+  session; this version
+  only reports that `HEAD` moved, so a branch switch, a pull or a reset is
+  reported too, and `/shiplog:today` still does the review at the end of the
+  day. `/shiplog:watch stop` ends the watch of this checkout, in every window
+  that watches it. If several windows watch this checkout, the first to
+  report the change gets the alert.
+- If `monitor` is false, the watch is not on. Say so, and say what it needs:
+  an interactive Claude Code session of a version that runs plugin monitors,
+  started in a folder of this checkout. Say that `/shiplog:today` works as
+  before.
+
+## Stop
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --watch stop
+```
+
+If the command fails, show its message and stop. Otherwise say that the watch
+of `checkout` is off, in every window that watched it. When `monitor` is
+true, the running monitor took the stop: it reads nothing of the checkout
+until the watch is started again. When it is false, the monitor did not
+confirm the stop.
+
+## When the watch reports
+
+Later in this session the monitor can print a line that begins with
+`shiplog watch:` and ends with a command and an event id. Run that command
+exactly as printed and do what its `next` says. The command may ask the user
+for permission: this skill's approval covered only the turn that started it.
+Do not read the repository, its commits or its diffs for this, and do not
+draft or post anything.

@@ -109,6 +109,15 @@ const OWN_COMMAND = /^\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?
 // Any slash command, ours or another one. A command that is not ours is the user asking for something again.
 const ANY_COMMAND = /^\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?<command-name>/;
 
+// Monitor messages start their own turns, often long after /shiplog:watch.
+// Match the structured event, never a prompt that merely quotes the output.
+function watchNotification(o) {
+  if (o.type !== 'user' || o.isSidechain || o.isCompactSummary || o.origin?.kind === 'human') return false;
+  const raw = rawText(o.message?.content).trimStart();
+  return raw.startsWith('<task-notification>') &&
+    /<event>shiplog watch: [^\n]* --watch-event [0-9a-f]{12}<\/event>/.test(raw);
+}
+
 /** The text of a message as it was stored, whatever it holds. */
 function rawText(content) {
   if (typeof content === 'string') return content;
@@ -156,6 +165,8 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
   let hits = 0;
   // True from one of this plugin's commands until the user next asks for something.
   let ownTurn = false;
+  const watchTurns = new Set();
+  let inWatch = false;
   const fallbackSession = path.basename(file, '.jsonl');
   // Only the top-level timestamp belongs to this event. Nested tool output
   // may include other dates even on a row whose own timestamp is numeric.
@@ -179,6 +190,18 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
     if (typeof o.timestamp === 'string') isoLines++;
     else stats.oddTimestamp++;
     const user = o.type === 'user' && o.isSidechain !== true && o.isMeta !== true && o.isCompactSummary !== true;
+    // Exclude the event, its tool calls and the answer before recording any
+    // activity. Keep a resumed coding turn even if it has no new user prompt.
+    if (watchNotification(o)) {
+      if (o.turnPromptId) watchTurns.add(o.turnPromptId);
+      inWatch = true;
+    } else if (o.turnPromptId && (user || o.type === 'assistant')) {
+      inWatch = watchTurns.has(o.turnPromptId);
+    } else if (user && inWatch) {
+      // Older rows can lack turn IDs. Tool results continue the same turn.
+      const content = o.message?.content;
+      if (o.origin?.kind === 'task-notification' || humanText(content) || ANY_COMMAND.test(rawText(content))) inWatch = false;
+    }
     if (ts < day.start) {
       if (user) ownTurn = turnState(ownTurn, o.message && o.message.content);
       return;
@@ -216,7 +239,7 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
     // One of this plugin's own commands starts a turn that is about the log, and the next thing the user asks
     // for ends it. Nothing in between is work: it adds no folder, no time, no prompt and no note to the day.
     if (user) ownTurn = turnState(ownTurn, content);
-    if (ownTurn) { stats.own++; return; }
+    if (ownTurn || inWatch) { stats.own++; return; }
 
     const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
     if (!cwd) { stats.noCwd++; return; }

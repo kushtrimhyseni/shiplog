@@ -13,6 +13,8 @@ Work Log artifact on claude.ai with a day-by-day log and charts. New pages start
 /shiplog:note [what you did]   note work that leaves no commit: a call, a review, a deploy
 /shiplog:standup [project]     a standup update since your last standup, ready to paste
 /shiplog:standup days mon wed fri   say once which days you have standups
+/shiplog:watch                 pilot: tell this session soon after you commit here
+/shiplog:watch stop            end the watch
 ```
 
 Each finished ticket becomes one row in the log. A row opens to show the
@@ -92,6 +94,41 @@ and `ACME` are two projects. A name typed with other capitals or spaces is
 taken when it can mean only one project; when it can mean more than one,
 Claude asks which. Nothing is posted or
 saved: the update is text for you to copy.
+
+## Watch
+
+`/shiplog:watch` is a pilot. It watches the checkout your session works in
+and tells the session a few seconds after you commit there, whether the
+commit came from Claude, a terminal or an editor. Commits made before you
+start it are ignored. Commits and amends made in quick succession are
+reported once, six seconds after the last of them.
+
+This version only reports that `HEAD` moved. It does not tell a commit from a
+branch switch, a pull, a rebase or a reset, so those are reported too. It
+drafts nothing and posts nothing: `/shiplog:today` is still the review at the
+end of the day.
+
+- It needs an interactive session (not `-p`) of a Claude Code version that
+  runs plugin monitors, started in a folder of the checkout. It was tested on
+  Claude Code 2.1.347. When the monitor does not answer, the command says
+  that the watch is not on.
+- When a report arrives, Claude runs one shiplog command to read it. Unless
+  your permission mode or your permission rules allow that command, Claude
+  Code asks you first, for every report: your approval of `/shiplog:watch`
+  covers only the turn that started it. In auto mode the command ran without
+  a question.
+- `/shiplog:watch stop` ends it, and so does closing the session. Starting it
+  is not a yes to any draft or post.
+- The watch belongs to the checkout, not to one session, so a stop still
+  reaches it after `/clear`. A stop in one window stops it in every window on
+  that checkout, and a start wakes the idle monitor of another window.
+  Starting a watch that is already on changes nothing about it: a commit that
+  waits to be reported is still reported. If two
+  windows watch the same checkout, the first to report a change gets the
+  notification. Shiplog suppresses reports of the same tip for 12 seconds.
+- A monitor message that starts a turn of its own, and the reply to it, are
+  left out of work summaries and session time. One that arrives while Claude
+  is busy is still counted.
 
 ## What counts as finished
 
@@ -232,8 +269,16 @@ access to it.
 
 ## What the plugin runs
 
-The plugin has three commands and no hooks, MCP servers or background processes.
-When you run `/shiplog:today`, `/shiplog:note` or `/shiplog:standup`, Claude runs the bundled script
+The plugin has four commands and no hooks or MCP servers. Three of the commands start no background
+process. `/shiplog:watch` starts one: a monitor that Claude Code runs outside its sandbox, with your
+permissions, until the session ends. While the watch is on, the monitor runs `git rev-parse` in the watched
+checkout every two seconds to read which commit `HEAD` names, and prints one line to the session when that
+has changed and then stayed the same for six seconds. The line holds fixed words, a command and an event id,
+and nothing of a commit. After `/shiplog:watch stop` the monitor is still there until the session ends, but
+reads nothing of the checkout. Disabling the plugin in the middle of a session does not end a monitor that is
+running; closing the session does.
+
+When you run `/shiplog:today`, `/shiplog:note`, `/shiplog:standup` or `/shiplog:watch`, Claude runs the bundled script
 `scripts/digest.mjs` (with its modules in `scripts/lib/`) with Node.js. The script reads local files and runs
 read-only git commands (`rev-parse`, `log`, `rev-list`, `for-each-ref`,
 `merge-base`, `symbolic-ref`, `diff-tree`, `config --get`, `config --get-regexp`). It never changes a repository, never contacts the network and
@@ -465,6 +510,7 @@ Layout:
 skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
 skills/standup/SKILL.md           the /shiplog:standup command
+skills/watch/SKILL.md             the /shiplog:watch command
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 scripts/lib/                      the script's modules, one per area
 templates/work-log.html           the Work Log artifact page

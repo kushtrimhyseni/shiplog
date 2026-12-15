@@ -21,16 +21,18 @@ try {
   }
   const manifest = path.join(source, '.claude-plugin', 'plugin.json');
   const { version, icon } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-  const check = plugin('validate', path.join(root, '.claude-plugin/plugin.json'), '--profile', 'directory', '--strict');
+  // Validate the same distribution we install, excluding local project instructions.
+  const check = plugin('validate', manifest, '--profile', 'directory', '--strict');
   assert.equal(check.success, true);
-  assert.deepEqual(check.provides.skills.sort(), ['shiplog:note','shiplog:standup','shiplog:today']);
+  assert.deepEqual(check.provides.skills.sort(), ['shiplog:note','shiplog:standup','shiplog:today','shiplog:watch']);
+  assert.deepEqual(check.provides.monitors.map(m => m.name), ['watch']);
   for (const key of ['commands','agents','hooks','mcpServers']) assert.deepEqual(check.provides[key], []);
   assert.ok(plugin('validate', path.join(source, '.claude-plugin', 'marketplace.json'), '--strict').success);
   plugin('marketplace', 'add', source);
   plugin('install', 'shiplog@kushtrimhyseni');
   const cached = path.join(config, 'plugins/cache/kushtrimhyseni/shiplog', version);
   assert.ok(fs.statSync(path.join(cached, icon)).isFile());
-  for (const name of ['note','today','standup']) {
+  for (const name of ['note','today','standup','watch']) {
     const dir = path.join(cached, 'skills', name);
     const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
     assert.match(skill, /^disable-model-invocation: true$/m);
@@ -44,6 +46,10 @@ try {
   }
   const digest = (...args) => run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), ...args]);
   assert.equal(digest('--template-version'), '13');
+  // The one monitor starts with /shiplog:watch only, and its command is one the installed script takes.
+  const { monitors } = JSON.parse(fs.readFileSync(path.join(cached, '.claude-plugin/plugin.json'), 'utf8')).experimental;
+  assert.deepEqual(monitors.map(m => m.when), ['on-skill-invoke:shiplog:watch']);
+  assert.ok(monitors[0].command.endsWith('--watch-monitor') && digest('--help').includes('--watch-monitor'));
   const data = path.join(tmp, 'private data');
   const { run: id } = JSON.parse(digest('--data-dir', data, '--run-id'));
   const setting = String.raw`ticketPattern=(?:^|/)(T\d{4,})`;

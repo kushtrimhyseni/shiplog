@@ -64,7 +64,7 @@ export function replacePrivate(file, text) {
       const busy = !posix && BUSY.codes.includes(e.code);
       if (busy && Date.now() - started <= BUSY.waitMs) { pause(LOCK.stepMs); stopIfLockLost(); continue; }
       try { fs.rmSync(next); } catch { /* nothing to take away */ }
-      if (busy) fail(`${file} could not be replaced, because another program kept it open (${e.code}). The file is as it was. Run this again.`);
+      if (busy) throw new Error(`${file} could not be replaced, because another program kept it open (${e.code}). The file is as it was. Run this again.`);
       throw e;
     }
   }
@@ -102,9 +102,10 @@ process.on('exit', releaseLock);
  * Before a write made while holding the lock: a run that lost its lock must not write over the run that has it.
  * shortcut: the look and the write are two steps, so a takeover in the moment between them is not seen. Node has
  * no file lock that the system keeps; use one when it does.
+ * Thrown, like the errors of taking the lock: a command reports it and ends, the monitor of the watch tries again.
  */
 function stopIfLockLost() {
-  if (lockHeld && !lockIsOurs()) fail('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
+  if (lockHeld && !lockIsOurs()) throw new Error('Another shiplog command took over the data folder while this one was paused, so this one stopped before writing. Run it again.');
 }
 /**
  * The run a lock names: 'running', 'ended', 'unknown' when the system will not say (the process is another
@@ -131,13 +132,14 @@ export function withLock(dataDir, fn) {
   for (;;) {
     try { fs.writeFileSync(file, token, { flag: 'wx', mode: PRIVATE.file }); break; } catch (e) {
       // Windows answers EPERM, not EEXIST, while another run is deleting its lock: wait for that one too.
-      if (e.code !== 'EEXIST' && (posix || e.code !== 'EPERM')) fail(`The data folder ${dataDir} could not be locked: ${e.message}`);
+      if (e.code !== 'EEXIST' && (posix || e.code !== 'EPERM')) throw new Error(`The data folder ${dataDir} could not be locked: ${e.message}`);
       denied = e.code === 'EPERM' ? e : null;
     }
     // Checked before every new try, so that a lock that cannot be read cannot keep a run going.
     if (Date.now() - started > LOCK.waitMs) {
-      if (unknownOwner) fail(`The data folder is locked by a process of another account, or one this run may not look at, so it cannot tell whether a shiplog command is still running. Nothing was changed. If none is running, remove ${file} and run this again.`);
-      fail(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
+      // The CLI reports the error and exits. A monitor can retry on its next tick.
+      if (unknownOwner) throw new Error(`The data folder is locked by a process of another account, or one this run may not look at, so it cannot tell whether a shiplog command is still running. Nothing was changed. If none is running, remove ${file} and run this again.`);
+      throw new Error(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
     }
     // lstat: a lock that is a link is judged by the link itself, and removed as one.
     let st = null;
@@ -262,6 +264,9 @@ export const WORK = {
     review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json',
     'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json',
     approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json',
+    // An event of the watch: written by its monitor, read when Claude runs the command the monitor printed.
+    'watch-event': '.json',
+    'watch-last': '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [

@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 9 December 2026 (after version 1.2.4)
+Last updated: 14 December 2026 (after version 1.5.3)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -58,6 +58,13 @@ also enters the conversation. In
 Claude Code, a downloaded page is saved as a file, and Claude does not read it
 into the conversation.
 
+When you run `/shiplog:watch`, Claude Code starts a monitor of the plugin: the
+same script, running until the session ends, outside Claude Code's sandbox and
+with your permissions. While the watch is on, it asks git every two seconds
+which commit `HEAD` names in the watched checkout (`git rev-parse`). It reads
+no commit message, no diff and no file of the project. After
+`/shiplog:watch stop` it reads nothing of the checkout.
+
 The script has no network code. It does not read any other file.
 
 ## What reaches Claude
@@ -102,6 +109,11 @@ never deletes those two files: delete them once you have read them. Entries alre
 when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.
+
+The monitor of `/shiplog:watch` prints one line into the conversation when
+`HEAD` has moved: fixed words, a command and an event id. The command's
+answer adds the name of the checkout. Neither holds a commit id, a commit
+message or a diff.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.
@@ -157,6 +169,16 @@ agreement with Anthropic, not by this policy.
   a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
+  For each checkout you watch, Shiplog uses a hash of the checkout path to
+  name a switch file. The file holds a random request ID, a random ID of the
+  watch since it was turned on, the on/off setting and its acknowledgement. A
+  stop removes it. Closing a session without
+  stopping leaves this file until the next stop for that checkout, or until
+  uninstall. Each reported change saves the checkout path, the previous
+  and current commit IDs and the time. A separate file per checkout stores
+  the latest reported commit ID and time to avoid duplicate alerts across
+  windows. These files contain no commit messages. The cleanup sweep removes
+  event and duplicate-check files older than a day.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
   have other owners or viewers, including the public. Review the destination
