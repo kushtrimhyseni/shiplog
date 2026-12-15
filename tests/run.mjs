@@ -3364,6 +3364,9 @@ try {
       sh(repo, 'checkout', '-q', '-b', 'short-visit'); commit(repo, 'PINEAPPLE on a short visit');
       await new Promise((r) => setTimeout(r, WATCH.tickMs * 1.25));
       sh(repo, 'checkout', '-q', 'old-work');
+      // As if that report was made now, so that this one falls within the time in which windows keep quiet for each other.
+      const lastFile = path.join(wd, fs.readdirSync(wd).find((f) => /^watch-last-[0-9a-f]{12}\.json$/.test(f)));
+      fs.writeFileSync(lastFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(lastFile, 'utf8')), at: Date.now() }) + '\n');
       for (const end = Date.now() + 30000; printed.trim().split('\n').length < 3 && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
       ok('a commit on another branch is reported when HEAD is back at the tip of the last report', () => {
         assert.equal(printed.trim().split('\n').length, 3);
