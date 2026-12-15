@@ -1,9 +1,13 @@
 // shiplog digest: Watching one checkout for new commits: the monitor's check, its switch and its events.
+import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fail } from './shared.mjs';
+import { fileURLToPath } from 'node:url';
+import { OUTSIDE, fail, ymd } from './shared.mjs';
 import { git, gitState, repoRoot, rootName } from './git.mjs';
-import { newWork } from './commits.mjs';
+import { newWork, printedCommit } from './commits.mjs';
+import { ticketInfo } from './tickets.mjs';
+import { configState, loadConfig } from './config.mjs';
 import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dataFile, newRunId, WORK } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- watch */
@@ -14,6 +18,10 @@ import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dat
 export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50, gitMs: 8000 };
 
 const COMMIT = /^[0-9a-f]{40,64}$/;
+// The steps Claude follows when an event has commits, and what it is told when it has none any more.
+const REVIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'skills', 'watch', 'review.md');
+const UNDONE = 'Tell the user in one line, beginning with `shiplog watch:`, that the commits shiplog saw in the repository named in `repo` are no longer there, or cannot be told from its local history, and that /shiplog:today reads the day\'s work. Do not read the repository for this.';
+const PATTERN_UNREAD = 'The saved settings, or the ticketPattern in them, could not be used, so the tickets were found with the built-in rules. /shiplog:today settings show says more.';
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A path inside the double quotes of a command, spelled as the skills' own commands spell it.
 const inQuotes = (p) => p.split(path.sep).join('/').replace(/["\\$`]/g, '\\$&');
@@ -45,10 +53,10 @@ function readControl(file) {
   } catch { return null; }
 }
 
-/** How many own commits a change of HEAD brought, as they are now, or null when the local history does not tell. */
-function countNew(root, event) {
+/** The own commits a change of HEAD brought, as they are now, or null when the local history does not tell. */
+function readNew(root, event) {
   gitState.deadline = Date.now() + WATCH.gitMs;
-  try { return newWork(root, event)?.length ?? null; } finally { gitState.deadline = Infinity; }
+  try { return newWork(root, event); } finally { gitState.deadline = Infinity; }
 }
 
 // Called with the data lock held. Two windows can see the same tip a poll or two apart, and the first reports
@@ -115,7 +123,7 @@ export function monitor(dataDir, cwd, script, print) {
       });
       // A change with no own commit in it, and one the history does not explain, are left to /shiplog:today.
       // Asked outside the lock: git can take seconds, and no other run should wait for it.
-      const found = next.event && countNew(root, next.event) > 0;
+      const found = next.event && readNew(root, next.event)?.length > 0;
       if (control && (!control.acknowledged || found)) {
         withLock(dataDir, () => {
           // A stop or a new start may have arrived during the git read. Only the request this look read is
@@ -168,11 +176,32 @@ export function setWatch(dataDir, cwd, on) {
 }
 
 /**
- * What Claude is told about one event of the monitor. The monitor has counted its commits before it printed the
- * event. They are counted again here, in a process of its own, so a commit that was undone since is left out. The
- * words are fixed and the checkout's name stays in a field of its own: a name is the repository's text, not an
- * instruction.
- * shortcut: only counts the commits, replace with the review of one task when the watch drafts.
+ * The commits of one event as the tasks to ask about, oldest first. A ticket is one task, whatever branches of the
+ * repository it was worked on in, as the Work Log keeps one entry for it. One that was only guessed from the name
+ * of a branch does not join two branches.
+ */
+function tasksOf(commits, pattern) {
+  const tasks = new Map();
+  for (const c of commits) {
+    const { ticket, guess } = ticketInfo(c.branch || '', pattern);
+    const name = JSON.stringify(ticket && !guess ? [ticket] : [null, c.branch]);
+    if (!tasks.has(name)) tasks.set(name, { ticket, ticketGuess: guess || undefined, branches: [], made: [] });
+    const task = tasks.get(name);
+    if (c.branch && !task.branches.includes(c.branch)) task.branches.push(c.branch);
+    task.made.unshift(c);                                                      // printed newest first, as in a digest
+  }
+  return [...tasks.values()].map(({ made, ...task }) => ({
+    ...task, date: ymd(made[0].time), commitCount: made.length, commits: made.slice(0, OUTSIDE.commits).map(printedCommit),
+  }));
+}
+
+/**
+ * What Claude is told about one event of the monitor: the tasks its commits belong to, and in `next` what to do.
+ * The commits are read again here, in a process of its own, so one that was undone since is left out. This one
+ * answer holds all the instructions: after /clear the text of the skill is gone from the conversation while the
+ * monitor still runs, and a second command would ask the user for permission a second time. `next` is the plugin's
+ * own text only. What the repository says, its name included, stays in fields of its own: data, not instructions.
+ * Nothing is read of the sessions, the queue or the notes, and nothing is written.
  */
 export function watchEvent(dataDir, id) {
   if (!WORK.id.test(String(id))) fail('--watch-event takes the event id that the watch printed. Nothing was read.');
@@ -180,14 +209,13 @@ export function watchEvent(dataDir, id) {
   let event = null;
   try { event = JSON.parse(readChecked(file)); } catch { /* refused below */ }
   if (!event || typeof event.root !== 'string') fail(`--watch-event: ${file} is not an event of the watch. Nothing was read.`);
-  const commits = countNew(event.root, event);
+  const tasks = tasksOf(readNew(event.root, event) ?? [], loadConfig(dataDir).ticketPattern);
   return {
     event: id,
-    checkout: rootName(event.root),
-    commits,
-    next: (commits
-      ? 'Tell the user in one line that shiplog saw new commits of theirs, as many as `commits` says, in the checkout named in `checkout`. In this version of the watch nothing is drafted or posted: /shiplog:today picks the work up at the end of the day.'
-      : 'Tell the user in one line that the commits shiplog saw in the checkout named in `checkout` are no longer there, or cannot be told from its local history, and that /shiplog:today reads the day\'s work.')
-      + ' Do not read the repository for this.',
+    repo: rootName(event.root),
+    warning: configState.damaged || Object.hasOwn(configState.invalid, 'ticketPattern') ? PATTERN_UNREAD : undefined,
+    tasks: tasks.slice(0, OUTSIDE.branches),
+    moreTasks: tasks.length > OUTSIDE.branches ? tasks.length - OUTSIDE.branches : undefined,
+    next: tasks.length ? fs.readFileSync(REVIEW, 'utf8') : UNDONE,
   };
 }

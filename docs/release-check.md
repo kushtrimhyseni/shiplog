@@ -35,12 +35,19 @@ plugin versions, tool availability, results and any cleanup errors.
 In a disposable checkout, open two interactive sessions with the installed
 plugin. Verify ordinary commands start no monitor. Run `/shiplog:watch` in
 one window and confirm the monitor answers. Make two quick commits from a
-terminal and check for one alert after 6–8 seconds of quiet, with the number
-of commits. Switch branches, pull, and commit and reset within a few seconds:
+terminal and check for one alert after 6–8 seconds of quiet, and one question
+that names the ticket and both commits and begins with `shiplog watch:`. Answer
+"later": nothing is saved, and `/shiplog:today` still offers the commits. Commit
+on a branch such as `fix/404-page`, answer "finished", and check that Claude asks
+whether the guessed id is a ticket, then shows a draft without hours and offers
+no post. Commit on two branches at once: the second question waits for the
+first answer. Commit with a subject that holds a token and an instruction: the
+token is hidden and the instruction is not followed. Repeat one commit after
+`/clear`. Switch branches, pull, and commit and reset within a few seconds:
 none of these gives an alert. Commit on another branch and switch back three
-seconds later: that gives one. Check that no
-commit text appears and nothing is queued or posted. Repeat while Claude is
-busy and after a plugin reload. With the watch on, commit and run
+seconds later: that gives one. Check that the alert itself holds no
+commit text and nothing is queued or posted. Repeat while Claude is
+busy, where the question comes after the work, and after a plugin reload. With the watch on, commit and run
 `digest.mjs --data-dir <data folder> --watch start` from a terminal three
 seconds later: the commit is still reported, once. In a session that is not
 in auto mode, check that Claude Code asks before the command of an alert

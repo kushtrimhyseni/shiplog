@@ -161,8 +161,21 @@ function keptOn(root, name, commits) {
 }
 
 /**
+ * The name to print for the branch that work was made on, given what `keptOn` says of it, or null. A commit id, a
+ * remote branch or a tag as the name means the work was done with no branch checked out.
+ */
+function printedBranch(root, name, { usable, exists }) {
+  if (!usable || /^[0-9a-f]{7,40}$/.test(name)) return null;
+  const detachedAt = !exists && (git(root, ['rev-parse', '--verify', '--quiet', 'refs/remotes/' + name]) !== null || git(root, ['rev-parse', '--verify', '--quiet', 'refs/tags/' + name]) !== null);
+  return detachedAt ? null : name;
+}
+
+/** A commit as it is printed where no session stands behind it: its subject is redacted and short. */
+export const printedCommit = (c) => ({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
+
+/**
  * The own commits in one change of HEAD that the watch saw, oldest first, each still held by the branch it was
- * made on. `from` and `to` are what HEAD named at the moments `fromAt` and `at`. HEAD can name one commit many
+ * made on, which `branch` names. `from` and `to` are what HEAD named at the moments `fromAt` and `at`. HEAD can name one commit many
  * times, so each end is the last line of the local history that names it and is no later than its moment.
  * Null when that history does not tell: no reflog, an end that is not in it, or git that failed or ran out of time.
  */
@@ -187,7 +200,11 @@ export function newWork(root, { from, fromAt, to, at }) {
     return rebasing;
   });
   const made = ownCommits(h.entries, { start: 0, end: Infinity }, (i) => i > start && i <= end && !replayed[i]);
-  const kept = [...byBranch(root, h, made)].flatMap(([name, commits]) => keptOn(root, name, commits).kept);
+  const kept = [...byBranch(root, h, made)].flatMap(([name, commits]) => {
+    const on = keptOn(root, name, commits);
+    const branch = on.kept.length ? printedBranch(root, name, on) : null;
+    return on.kept.map((c) => ({ ...c, branch }));
+  });
   if (gitState.failures !== before || Date.now() >= gitState.deadline) return null;
   return kept.sort((a, b) => a.index - b.index);
 }
@@ -276,17 +293,16 @@ export function commitsOutsideSessions(roots, day, covered, listed, pattern, war
     for (const [name, commits] of byBranch(root, h, made)) {
       if (Date.now() >= gitState.deadline) break;
       if (covered.has(root + '\u0000' + name)) continue;
-      const { usable, ref, exists, kept } = keptOn(root, name, commits.slice(-30));
+      const on = keptOn(root, name, commits.slice(-30));
+      const { ref, exists, kept } = on;
       const list = [], seenHere = new Set();
       for (const c of kept.slice().reverse()) {
         if (listed.has(String(c.hash).slice(0, 8)) || seenHere.has(c.hash)) continue;
         seenHere.add(c.hash);
-        list.push({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
+        list.push(printedCommit(c));
       }
       if (!list.length) continue;
-      // A commit id, a remote branch or a tag as the name means the work was done with no branch checked out.
-      const detachedAt = !exists && usable && (git(root, ['rev-parse', '--verify', '--quiet', 'refs/remotes/' + name]) !== null || git(root, ['rev-parse', '--verify', '--quiet', 'refs/tags/' + name]) !== null);
-      const branch = usable && !detachedAt && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
+      const branch = printedBranch(root, name, on);
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       const open = openWork && exists ? stillOpen(root, ref, day, pushed, list.length) : null;

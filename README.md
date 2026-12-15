@@ -13,7 +13,7 @@ Work Log artifact on claude.ai with a day-by-day log and charts. New pages start
 /shiplog:note [what you did]   note work that leaves no commit: a call, a review, a deploy
 /shiplog:standup [project]     a standup update since your last standup, ready to paste
 /shiplog:standup days mon wed fri   say once which days you have standups
-/shiplog:watch                 pilot: tell this session soon after you commit here
+/shiplog:watch                 pilot: ask about the work soon after you commit here
 /shiplog:watch stop            end the watch
 ```
 
@@ -98,7 +98,7 @@ saved: the update is text for you to copy.
 ## Watch
 
 `/shiplog:watch` is a pilot. It watches the checkout your session works in
-and tells the session a few seconds after you commit there, whether the
+and asks in the session a few seconds after you commit there, whether the
 commit came from Claude, a terminal or an editor. Commits made before you
 start it are ignored. Commits and amends made in quick succession are
 reported once, six seconds after the last of them.
@@ -112,8 +112,16 @@ does not tell, as with the reflog switched off or a conflict you resolved with
 `git commit` in the middle of a rebase, there is no report. The same holds for
 commits on a detached `HEAD` after a rebase there, until the next checkout.
 
-This version only says how many commits it saw. It drafts nothing and posts
-nothing: `/shiplog:today` is still the review at the end of the day.
+Claude shows the ticket and the commits and asks whether the task is finished.
+If it is, Claude asks for what is missing, such as a ticket id that was only
+guessed from the branch name or the reason for the change, and shows a draft
+of the entry. Commits with one ticket are one task, also from two branches.
+Claude asks about one task at a time, and while it is busy it finishes your
+work first. "Later" saves nothing and hides nothing: `/shiplog:today` still
+offers the commits. The draft never holds hours you did not state.
+
+This version saves and posts nothing: `/shiplog:today` is still the review and
+the post at the end of the day. A later commit for the same task asks again.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
   runs plugin monitors, started in a folder of the checkout. It was tested on
@@ -133,9 +141,12 @@ nothing: `/shiplog:today` is still the review at the end of the day.
   waits to be reported is still reported. If two
   windows watch the same checkout, the first to report a change gets the
   notification. Shiplog suppresses reports of the same tip for 12 seconds.
-- A monitor message that starts a turn of its own, and the reply to it, are
-  left out of work summaries and session time. One that arrives while Claude
-  is busy is still counted.
+- The report, the command Claude runs for it and what Claude says about it are
+  left out of work summaries and session time. When a report arrives while
+  Claude is busy, or the talk goes on after your answer, that depends on
+  Claude beginning its words with `shiplog watch:`, as it is told to. Still
+  counted: a sentence Claude writes before it runs that command, and your own
+  answers, as prompts of the session.
 
 ## What counts as finished
 
@@ -519,6 +530,7 @@ skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
 skills/standup/SKILL.md           the /shiplog:standup command
 skills/watch/SKILL.md             the /shiplog:watch command
+skills/watch/review.md            what Claude does when the watch reports commits
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 scripts/lib/                      the script's modules, one per area
 templates/work-log.html           the Work Log artifact page
