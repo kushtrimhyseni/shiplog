@@ -6,6 +6,46 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.0
+
+New: `/shiplog:watch`, a pilot. And one fix for 1.5.0 to 1.5.3.
+
+- `/shiplog:watch` watches the checkout your session works in and tells the
+  session a few seconds after you commit there, whether the commit came from
+  Claude, a terminal or an editor. Commits made before you start it are
+  ignored. Commits and amends made in quick succession are reported once,
+  six seconds after the last of them. `/shiplog:watch stop` ends it, and so
+  does closing the session.
+- This version only reports that `HEAD` moved, so a branch switch, a pull, a
+  rebase and a reset are reported too. It drafts nothing and posts nothing:
+  `/shiplog:today` is still the review at the end of the day.
+- The watch is the plugin's first background process: a monitor that Claude
+  Code runs outside its sandbox, with your permissions, until the session
+  ends. The plugin's manifest declares it under `experimental.monitors`.
+  While the watch is on, the monitor runs `git rev-parse` in that checkout
+  every two seconds. The line it prints holds fixed words, a command and an
+  event ID, and nothing of a commit. The other three commands start no
+  process. See "What the plugin runs" in the README, and PRIVACY.md for the
+  files the watch keeps.
+- It needs an interactive session (not `-p`) of a Claude Code version that
+  runs plugin monitors, started in a folder of the checkout. It was tested
+  on Claude Code 2.1.347. When the monitor does not answer, the command
+  says that the watch is not on.
+- When a report arrives, Claude runs one shiplog command to read it. Unless
+  your permission mode or your permission rules allow that command, Claude
+  Code asks you first, for every report.
+- The watch belongs to the checkout, not to one session. A stop reaches it
+  after `/clear`, and stops it in every window on that checkout. Starting a
+  watch that is already on changes nothing about it. If two windows watch
+  one checkout, the first to report a change gets the notification.
+- A monitor message that starts a turn of its own, and the reply to it, are
+  left out of work summaries and session time. One that arrives while
+  Claude is busy is still counted.
+- Fixed: a command that read a file of the data folder, such as the queue
+  (`pending.jsonl`), at the moment another shiplog command replaced that
+  file could stop with `pending.jsonl could not be read (expected a
+  user-owned plain file with one name)`. It reads the file again now.
+
 ## 1.5.3
 
 Fixed, from a real page upgrade on 1.5.2.
