@@ -195,9 +195,10 @@ function printHelp() {
     '  --watch start|stop                  turn the watch of the checkout that holds this folder on or off, and say',
     '                                      whether the monitor of this session took it',
     '  --watch-monitor                     the monitor Claude Code starts for /shiplog:watch: every ' + WATCH.tickMs / 1000 + ' seconds it reads which',
-    '                                      commit HEAD names, and prints one line with an event id when that has changed',
-    '                                      and then stayed the same for ' + WATCH.quietMs / 1000 + ' seconds. It prints nothing of a commit',
-    '  --watch-event ID                    print what to do about the event ID that the monitor printed',
+    '                                      commit HEAD names. When that has changed and then stayed the same for ' + WATCH.quietMs / 1000 + ' seconds,',
+    '                                      it prints one line with an event id if the user made commits, and nothing of them',
+    '  --watch-event ID                    count the commits of the event ID that the monitor printed, as they are now, and',
+    '                                      print what to do about them',
     '',
     'FILE holds a JSON array of entries: date, ticket, repo, entryId (unticketed), title, type, problem, fix, why, hours.',
     ''

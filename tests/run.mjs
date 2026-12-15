@@ -8,6 +8,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redact, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 import { step, WATCH } from '../scripts/lib/watch.mjs';
+import { newWork } from '../scripts/lib/commits.mjs';
 import { withLock, replacePrivate } from '../scripts/lib/data-folder.mjs';
 
 // Made-up values in the shape of real secrets. They are assembled from pieces so that secret scanners,
@@ -3036,9 +3037,9 @@ try {
       const events = [];
       let state = null, reads = 0;
       for (let sec = 0; sec <= until; sec += WATCH.tickMs / 1000) {
-        const r = step(state, controlAt(sec), sec * 1000, () => { reads++; return tipAt(sec); });
+        const r = step(state, controlAt(sec), () => sec * 1000, () => { reads++; return tipAt(sec); });
         state = r.state;
-        if (r.event) events.push({ sec, ...r.event });
+        if (r.event) events.push({ sec, from: r.event.from, to: r.event.to });
       }
       return { events, reads };
     };
@@ -3050,7 +3051,17 @@ try {
     ok('a burst of commits and an amend is reported once, six quiet seconds after the last of them', () => {
       assert.deepEqual(play(60, (s) => (s < 10 ? A : s < 12 ? B : s < 16 ? C : D)).events, [{ sec: 22, from: A, to: D }]);
     });
-    ok('a commit that is reset away before the wait is over is not reported', () => assert.deepEqual(play(60, (s) => (s >= 10 && s < 14 ? B : A)).events, []));
+    ok('a HEAD that moved and came back is looked into once too: a commit on another branch can lie in between', () => assert.deepEqual(play(60, (s) => (s >= 10 && s < 14 ? B : A)).events, [{ sec: 20, from: A, to: A }]));
+    ok('each end of a change comes with the moment HEAD was there, and the next change starts where this one ended', () => {
+      let state = null;
+      const events = [];
+      for (let sec = 0; sec <= 40; sec += 2) {
+        const r = step(state, on, () => sec * 1000 + 500, () => (sec < 10 ? A : sec < 20 ? B : C));
+        state = r.state;
+        if (r.event) events.push(r.event);
+      }
+      assert.deepEqual(events, [{ from: A, fromAt: 500, to: B, at: 16500 }, { from: B, fromAt: 16500, to: C, at: 26500 }]);
+    });
     ok('no answer from git is not a change, and does not lose one', () => {
       assert.deepEqual(play(60, (s) => (s >= 10 && s < 30 ? null : A)).events, []);
       assert.deepEqual(play(60, (s) => (s < 10 ? A : s < 12 ? B : s < 30 ? null : B)).events, [{ sec: 30, from: A, to: B }]);
@@ -3071,6 +3082,136 @@ try {
       // A commit the monitor had not seen yet when the start came.
       assert.deepEqual(play(60, (s) => (s < 12 ? A : B), again).events, [{ sec: 18, from: A, to: B }]);
     });
+
+    // What is new in one change, from real histories. The reflog takes the committer's time, so every step of a
+    // history has a second of its own, an hour ago.
+    {
+      const T = Math.floor(Date.now() / 1000) - 3600;
+      const history = (name) => {
+        const dir = makeRepo(name);
+        // makeRepo's own commit has the real time, later than what follows.
+        fs.rmSync(path.join(dir, '.git', 'logs', 'HEAD'));
+        let sec = 0;
+        const run = (...args) => {
+          sec += 2;
+          const date = `@${T + sec} +0000`;
+          return spawnSync('git', ['-C', dir, ...args], { env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date, GIT_EDITOR: 'true' } }).status === 0;
+        };
+        const write = (file, text) => { fs.writeFileSync(path.join(dir, file), text); run('add', '-A'); };
+        const make = (subject, file = subject.replace(/\W/g, '-') + '.txt') => { write(file, subject + '\n'); assert.ok(run('commit', '-q', '-m', subject)); };
+        const end = () => ({ tip: sh(dir, 'rev-parse', 'HEAD').trim(), ms: (T + sec) * 1000 + 500 });
+        const since = (a, b = end()) => newWork(dir, { from: a.tip, fromAt: a.ms, to: b.tip, at: b.ms });
+        const subjects = (a, b) => since(a, b)?.map((c) => c.subject) ?? null;
+        make('before the watch');
+        return { dir, run, write, make, end, since, subjects };
+      };
+
+      const r = history('watch-plain');
+      let a = r.end();
+      r.make('first'); r.make('second');
+      ok('only commits made after the baseline are new work, oldest first', () => assert.deepEqual(r.subjects(a), ['first', 'second']));
+      a = r.end();
+      r.make('draft'); r.run('commit', '-q', '--amend', '-m', 'better'); r.run('commit', '-q', '--amend', '-m', 'best');
+      ok('a commit and its amends are one commit, as it is now', () => assert.deepEqual(r.subjects(a), ['best']));
+      a = r.end();
+      r.run('commit', '-q', '--amend', '-m', 'best of all');
+      ok('an amend made after the baseline counts, also when the commit it replaced is older', () => assert.deepEqual(r.subjects(a), ['best of all']));
+      a = r.end();
+      r.make('thrown away'); r.run('reset', '-q', '--hard', 'HEAD~1');
+      ok('a commit that was reset away is not new work', () => assert.deepEqual(r.subjects(a), []));
+      r.make('kept');
+      ok('work after a reset counts, the commit reset away before it does not', () => assert.deepEqual(r.subjects(a), ['kept']));
+      a = r.end();
+      r.make('reported');
+      const reported = r.end(), atFirst = r.subjects(a, reported);
+      r.run('commit', '-q', '--amend', '-m', 'reworded later'); r.make('for the next event');
+      ok('an event read later holds its own commits, as they are by then, and none that came after it', () => {
+        assert.deepEqual(atFirst, ['reported']);
+        assert.deepEqual(r.subjects(a, reported), ['reworded later']);
+      });
+      // Read once more by the same process, which has followed an amend before: this one changes the files and the message.
+      a = r.end();
+      r.make('half done');
+      const half = r.end();
+      r.write('half-done.txt', 'all of it\n'); r.run('commit', '-q', '--amend', '-m', 'done');
+      ok('an amend made since this process last read the history is followed too', () => assert.deepEqual(r.subjects(a, half), ['done']));
+      r.run('reset', '-q', '--hard', a.tip);
+      ok('an event read after its commits were undone holds nothing', () => assert.deepEqual(r.subjects(a, half), []));
+
+      a = r.end();
+      r.run('checkout', '-q', '-b', 'side'); r.make('on the side'); r.run('checkout', '-q', 'main');
+      ok('a commit on another branch is found when HEAD is back where it was', () => {
+        assert.equal(r.end().tip, a.tip);
+        assert.deepEqual(r.subjects(a), ['on the side']);
+      });
+      a = r.end();
+      r.run('checkout', '-q', 'side');
+      ok('a branch switch brings no new work', () => { assert.notEqual(r.end().tip, a.tip); assert.deepEqual(r.subjects(a), []); });
+      r.run('checkout', '-q', 'main'); a = r.end();
+      r.run('merge', '-q', '--ff-only', 'side');
+      ok('a fast-forward merge brings no new work', () => { assert.notEqual(r.end().tip, a.tip); assert.deepEqual(r.subjects(a), []); });
+      r.run('checkout', '-q', '-b', 'other', a.tip); r.make('for the merge'); r.run('checkout', '-q', 'main');
+      a = r.end();
+      r.run('merge', '-q', '--no-edit', 'other');
+      ok('a merge commit brings no new work', () => { assert.notEqual(r.end().tip, a.tip); assert.deepEqual(r.subjects(a), []); });
+
+      // A colleague pushes and this checkout pulls: once as a fast-forward, once by rebasing a commit of its own.
+      const p = history('watch-pull'), origin = path.join(tmp, 'watch-origin.git'), peer = path.join(tmp, 'watch-peer');
+      sh(tmp, 'init', '-q', '--bare', '-b', 'main', origin);
+      assert.ok(p.run('remote', 'add', 'origin', origin)); assert.ok(p.run('push', '-q', '-u', 'origin', 'main'));
+      sh(tmp, 'clone', '-q', origin, peer);
+      const identify = (dir) => { for (const [k, v] of [['user.email', 'dev@mail.example'], ['user.name', 'Dev'], ['commit.gpgsign', 'false']]) sh(dir, 'config', k, v); };
+      identify(peer);
+      commit(peer, 'from a colleague'); sh(peer, 'push', '-q');
+      a = p.end();
+      assert.ok(p.run('pull', '-q', '--ff-only'));
+      ok('a pull brings no new work', () => { assert.notEqual(p.end().tip, a.tip); assert.deepEqual(p.subjects(a), []); });
+      commit(peer, 'from a colleague again'); sh(peer, 'push', '-q');
+      a = p.end();
+      p.make('mine');
+      const mine = p.end();
+      assert.ok(p.run('pull', '-q', '--rebase'));
+      ok('a commit and the pull that rebases it give that one commit, as the branch holds it now', () => {
+        assert.notEqual(p.end().tip, mine.tip);
+        assert.deepEqual(p.since(a).map((c) => [c.subject, c.hash]), [['mine', p.end().tip]]);
+      });
+      ok('the rebase alone brings no new work', () => assert.deepEqual(p.subjects(mine), []));
+
+      // A conflict resolved by hand: git writes "commit:" for it, in the middle of the rebase.
+      const c = history('watch-conflict');
+      c.run('checkout', '-q', '-b', 'topic'); c.make('topic edit', 'same.txt');
+      c.run('checkout', '-q', 'main'); c.make('main edit', 'same.txt'); c.run('checkout', '-q', 'topic');
+      a = c.end();
+      assert.equal(c.run('rebase', '-q', 'main'), false);
+      c.write('same.txt', 'both\n'); assert.ok(c.run('commit', '-q', '-m', 'topic edit, resolved'));
+      const inside = c.end();
+      ok('a conflict resolved with git commit inside a rebase is a replay, not new work', () => {
+        assert.match(sh(c.dir, 'log', '-g', '-1', '--format=%gs', 'HEAD'), /^commit: /);
+        assert.deepEqual(c.subjects(a), []);
+      });
+      assert.ok(c.run('rebase', '--continue'));
+      ok('nor is it new work when the rebase is over', () => { assert.deepEqual(c.subjects(a), []); assert.deepEqual(c.subjects(inside), []); });
+      a = c.end();
+      c.make('after the rebase');
+      ok('a commit made after the rebase is new work', () => assert.deepEqual(c.subjects(a), ['after the rebase']));
+
+      const empty = path.join(tmp, 'repos', 'watch-empty');
+      fs.mkdirSync(empty); sh(empty, 'init', '-q', '-b', 'main'); identify(empty);
+      const unborn = Date.now();
+      commit(empty, 'the very first');
+      ok('the first commit of an empty repository is new work', () => {
+        const found = newWork(empty, { from: null, fromAt: unborn, to: sh(empty, 'rev-parse', 'HEAD').trim(), at: Date.now() });
+        assert.deepEqual(found.map((x) => x.subject), ['the very first']);
+      });
+      ok('a history that does not tell gives null, not a guess', () => {
+        const e = c.end(), nowhere = 'f'.repeat(40);
+        assert.equal(c.subjects({ tip: nowhere, ms: a.ms }), null);                // the baseline is not in it
+        assert.equal(c.subjects(a, { tip: nowhere, ms: e.ms }), null);             // the tip is not in it
+        assert.equal(c.subjects(a, { tip: e.tip, ms: a.ms }), null);               // HEAD named the tip only later
+        fs.rmSync(path.join(c.dir, '.git', 'logs'), { recursive: true });
+        assert.equal(c.subjects(a, e), null);                                      // there is none
+      });
+    }
 
     // The commands of the skill, and the monitor itself as Claude Code starts it: in the session's folder.
     const wd = path.join(tmp, 'watch-data'); fs.mkdirSync(wd, { mode: 0o700 });
@@ -3145,6 +3286,12 @@ try {
         const there = (dir) => { const st = fs.statSync(dir, { bigint: true }); return [st.dev, st.ino]; };
         assert.deepEqual(there(started.path), there(repo));
       });
+      // First a change of HEAD with no work of the user in it: a commit reset away, and one made elsewhere.
+      sh(repo, 'checkout', '-q', '-b', 'old-work'); commit(repo, 'PINEAPPLE reset away');
+      sh(repo, 'reset', '-q', '--hard', sh(repo, 'commit-tree', '-p', 'main', '-m', 'PINEAPPLE made elsewhere', 'main^{tree}').trim());
+      const eventFiles = () => fs.readdirSync(wd).filter((f) => f.startsWith('watch-event-'));
+      await new Promise((r) => setTimeout(r, WATCH.quietMs + WATCH.tickMs * 3));
+      ok('a change of HEAD that brings no own commit prints nothing and saves no event', () => assert.deepEqual([printed, complaints, eventFiles()], ['', '', []]));
       const before = sh(repo, 'rev-parse', 'HEAD').trim();
       commit(repo, 'PINEAPPLE fix the checkout timeout');
       commit(repo, 'PINEAPPLE second step');
@@ -3163,17 +3310,23 @@ try {
       ok('the event is kept in the data folder, private, with the two ends of the new history and no commit text', () => {
         const event = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.deepEqual([event.from, event.to], [before, after]);
-        assert.deepEqual(Object.keys(event).sort(), ['at', 'from', 'root', 'to']);
+        assert.deepEqual(Object.keys(event).sort(), ['at', 'from', 'fromAt', 'root', 'to']);
         if (!windows) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
       });
       ok('the command of the line names the checkout and says what to tell the user, with nothing of the commits', () => {
         const shown = watch('--watch-event', id);
-        assert.deepEqual([shown.event, shown.checkout], [id, 'watched']);
+        assert.deepEqual([shown.event, shown.checkout, shown.commits], [id, 'watched', 2]);
         assert.match(shown.next, /nothing is drafted or posted/);
-        // This version cannot tell a commit from a branch switch, and says so rather than calling every move a commit.
-        assert.match(line, /^shiplog watch: HEAD of this checkout moved\./);
-        assert.match(shown.next, /a commit, or a branch switch, a pull or a reset, which this version does not tell apart/);
+        assert.match(line, /^shiplog watch: new commits in this checkout\./);
         assert.ok(!/pineapple/i.test(JSON.stringify(shown)));
+        assert.ok(!JSON.stringify(shown).includes(after.slice(0, 7)));
+      });
+      ok('when the commits of an event were undone since, its command counts none and says so', () => {
+        sh(repo, 'update-ref', 'refs/heads/old-work', before);
+        const shown = watch('--watch-event', id);
+        sh(repo, 'update-ref', 'refs/heads/old-work', after);
+        assert.equal(shown.commits, 0);
+        assert.match(shown.next, /no longer there.*\/shiplog:today/);
       });
       ok('an event that is not there, or an id that is not one, is refused', () => {
         assert.match(refused(['--watch-event', '0'.repeat(12)]), /does not exist/);
@@ -3207,6 +3360,16 @@ try {
       });
       ok('a transient event write failure was reported once and retried without another commit', () =>
         assert.equal(complaints.trim(), 'shiplog watch: simulated event write failure'));
+      // HEAD is back at the tip the monitor has just reported, after a commit on another branch. The stay there is longer than one look.
+      sh(repo, 'checkout', '-q', '-b', 'short-visit'); commit(repo, 'PINEAPPLE on a short visit');
+      await new Promise((r) => setTimeout(r, WATCH.tickMs * 1.25));
+      sh(repo, 'checkout', '-q', 'old-work');
+      for (const end = Date.now() + 30000; printed.trim().split('\n').length < 3 && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+      ok('a commit on another branch is reported when HEAD is back at the tip of the last report', () => {
+        assert.equal(printed.trim().split('\n').length, 3);
+        const event = JSON.parse(fs.readFileSync(path.join(wd, 'watch-event-' + printed.trim().slice(-12) + '.json'), 'utf8'));
+        assert.equal(event.from, event.to);
+      });
       const envB = { ...env, CLAUDE_CODE_SESSION_ID: 'window-b' };
       const watchB = action => JSON.parse(node(['--data-dir', wd, '--watch', action], { cwd: repo, env: envB }));
       const peer = spawn(process.execPath, [script, '--data-dir', wd, '--watch-monitor'], { cwd: repo, env: envB });
@@ -3222,20 +3385,20 @@ try {
         // The first window starts the watch once more, before either monitor has reported the commit.
         const onceMore = watch('--watch', 'start');
         const lines = () => (printed + peerOutput).split('\n').filter(Boolean).length;
-        for (const end = Date.now() + 30000; lines() < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+        for (const end = Date.now() + 30000; lines() < 4 && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
         await new Promise(r => setTimeout(r, WATCH.tickMs * 2));
         ok('a start of a watch that is already on is the same watch: the commit that waited is still reported', () => {
           assert.deepEqual([onceMore.watching, onceMore.monitor], [true, true]);
           assert.equal(theSwitch().since, secondWatch);
-          assert.equal(lines(), 3);
+          assert.equal(lines(), 4);
         });
-        ok('two windows observing the same commit announce it only once', () => assert.equal(lines(), 3));
+        ok('two windows observing the same commit announce it only once', () => assert.equal(lines(), 4));
         assert.equal(watchB('stop').monitor, true);
         commit(repo, 'made after the stop');
         await new Promise(r => setTimeout(r, WATCH.quietMs + WATCH.tickMs * 2));
         ok('a stop in one window ends the watch of the checkout: the switch is gone and neither monitor reports', () => {
           assert.equal(switches().length, 0);
-          assert.equal(lines(), 3);
+          assert.equal(lines(), 4);
         });
       } finally {
         peer.kill();

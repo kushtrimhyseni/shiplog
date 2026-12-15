@@ -103,10 +103,16 @@ commit came from Claude, a terminal or an editor. Commits made before you
 start it are ignored. Commits and amends made in quick succession are
 reported once, six seconds after the last of them.
 
-This version only reports that `HEAD` moved. It does not tell a commit from a
-branch switch, a pull, a rebase or a reset, so those are reported too. It
-drafts nothing and posts nothing: `/shiplog:today` is still the review at the
-end of the day.
+Only commits you made are reported, on any branch of the checkout. A branch
+switch, a pull, a merge, a rebase or a reset is not, and neither is a commit
+you reset away before the report. An amend counts as the commit it made. A
+commit on another branch that you leave again within two seconds is reported
+together with your next one. The plugin reads this from git's local history (the reflog). When that history
+does not tell, as with the reflog switched off or a conflict you resolved with
+`git commit` in the middle of a rebase, there is no report.
+
+This version only says how many commits it saw. It drafts nothing and posts
+nothing: `/shiplog:today` is still the review at the end of the day.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
   runs plugin monitors, started in a folder of the checkout. It was tested on
@@ -272,8 +278,9 @@ access to it.
 The plugin has four commands and no hooks or MCP servers. Three of the commands start no background
 process. `/shiplog:watch` starts one: a monitor that Claude Code runs outside its sandbox, with your
 permissions, until the session ends. While the watch is on, the monitor runs `git rev-parse` in the watched
-checkout every two seconds to read which commit `HEAD` names, and prints one line to the session when that
-has changed and then stayed the same for six seconds. The line holds fixed words, a command and an event id,
+checkout every two seconds to read which commit `HEAD` names. When that has changed and then stayed the same
+for six seconds, it looks in git's local history for commits you made, with the read-only commands named below,
+and prints one line to the session if there are any. The line holds fixed words, a command and an event id,
 and nothing of a commit. After `/shiplog:watch stop` the monitor is still there until the session ends, but
 reads nothing of the checkout. Disabling the plugin in the middle of a session does not end a monitor that is
 running; closing the session does.

@@ -29,12 +29,11 @@ answer. If it fails, show its message and stop.
   (`path`) for as long as this session is open; commits made before the watch
   was turned on are ignored, and if it was already on, in this window or
   another, it goes on as it was; a few seconds after a commit it tells this
-  session; this version
-  only reports that `HEAD` moved, so a branch switch, a pull or a reset is
-  reported too, and `/shiplog:today` still does the review at the end of the
-  day. `/shiplog:watch stop` ends the watch of this checkout, in every window
+  session; only commits the user made are reported, not a branch switch, a
+  pull, a merge, a rebase or a reset; this version only says how many commits
+  it saw, and `/shiplog:today` still does the review at the end of the day. `/shiplog:watch stop` ends the watch of this checkout, in every window
   that watches it. If several windows watch this checkout, the first to
-  report the change gets the alert.
+  report the commits gets the alert.
 - If `monitor` is false, the watch is not on. Say so, and say what it needs:
   an interactive Claude Code session of a version that runs plugin monitors,
   started in a folder of this checkout. Say that `/shiplog:today` works as

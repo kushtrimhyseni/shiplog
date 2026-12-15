@@ -35,7 +35,10 @@ plugin versions, tool availability, results and any cleanup errors.
 In a disposable checkout, open two interactive sessions with the installed
 plugin. Verify ordinary commands start no monitor. Run `/shiplog:watch` in
 one window and confirm the monitor answers. Make two quick commits from a
-terminal and check for one alert after 6–8 seconds of quiet. Check that no
+terminal and check for one alert after 6–8 seconds of quiet, with the number
+of commits. Switch branches, pull, and commit and reset within a few seconds:
+none of these gives an alert. Commit on another branch and switch back three
+seconds later: that gives one. Check that no
 commit text appears and nothing is queued or posted. Repeat while Claude is
 busy and after a plugin reload. With the watch on, commit and run
 `digest.mjs --data-dir <data folder> --watch start` from a terminal three
