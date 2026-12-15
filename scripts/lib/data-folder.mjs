@@ -17,6 +17,9 @@ function checkFile(st) {
 function openChecked(file, flags, fn, attempts = 4) {
   let before;
   try { before = fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  // Another run that replaces or removes the file at this moment can leave a look that shows a file with no name
+  // left. Nothing is open yet, so look again. A file that stays without a name is refused below.
+  if (before && before.nlink === 0 && attempts > 0) return openChecked(file, flags, fn, attempts - 1);
   if (before) checkFile(before);
   const fd = fs.openSync(file, flags | (F.O_NOFOLLOW || 0) | (F.O_NONBLOCK || 0), PRIVATE.file);
   try {
