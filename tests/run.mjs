@@ -3012,7 +3012,7 @@ try {
   {
     // The monitor's check, one call per look at the checkout. Here it is given HEAD as it was at each second.
     const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40), D = 'd'.repeat(40);
-    const on = { active: true, token: 'first' };
+    const on = { active: true, token: 'first', since: 'first' };
     const play = (until, tipAt, controlAt = () => on) => {
       const events = [];
       let state = null, reads = 0;
@@ -3038,10 +3038,19 @@ try {
     });
     ok('the first commit of an empty repository is reported', () => assert.deepEqual(play(60, (s) => (s < 10 ? null : A)).events, [{ sec: 16, from: null, to: A }]));
     ok('a watch started again takes a new baseline: commits made while it was off are not reported', () => {
-      const control = (s) => (s < 10 ? on : s < 20 ? { active: false, token: 'off' } : { active: true, token: 'second' });
+      const second = { active: true, token: 'second', since: 'second' };
+      const control = (s) => (s < 10 ? on : s < 20 ? { active: false, token: 'off' } : second);
       assert.deepEqual(play(60, (s) => (s < 12 ? A : B), control).events, []);
       // A stop and a start between two looks: the monitor never saw the watch off, and the start still counts.
-      assert.deepEqual(play(60, (s) => (s < 10 ? A : B), (s) => (s < 10 ? on : { active: true, token: 'second' })).events, []);
+      assert.deepEqual(play(60, (s) => (s < 10 ? A : B), (s) => (s < 10 ? on : second)).events, []);
+    });
+    ok('a start of a watch that is already on keeps its baseline and the change that waits to be reported', () => {
+      // The second start comes at second 12, with the token of its own request and the `since` of the watch.
+      const again = (s) => (s < 12 ? on : { ...on, token: 'second' });
+      // A commit the monitor saw at second 10: still one report, six quiet seconds after the commit.
+      assert.deepEqual(play(60, (s) => (s < 10 ? A : B), again).events, [{ sec: 16, from: A, to: B }]);
+      // A commit the monitor had not seen yet when the start came.
+      assert.deepEqual(play(60, (s) => (s < 12 ? A : B), again).events, [{ sec: 18, from: A, to: B }]);
     });
 
     // The commands of the skill, and the monitor itself as Claude Code starts it: in the session's folder.
@@ -3065,6 +3074,7 @@ try {
     first.stderr.on('data', d => { error += d; });
     const finished = new Promise(done => first.on('close', done));
     const switches = () => fs.readdirSync(wd).filter(f => /^watch-[0-9a-f]{12}\.json$/.test(f));
+    const theSwitch = () => JSON.parse(fs.readFileSync(path.join(wd, switches()[0]), 'utf8'));
     for (const end = Date.now() + 5000; !switches().length && Date.now() < end;) await new Promise(r => setTimeout(r, 20));
     assert.equal(switches().length, 1);
     const firstToken = JSON.parse(fs.readFileSync(path.join(wd, switches()[0]))).token;
@@ -3080,14 +3090,24 @@ try {
       assert.notEqual(current.token, firstToken);
       assert.equal(current.active, true);
     });
-    // Fail only the first event creation, leaving the control and lock files usable.
-    const fault = path.join(tmp, 'fail-first-event.cjs');
+    // Fail only the first event creation, leaving the control and lock files usable. And while the mark is there,
+    // give the switch the token of a new start just before the monitor takes the lock: a start that landed during
+    // the monitor's git read.
+    const fault = path.join(tmp, 'fail-first-event.cjs'), startDuringRead = path.join(tmp, 'start-during-read');
     fs.writeFileSync(fault, `
-      const fs = require('node:fs'), open = fs.openSync;
+      const fs = require('node:fs'), path = require('node:path'), open = fs.openSync;
+      const mark = ${JSON.stringify(startDuringRead)};
+      let failed = false;
       fs.openSync = function(file, ...args) {
-        if (require('node:path').basename(String(file)).startsWith('watch-event-')) {
-          fs.openSync = open;
+        const name = path.basename(String(file)), dir = path.dirname(String(file));
+        if (!failed && name.startsWith('watch-event-')) {
+          failed = true;
           throw new Error('simulated event write failure');
+        }
+        if (name === '.lock' && fs.existsSync(mark)) {
+          fs.rmSync(mark);
+          const control = path.join(dir, fs.readdirSync(dir).find(f => /^watch-[0-9a-f]{12}\\.json$/.test(f)));
+          fs.writeFileSync(control, JSON.stringify({ ...JSON.parse(fs.readFileSync(control, 'utf8')), token: 'abcdef012345' }) + '\\n');
         }
         return open(file, ...args);
       };
@@ -3142,16 +3162,24 @@ try {
       });
       // /clear gives the commands of a session a new session ID, and the monitor it started keeps the old one.
       const cleared = { ...env, CLAUDE_CODE_SESSION_ID: 'window-a-after-clear' };
+      const firstWatch = theSwitch().since;
       const stopped = JSON.parse(node(['--data-dir', wd, '--watch', 'stop'], { cwd: repo, env: cleared }));
       ok('stop turns the watch off, and the running monitor confirms that it saw the stop, after /clear too', () => assert.deepEqual([stopped.watching, stopped.monitor, stopped.checkout], [false, true, 'watched']));
       ok('the monitor printed one line for the burst', () => assert.equal(printed.trim().split('\n').length, 1));
       // The same monitor again: Claude Code does not start a second one in a session, so a stop must not end it.
       commit(repo, 'PINEAPPLE made while the watch was off');
       const again = watch('--watch', 'start');
-      const restart = sh(repo, 'rev-parse', 'HEAD').trim();
+      const restart = sh(repo, 'rev-parse', 'HEAD').trim(), secondWatch = theSwitch().since;
+      fs.writeFileSync(startDuringRead, '');
       commit(repo, 'PINEAPPLE made after the second start');
       for (const end = Date.now() + 60000; printed.trim().split('\n').length < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+      ok('a start that lands while the monitor reads git does not lose the change that look reports', () => {
+        assert.ok(!fs.existsSync(startDuringRead), 'the switch was not given a new token');
+        assert.deepEqual([theSwitch().token, theSwitch().since], ['abcdef012345', secondWatch]);
+        assert.equal(printed.trim().split('\n').length, 2);
+      });
       ok('started again, the same monitor wakes and reports only what came after that start', () => {
+        assert.notEqual(secondWatch, firstWatch);
         assert.deepEqual([again.watching, again.monitor], [true, true]);
         const second = /--watch-event ([0-9a-f]{12})$/.exec(printed.trim().split('\n')[1] || '');
         assert.ok(second, 'printed: ' + printed);
@@ -3169,12 +3197,19 @@ try {
       try {
         assert.equal(watchB('start').watching, true);
         ok('two windows on one checkout share one switch', () => assert.equal(switches().length, 1));
-        // Both monitors take the new start before the commit, so both see the commit.
+        // Both monitors look before the commit, so both see the commit.
         await new Promise(r => setTimeout(r, WATCH.tickMs * 1.5));
         commit(repo, 'shared event');
+        // The first window starts the watch once more, before either monitor has reported the commit.
+        const onceMore = watch('--watch', 'start');
         const lines = () => (printed + peerOutput).split('\n').filter(Boolean).length;
         for (const end = Date.now() + 30000; lines() < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
         await new Promise(r => setTimeout(r, WATCH.tickMs * 2));
+        ok('a start of a watch that is already on is the same watch: the commit that waited is still reported', () => {
+          assert.deepEqual([onceMore.watching, onceMore.monitor], [true, true]);
+          assert.equal(theSwitch().since, secondWatch);
+          assert.equal(lines(), 3);
+        });
         ok('two windows observing the same commit announce it only once', () => assert.equal(lines(), 3));
         assert.equal(watchB('stop').monitor, true);
         commit(repo, 'made after the stop');
@@ -3200,7 +3235,7 @@ try {
     });
     ok('the watch skill says how to stop, that earlier commits are ignored, and that starting it approves no post', () => {
       assert.match(skill, /`\/shiplog:watch stop`/);
-      assert.match(skill, /commits made before now are ignored/);
+      assert.match(skill, /commits made before the watch was turned on are ignored, and if it was already on, in this window or another, it goes on as it was/);
       assert.match(skill, /It is not a yes to any draft or post/);
     });
     ok('when the monitor did not answer, the skill says the watch is not on and names the end-of-day run', () => assert.match(skill, /`monitor` is false.*the watch is not on.*`\/shiplog:today`/));

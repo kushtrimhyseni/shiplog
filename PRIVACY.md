@@ -170,8 +170,9 @@ agreement with Anthropic, not by this policy.
   that stops between a copy and its deletion can leave a copy of the whole
   page there.
   For each checkout you watch, Shiplog uses a hash of the checkout path to
-  name a switch file. The file holds a random request ID, the on/off setting
-  and its acknowledgement. A stop removes it. Closing a session without
+  name a switch file. The file holds a random request ID, a random ID of the
+  watch since it was turned on, the on/off setting and its acknowledgement. A
+  stop removes it. Closing a session without
   stopping leaves this file until the next stop for that checkout, or until
   uninstall. Each reported change saves the checkout path, the previous
   and current commit IDs and the time. A separate file per checkout stores

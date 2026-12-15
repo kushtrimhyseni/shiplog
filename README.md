@@ -115,7 +115,9 @@ end of the day.
   is not a yes to any draft or post.
 - The watch belongs to the checkout, not to one session, so a stop still
   reaches it after `/clear`. A stop in one window stops it in every window on
-  that checkout, and a start wakes the idle monitor of another window. If two
+  that checkout, and a start wakes the idle monitor of another window.
+  Starting a watch that is already on changes nothing about it: a commit that
+  waits to be reported is still reported. If two
   windows watch the same checkout, the first to report a change gets the
   notification. Shiplog suppresses reports of the same tip for 12 seconds.
 - A monitor message that starts a turn of its own, and the reply to it, are

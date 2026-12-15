@@ -26,8 +26,10 @@ It can take a few seconds: it waits for the monitor of this session to
 answer. If it fails, show its message and stop.
 
 - If `watching` is true, say in a few lines: shiplog watches `checkout`
-  (`path`) for as long as this session is open; commits made before now are
-  ignored; a few seconds after a commit it tells this session; this version
+  (`path`) for as long as this session is open; commits made before the watch
+  was turned on are ignored, and if it was already on, in this window or
+  another, it goes on as it was; a few seconds after a commit it tells this
+  session; this version
   only reports that `HEAD` moved, so a branch switch, a pull or a reset is
   reported too, and `/shiplog:today` still does the review at the end of the
   day. `/shiplog:watch stop` ends the watch of this checkout, in every window

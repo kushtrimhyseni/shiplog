@@ -29,14 +29,17 @@ function filesOf(dataDir, root) {
   };
 }
 
-/** The switch of a watch, or null when there is none. One that cannot be understood counts as off. */
+/**
+ * The switch of a watch, or null when there is none. One that cannot be understood counts as off. `token` names
+ * the start or the stop that wrote it, and `since` the watch: every start of a watch that is on keeps it.
+ */
 function readControl(file) {
   let text;
   try { text = readChecked(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   try {
     const control = JSON.parse(text);
-    return control && typeof control.token === 'string' && WORK.id.test(control.token) &&
-      typeof control.active === 'boolean' ? control : null;
+    const id = (v) => typeof v === 'string' && WORK.id.test(v);
+    return control && id(control.token) && typeof control.active === 'boolean' && (!control.active || id(control.since)) ? control : null;
   } catch { return null; }
 }
 
@@ -66,16 +69,18 @@ function report(dataDir, last, root, event, script, print) {
 
 /**
  * One look of the monitor. `read` gives the commit HEAD names, or null, and is called only while the watch is on:
- * a watch that is off reads nothing of the checkout. The first look after a start takes HEAD as it is, so
- * earlier history is never reported. A change is reported once HEAD has stayed the same for the quiet time, as
- * the two ends of what is new. Returns the next state and, at most, one event.
+ * a watch that is off reads nothing of the checkout. The first look at a watch takes HEAD as it is, so earlier
+ * history is never reported. A start of a watch that is already on, from this window or another, is the same
+ * watch (`since`): the baseline stays, and so does a change that waits to be reported. A change is reported once
+ * HEAD has stayed the same for the quiet time, as the two ends of what is new. Returns the next state and, at
+ * most, one event.
  * shortcut: every move of HEAD is reported, a branch switch, a pull and a reset too; read the HEAD reflog between
  * the two ends and keep own commits only when the watch reviews what it reports.
  */
 export function step(state, control, now, read) {
   if (!control || !control.active) return { state: null };
   const tip = read();
-  if (!state || state.token !== control.token) return { state: { token: control.token, base: tip, seen: tip, changed: now } };
+  if (!state || state.since !== control.since) return { state: { since: control.since, base: tip, seen: tip, changed: now } };
   if (tip === null) return { state };                                          // no answer from git is not a change
   if (tip !== state.seen) return { state: { ...state, seen: tip, changed: now } };
   if (tip === state.base || now - state.changed < WATCH.quietMs) return { state };
@@ -102,10 +107,12 @@ export function monitor(dataDir, cwd, script, print) {
       });
       if (control && (!control.acknowledged || next.event)) {
         withLock(dataDir, () => {
-          // A stop or a new start may have arrived during the git read.
-          if (readControl(files.control)?.token !== control.token) return;
-          if (!control.acknowledged) replacePrivate(files.control, JSON.stringify({ ...control, acknowledged: true }) + '\n');
-          if (next.event) report(dataDir, files.last, root, next.event, script, print);
+          // A stop or a new start may have arrived during the git read. Only the request this look read is
+          // answered: the answer says that its baseline is taken. A change is reported while the watch is the same
+          // one, whichever start wrote the switch last: this look has moved the baseline past it.
+          const current = readControl(files.control);
+          if (current?.token === control.token && !current.acknowledged) replacePrivate(files.control, JSON.stringify({ ...current, acknowledged: true }) + '\n');
+          if (next.event && current?.active && current.since === control.since) report(dataDir, files.last, root, next.event, script, print);
         });
       }
       // A failed write leaves the previous baseline intact for the next tick.
@@ -126,7 +133,12 @@ export function setWatch(dataDir, cwd, on) {
   const { root } = repoRoot(cwd);
   if (!root) fail('This folder is not inside a git checkout, so there is nothing to watch. /shiplog:today reads the day\'s work as before.');
   const files = filesOf(dataDir, root), token = newRunId();
-  withLock(dataDir, () => replacePrivate(files.control, JSON.stringify({ active: on, token }) + '\n'));
+  withLock(dataDir, () => {
+    // A start of a watch that is on is the same watch, and keeps its `since`: the monitors keep their baseline
+    // and a change that waits to be reported. Only a start of a watch that is off begins at HEAD as it is then.
+    const before = on ? readControl(files.control) : null;
+    replacePrivate(files.control, JSON.stringify(on ? { active: true, token, since: before?.active ? before.since : token } : { active: false, token }) + '\n');
+  });
   // Never hold the lock while waiting for the monitor. Only the current
   // request can clean up its switch, including on a timeout.
   const end = Date.now() + WATCH.ackMs;
