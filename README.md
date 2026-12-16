@@ -13,7 +13,7 @@ Work Log artifact on claude.ai with a day-by-day log and charts. New pages start
 /shiplog:note [what you did]   note work that leaves no commit: a call, a review, a deploy
 /shiplog:standup [project]     a standup update since your last standup, ready to paste
 /shiplog:standup days mon wed fri   say once which days you have standups
-/shiplog:watch                 pilot: tell this session soon after you commit here
+/shiplog:watch                 pilot: ask about the work soon after you commit here, and log it on a yes
 /shiplog:watch stop            end the watch
 ```
 
@@ -98,15 +98,38 @@ saved: the update is text for you to copy.
 ## Watch
 
 `/shiplog:watch` is a pilot. It watches the checkout your session works in
-and tells the session a few seconds after you commit there, whether the
+and asks in the session a few seconds after you commit there, whether the
 commit came from Claude, a terminal or an editor. Commits made before you
 start it are ignored. Commits and amends made in quick succession are
 reported once, six seconds after the last of them.
 
-This version only reports that `HEAD` moved. It does not tell a commit from a
-branch switch, a pull, a rebase or a reset, so those are reported too. It
-drafts nothing and posts nothing: `/shiplog:today` is still the review at the
-end of the day.
+Only commits you made are reported, on any branch of the checkout. A branch
+switch, a pull, a merge, a rebase or a reset is not, and neither is a commit
+you reset away before the report. An amend counts as the commit it made. A
+commit on another branch that you leave again within two seconds is reported
+together with your next one. The plugin reads this from git's local history (the reflog). When that history
+does not tell, as with the reflog switched off or a conflict you resolved with
+`git commit` in the middle of a rebase, there is no report. The same holds for
+commits on a detached `HEAD` after a rebase there, until the next checkout.
+
+Claude shows the ticket and the commits and asks whether the task is finished.
+If it is, Claude asks for what is missing, such as a ticket id that was only
+guessed from the branch name or the reason for the change, and shows a draft
+of the entry. Commits with one ticket are one task, also from two branches.
+Claude asks about one task at a time, and while it is busy it finishes your
+work first. "Later" saves nothing and hides nothing: `/shiplog:today` still
+offers the commits, and your next commit for the task asks again. The draft
+never holds hours you did not state.
+
+Once you have seen the draft, you choose: post it now, queue it on this
+machine, or leave it to `/shiplog:today`. "Finished" alone posts nothing. A post
+takes the same steps as in `/shiplog:today`, with a final yes to the exact
+text, the destination and who can see it. If you tell Claude to post without
+asking again, it can skip that last question. When you commit again that day for a
+task that is already logged, Claude asks whether to update its entry: the page
+shows the new version in place of the earlier one. `/shiplog:today` can offer
+the same commits again. It finds an entry that is already on the page and posts
+nothing over it unless you say so.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
   runs plugin monitors, started in a folder of the checkout. It was tested on
@@ -116,7 +139,8 @@ end of the day.
   your permission mode or your permission rules allow that command, Claude
   Code asks you first, for every report: your approval of `/shiplog:watch`
   covers only the turn that started it. In auto mode the command ran without
-  a question.
+  a question. A post runs several more commands, writes working files and uses
+  the artifact tools, and each of these can ask too.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
 - The watch belongs to the checkout, not to one session, so a stop still
@@ -126,9 +150,15 @@ end of the day.
   waits to be reported is still reported. If two
   windows watch the same checkout, the first to report a change gets the
   notification. Shiplog suppresses reports of the same tip for 12 seconds.
-- A monitor message that starts a turn of its own, and the reply to it, are
-  left out of work summaries and session time. One that arrives while Claude
-  is busy is still counted.
+- The report, the command Claude runs for it and what Claude says about it are
+  left out of work summaries and session time. When a report arrives while
+  Claude is busy, or the talk goes on after your answer, that depends on
+  Claude beginning its words with `shiplog watch:`, as it is told to. The
+  commands and working files of a post are left out too, when Claude runs each
+  command on its own, as it is told to. Still counted: a sentence Claude writes
+  before it runs a command, the artifact tools in a post, and your own answers.
+  Answers that follow each other closely count as time, so a post you talk
+  through counts about as long as the talk took.
 
 ## What counts as finished
 
@@ -272,8 +302,9 @@ access to it.
 The plugin has four commands and no hooks or MCP servers. Three of the commands start no background
 process. `/shiplog:watch` starts one: a monitor that Claude Code runs outside its sandbox, with your
 permissions, until the session ends. While the watch is on, the monitor runs `git rev-parse` in the watched
-checkout every two seconds to read which commit `HEAD` names, and prints one line to the session when that
-has changed and then stayed the same for six seconds. The line holds fixed words, a command and an event id,
+checkout every two seconds to read which commit `HEAD` names. When that has changed and then stayed the same
+for six seconds, it looks in git's local history for commits you made, with the read-only commands named below,
+and prints one line to the session if there are any. The line holds fixed words, a command and an event id,
 and nothing of a commit. After `/shiplog:watch stop` the monitor is still there until the session ends, but
 reads nothing of the checkout. Disabling the plugin in the middle of a session does not end a monitor that is
 running; closing the session does.
@@ -511,6 +542,7 @@ skills/today/SKILL.md             the /shiplog:today command
 skills/note/SKILL.md              the /shiplog:note command
 skills/standup/SKILL.md           the /shiplog:standup command
 skills/watch/SKILL.md             the /shiplog:watch command
+skills/watch/review.md            what Claude does when the watch reports commits
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 scripts/lib/                      the script's modules, one per area
 templates/work-log.html           the Work Log artifact page

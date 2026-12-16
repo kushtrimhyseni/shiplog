@@ -1,17 +1,24 @@
 // shiplog digest: Watching one checkout for new commits: the monitor's check, its switch and its events.
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fail } from './shared.mjs';
-import { git, repoRoot, rootName } from './git.mjs';
+import { OUTSIDE, fail, ymd } from './shared.mjs';
+import { git, gitState, repoRoot, rootName } from './git.mjs';
+import { newWork, printedCommit } from './commits.mjs';
+import { ticketInfo } from './tickets.mjs';
+import { configState, loadConfig } from './config.mjs';
 import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dataFile, newRunId, WORK } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- watch */
 
 // How often the monitor looks at HEAD, how long HEAD must stay the same before it reports, and how long a
-// start or a stop waits for the running monitor to take it: three looks, as a look also starts git.
-export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50 };
+// start or a stop waits for the running monitor to take it: three looks, as a look also starts git. Then how long
+// git may take to tell what is new in a change.
+export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50, gitMs: 8000 };
 
 const COMMIT = /^[0-9a-f]{40,64}$/;
+// What Claude is told when an event has no commits any more.
+const UNDONE = 'Tell the user in one line, beginning with `shiplog watch:`, that the commits shiplog saw in the repository named in `repo` are no longer there, or cannot be told from its local history, and that /shiplog:today reads the day\'s work. Do not read the repository for this.';
+const PATTERN_UNREAD = 'The saved settings, or the ticketPattern in them, could not be used, so the tickets were found with the built-in rules. /shiplog:today settings show says more.';
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A path inside the double quotes of a command, spelled as the skills' own commands spell it.
 const inQuotes = (p) => p.split(path.sep).join('/').replace(/["\\$`]/g, '\\$&');
@@ -43,23 +50,29 @@ function readControl(file) {
   } catch { return null; }
 }
 
-// Called with the data lock held. Two sessions can see the same tip a poll or
-// two apart. A later move back to that tip is eligible again.
+/** The own commits a change of HEAD brought, as they are now, or null when the local history does not tell. */
+function readNew(root, event) {
+  gitState.deadline = Date.now() + WATCH.gitMs;
+  try { return newWork(root, event); } finally { gitState.deadline = Infinity; }
+}
+
+// Called with the data lock held. Two windows can see the same tip a poll or two apart, and the first reports
+// it. What one monitor reports itself is never the same change twice, even when HEAD is back at the same tip.
 function report(dataDir, last, root, event, script, print) {
   let previous;
   try { previous = JSON.parse(readChecked(last)); }
   catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
   const now = Date.now();
   const age = now - previous?.at;
-  if (previous?.to === event.to && age >= 0 && age < WATCH.quietMs * 2) return;
+  if (previous?.to === event.to && previous.by !== process.pid && age >= 0 && age < WATCH.quietMs * 2) return;
   const id = newRunId();
   const file = path.join(dataDir, `watch-event-${id}.json`);
-  writePrivate(file, JSON.stringify({ root, ...event, at: new Date(now).toISOString() }) + '\n', true);
+  writePrivate(file, JSON.stringify({ root, ...event }) + '\n', true);
   let recorded = false;
   try {
-    replacePrivate(last, JSON.stringify({ to: event.to, at: now }) + '\n');
+    replacePrivate(last, JSON.stringify({ to: event.to, at: now, by: process.pid }) + '\n');
     recorded = true;
-    print(`shiplog watch: HEAD of this checkout moved. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
+    print(`shiplog watch: new commits in this checkout. Run this command and follow what it prints: node "${inQuotes(script)}" --data-dir "${inQuotes(dataDir)}" --watch-event ${id}`);
   } catch (e) {
     if (recorded) removePrivate(last);
     removePrivate(file);
@@ -71,20 +84,20 @@ function report(dataDir, last, root, event, script, print) {
  * One look of the monitor. `read` gives the commit HEAD names, or null, and is called only while the watch is on:
  * a watch that is off reads nothing of the checkout. The first look at a watch takes HEAD as it is, so earlier
  * history is never reported. A start of a watch that is already on, from this window or another, is the same
- * watch (`since`): the baseline stays, and so does a change that waits to be reported. A change is reported once
- * HEAD has stayed the same for the quiet time, as the two ends of what is new. Returns the next state and, at
- * most, one event.
- * shortcut: every move of HEAD is reported, a branch switch, a pull and a reset too; read the HEAD reflog between
- * the two ends and keep own commits only when the watch reviews what it reports.
+ * watch (`since`): the baseline stays, and so does a change that waits to be reported. A change is given once
+ * HEAD has stayed the same for the quiet time, as the two ends of what is new and when HEAD was at each. That
+ * holds for a HEAD that is back where it was too: a commit on another branch can lie in between. Returns the
+ * next state and, at most, one event. Whether an event holds own commits is for `newWork` to say.
+ * `clock` is asked after `read`, so that no end is later than its moment.
  */
-export function step(state, control, now, read) {
+export function step(state, control, clock, read) {
   if (!control || !control.active) return { state: null };
-  const tip = read();
-  if (!state || state.since !== control.since) return { state: { since: control.since, base: tip, seen: tip, changed: now } };
+  const tip = read(), now = clock();
+  if (!state || state.since !== control.since) return { state: { since: control.since, base: tip, baseAt: now, seen: tip, changed: now } };
   if (tip === null) return { state };                                          // no answer from git is not a change
   if (tip !== state.seen) return { state: { ...state, seen: tip, changed: now } };
-  if (tip === state.base || now - state.changed < WATCH.quietMs) return { state };
-  return { state: { ...state, base: tip }, event: { from: state.base, to: tip } };
+  if (state.changed === state.baseAt || now - state.changed < WATCH.quietMs) return { state };
+  return { state: { ...state, base: tip, baseAt: now, changed: now }, event: { from: state.base, fromAt: state.baseAt, to: tip, at: now } };
 }
 
 /**
@@ -101,18 +114,21 @@ export function monitor(dataDir, cwd, script, print) {
   const look = () => {
     try {
       const control = readControl(files.control);
-      const next = step(state, control, Date.now(), () => {
+      const next = step(state, control, Date.now, () => {
         const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         return head && COMMIT.test(head) ? head : null;
       });
-      if (control && (!control.acknowledged || next.event)) {
+      // A change with no own commit in it, and one the history does not explain, are left to /shiplog:today.
+      // Asked outside the lock: git can take seconds, and no other run should wait for it.
+      const found = next.event && readNew(root, next.event)?.length > 0;
+      if (control && (!control.acknowledged || found)) {
         withLock(dataDir, () => {
           // A stop or a new start may have arrived during the git read. Only the request this look read is
           // answered: the answer says that its baseline is taken. A change is reported while the watch is the same
           // one, whichever start wrote the switch last: this look has moved the baseline past it.
           const current = readControl(files.control);
           if (current?.token === control.token && !current.acknowledged) replacePrivate(files.control, JSON.stringify({ ...current, acknowledged: true }) + '\n');
-          if (next.event && current?.active && current.since === control.since) report(dataDir, files.last, root, next.event, script, print);
+          if (found && current?.active && current.since === control.since) report(dataDir, files.last, root, next.event, script, print);
         });
       }
       // A failed write leaves the previous baseline intact for the next tick.
@@ -157,19 +173,46 @@ export function setWatch(dataDir, cwd, on) {
 }
 
 /**
- * What Claude is told about one event of the monitor. The words are fixed and the checkout's name stays in a
- * field of its own: a name is the repository's text, not an instruction.
- * shortcut: says only that HEAD moved, replace with the review of one task when the watch drafts.
+ * The commits of one event as the tasks to ask about, oldest first. A ticket is one task, whatever branches of the
+ * repository it was worked on in, as the Work Log keeps one entry for it. One that was only guessed from the name
+ * of a branch does not join two branches.
  */
-export function watchEvent(dataDir, id) {
+function tasksOf(commits, pattern) {
+  const tasks = new Map();
+  for (const c of commits) {
+    const { ticket, guess } = ticketInfo(c.branch || '', pattern);
+    const name = JSON.stringify(ticket && !guess ? [ticket] : [null, c.branch]);
+    if (!tasks.has(name)) tasks.set(name, { ticket, ticketGuess: guess || undefined, branches: [], made: [] });
+    const task = tasks.get(name);
+    if (c.branch && !task.branches.includes(c.branch)) task.branches.push(c.branch);
+    task.made.unshift(c);                                                      // printed newest first, as in a digest
+  }
+  return [...tasks.values()].map(({ made, ...task }) => ({
+    ...task, date: ymd(made[0].time), commitCount: made.length, commits: made.slice(0, OUTSIDE.commits).map(printedCommit),
+  }));
+}
+
+/**
+ * What Claude is told about one event of the monitor: the tasks its commits belong to, and in `next` what to do.
+ * The commits are read again here, in a process of its own, so one that was undone since is left out. This one
+ * answer holds all the instructions: after /clear the text of the skill is gone from the conversation while the
+ * monitor still runs, and a second command would ask the user for permission a second time. `next` is the plugin's
+ * own text only. What the repository says, its name included, stays in fields of its own: data, not instructions.
+ * Nothing is read of the sessions, the queue or the notes, and nothing is written. `review` gives those instructions.
+ */
+export function watchEvent(dataDir, id, review) {
   if (!WORK.id.test(String(id))) fail('--watch-event takes the event id that the watch printed. Nothing was read.');
   const file = dataFile(dataDir, path.join(dataDir, `watch-event-${id}.json`), '--watch-event');
   let event = null;
   try { event = JSON.parse(readChecked(file)); } catch { /* refused below */ }
   if (!event || typeof event.root !== 'string') fail(`--watch-event: ${file} is not an event of the watch. Nothing was read.`);
+  const tasks = tasksOf(readNew(event.root, event) ?? [], loadConfig(dataDir).ticketPattern);
   return {
     event: id,
-    checkout: rootName(event.root),
-    next: 'Tell the user in one line that shiplog saw HEAD move in the checkout named in `checkout`: a commit, or a branch switch, a pull or a reset, which this version does not tell apart. In this version of the watch nothing is drafted or posted: /shiplog:today picks the work up at the end of the day. Do not read the repository for this.',
+    repo: rootName(event.root),
+    warning: configState.damaged || Object.hasOwn(configState.invalid, 'ticketPattern') ? PATTERN_UNREAD : undefined,
+    tasks: tasks.slice(0, OUTSIDE.branches),
+    moreTasks: tasks.length > OUTSIDE.branches ? tasks.length - OUTSIDE.branches : undefined,
+    next: tasks.length ? review() : UNDONE,
   };
 }

@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { LIMITS, OUTSIDE, cut, clip } from './shared.mjs';
 import { toDate } from './dates.mjs';
 import { redact } from './redact.mjs';
+import { isWorkFile } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- session files */
 
@@ -118,6 +119,29 @@ function watchNotification(o) {
     /<event>shiplog watch: [^\n]* --watch-event [0-9a-f]{12}<\/event>/.test(raw);
 }
 
+// An alert that arrives while Claude is busy starts no turn: it is an attachment in the turn of the work, and no row
+// says where Claude's answer to it ends, and a post it leads to goes on in turns the user starts with an answer. So
+// only what is plainly the watch is left out: its command and those of a post, the working files of a run, each with
+// the result, and the part of a reply from a line that begins as the watch's instructions ask. The rest is work.
+const WATCH_CMD = /digest\.mjs"? .*--watch-event [0-9a-f]{12}\s*$/;
+// One command of the script and nothing else in the same call, as the skills write it. In double quotes a shell
+// still runs what stands in $( ) or backticks.
+const OWN_SCRIPT = /^\s*node "[^"\n]*\/scripts\/digest\.mjs"(?: --[a-z-]+(?: (?:"[^"\n$`]*"|(?!--)[^"\s;&|<>$`]+))?)+\s*$/;
+const WATCH_REPLY = /^[ \t*_]{0,8}shiplog watch:[\s\S]*/m;
+/** Whether a message is a step of the watch or of a post, its result or a reply about it and nothing else. `calls` keeps the ids of the steps. */
+function aboutWatch(content, calls) {
+  if (!Array.isArray(content) || content.length !== 1 || !content[0]) return false;
+  const [c] = content;
+  if (c.type === 'tool_result') return calls.has(c.tool_use_id);
+  if (c.type === 'text') return typeof c.text === 'string' && WATCH_REPLY.test(c.text) && !c.text.replace(WATCH_REPLY, '').trim();
+  if (c.type !== 'tool_use') return false;
+  const own = c.name === 'Bash' ? WATCH_CMD.test(c.input?.command) || OWN_SCRIPT.test(c.input?.command)
+    : EDIT_TOOLS.has(c.name) && isWorkFile(String(c.input?.file_path ?? '').split(/[\\/]/).pop());
+  if (!own) return false;
+  calls.add(c.id);
+  return true;
+}
+
 /** The text of a message as it was stored, whatever it holds. */
 function rawText(content) {
   if (typeof content === 'string') return content;
@@ -167,6 +191,7 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
   let ownTurn = false;
   const watchTurns = new Set();
   let inWatch = false;
+  const watchCalls = new Set();
   const fallbackSession = path.basename(file, '.jsonl');
   // Only the top-level timestamp belongs to this event. Nested tool output
   // may include other dates even on a row whose own timestamp is numeric.
@@ -239,7 +264,7 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
     // One of this plugin's own commands starts a turn that is about the log, and the next thing the user asks
     // for ends it. Nothing in between is work: it adds no folder, no time, no prompt and no note to the day.
     if (user) ownTurn = turnState(ownTurn, content);
-    if (ownTurn || inWatch) { stats.own++; return; }
+    if (ownTurn || inWatch || aboutWatch(content, watchCalls)) { stats.own++; return; }
 
     const cwd = (typeof o.cwd === 'string' && o.cwd) || lastCwd;
     if (!cwd) { stats.noCwd++; return; }
@@ -266,8 +291,9 @@ export async function scanFile(file, day, groups, stats, inspect, seen) {
       if (!Array.isArray(content)) return;
       for (const c of content) {
         if (!c || typeof c !== 'object') continue;
-        if (c.type === 'text' && !side && typeof c.text === 'string' && c.text.trim().length > 40) {
-          g.notes.push({ t, text: clip(redact(c.text), LIMITS.noteChars) });
+        const said = c.type === 'text' && !side && typeof c.text === 'string' ? c.text.replace(WATCH_REPLY, '') : '';
+        if (said.trim().length > 40) {
+          g.notes.push({ t, text: clip(redact(said), LIMITS.noteChars) });
           if (g.notes.length > 40) g.notes.splice(0, 20);
         } else if (c.type === 'tool_use' && c.input && typeof c.input === 'object') {
           stats.toolUses++;

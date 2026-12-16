@@ -132,6 +132,83 @@ function stillOnBranch(root, ref, commits) {
 const heldSomewhere = (root, hash) => !!git(root, ['for-each-ref', '--count=1', '--contains', hash, '--format=%(refname)', 'refs/heads', 'refs/remotes'])
   || gitOk(root, ['merge-base', '--is-ancestor', hash, 'HEAD']);
 
+/** Own commits by the branch that was checked out when each was made: name -> commits, in the order they were made. */
+function byBranch(root, h, made) {
+  // A repository where no branch was ever switched records no checkout: its branch is the one checked out now.
+  let only;
+  const map = new Map();
+  for (const c of made) {
+    let branch = h.current[c.index];
+    if (branch === null) {
+      if (only === undefined) only = git(root, ['symbolic-ref', '--short', '-q', 'HEAD']) || '';
+      branch = only;
+    }
+    if (!map.has(branch)) map.set(branch, []);
+    map.get(branch).push(c);
+  }
+  return map;
+}
+
+/**
+ * The commits still part of the branch they were made on. When the branch is gone, or nothing was checked out
+ * by name, the work counts only if some branch still holds it.
+ */
+function keptOn(root, name, commits) {
+  const usable = safeBranch(name);
+  const ref = usable ? 'refs/heads/' + name : null;
+  const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
+  return { usable, ref, exists, kept: exists ? stillOnBranch(root, ref, commits) : commits.filter((c) => heldSomewhere(root, c.hash)) };
+}
+
+/**
+ * The name to print for the branch that work was made on, given what `keptOn` says of it, or null. A commit id, a
+ * remote branch or a tag as the name means the work was done with no branch checked out.
+ */
+function printedBranch(root, name, { usable, exists }) {
+  if (!usable || /^[0-9a-f]{7,40}$/.test(name)) return null;
+  const detachedAt = !exists && (git(root, ['rev-parse', '--verify', '--quiet', 'refs/remotes/' + name]) !== null || git(root, ['rev-parse', '--verify', '--quiet', 'refs/tags/' + name]) !== null);
+  return detachedAt ? null : name;
+}
+
+/** A commit as it is printed where no session stands behind it: its subject is redacted and short. */
+export const printedCommit = (c) => ({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
+
+/**
+ * The own commits in one change of HEAD that the watch saw, oldest first, each still held by the branch it was
+ * made on, which `branch` names. `from` and `to` are what HEAD named at the moments `fromAt` and `at`. HEAD can name one commit many
+ * times, so each end is the last line of the local history that names it and is no later than its moment.
+ * Null when that history does not tell: no reflog, an end that is not in it, or git that failed or ran out of time.
+ */
+export function newWork(root, { from, fromAt, to, at }) {
+  const before = gitState.failures;
+  replacedCache.delete(root);   // the monitor runs for hours, and the history has grown since it last asked
+  const h = headHistory(root);
+  if (!h) return null;
+  const lineOf = (hash, ms) => h.entries.findLastIndex((e) => e.hash === hash && e.time <= ms);
+  const end = lineOf(to, at);
+  // With no commit to start from, everything since that moment is new. The reflog keeps whole seconds.
+  const start = from === null ? h.entries.findLastIndex((e) => e.time < fromAt - 1000) : lineOf(from, fromAt);
+  if (end < 0 || (from !== null && start < 0)) return null;
+  // Inside a rebase git writes "commit:" for a conflict resolved by hand too, so a replay cannot be told from new work.
+  // shortcut: a rebase ended with --quit or run on a detached HEAD writes no end, so commits made after it count as
+  // replayed until the next checkout; ask git whether a rebase is still going on if that work is missed.
+  let rebasing = false;
+  const replayed = h.entries.map((e) => {
+    const m = /^(?:rebase|pull)[^()]*\((start|finish|abort)\): /.exec(e.message);
+    if (m) rebasing = m[1] === 'start';
+    else if (/^checkout: moving /.test(e.message)) rebasing = false;
+    return rebasing;
+  });
+  const made = ownCommits(h.entries, { start: 0, end: Infinity }, (i) => i > start && i <= end && !replayed[i]);
+  const kept = [...byBranch(root, h, made)].flatMap(([name, commits]) => {
+    const on = keptOn(root, name, commits);
+    const branch = on.kept.length ? printedBranch(root, name, on) : null;
+    return on.kept.map((c) => ({ ...c, branch }));
+  });
+  if (gitState.failures !== before || Date.now() >= gitState.deadline) return null;
+  return kept.sort((a, b) => a.index - b.index);
+}
+
 function commitsFromHead(root, branch, day) {
   const h = headHistory(root);
   if (!h || !h.current.some((c) => c !== null)) return null;   // no checkout was ever recorded: the branch is unknown
@@ -213,37 +290,19 @@ export function commitsOutsideSessions(roots, day, covered, listed, pattern, war
     if (!h) continue;
     const made = ownCommits(h.entries, day, () => true);
     if (!made.length) continue;
-    // A repository where no branch was ever switched records no checkout: its branch is the one checked out now.
-    let only;
-    const byBranch = new Map();
-    for (const c of made) {
-      let branch = h.current[c.index];
-      if (branch === null) {
-        if (only === undefined) only = git(root, ['symbolic-ref', '--short', '-q', 'HEAD']) || '';
-        branch = only;
-      }
-      if (!byBranch.has(branch)) byBranch.set(branch, []);
-      byBranch.get(branch).push(c);
-    }
-    for (const [name, commits] of byBranch) {
+    for (const [name, commits] of byBranch(root, h, made)) {
       if (Date.now() >= gitState.deadline) break;
       if (covered.has(root + '\u0000' + name)) continue;
-      const usable = safeBranch(name);
-      const ref = usable ? 'refs/heads/' + name : null;
-      const exists = !!ref && git(root, ['rev-parse', '--verify', '--quiet', ref]) !== null;
-      // Still part of the branch. When the branch is gone, or nothing was checked out by name, the work counts
-      // only if some branch still holds it.
-      const kept = exists ? stillOnBranch(root, ref, commits.slice(-30)) : commits.slice(-30).filter((c) => heldSomewhere(root, c.hash));
+      const on = keptOn(root, name, commits.slice(-30));
+      const { ref, exists, kept } = on;
       const list = [], seenHere = new Set();
       for (const c of kept.slice().reverse()) {
         if (listed.has(String(c.hash).slice(0, 8)) || seenHere.has(c.hash)) continue;
         seenHere.add(c.hash);
-        list.push({ hash: String(c.hash).slice(0, 8), time: hm(c.time), subject: clip(redact(c.subject), OUTSIDE.subjectChars) });
+        list.push(printedCommit(c));
       }
       if (!list.length) continue;
-      // A commit id, a remote branch or a tag as the name means the work was done with no branch checked out.
-      const detachedAt = !exists && usable && (git(root, ['rev-parse', '--verify', '--quiet', 'refs/remotes/' + name]) !== null || git(root, ['rev-parse', '--verify', '--quiet', 'refs/tags/' + name]) !== null);
-      const branch = usable && !detachedAt && !/^[0-9a-f]{7,40}$/.test(name) ? name : null;
+      const branch = printedBranch(root, name, on);
       const pushed = exists ? pushedState(root, ref) : null;
       const info = ticketInfo(branch || '', pattern);
       const open = openWork && exists ? stillOpen(root, ref, day, pushed, list.length) : null;

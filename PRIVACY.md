@@ -61,9 +61,12 @@ into the conversation.
 When you run `/shiplog:watch`, Claude Code starts a monitor of the plugin: the
 same script, running until the session ends, outside Claude Code's sandbox and
 with your permissions. While the watch is on, it asks git every two seconds
-which commit `HEAD` names in the watched checkout (`git rev-parse`). It reads
-no commit message, no diff and no file of the project. After
-`/shiplog:watch stop` it reads nothing of the checkout.
+which commit `HEAD` names in the watched checkout (`git rev-parse`). When that
+has changed, it reads the checkout's local git history with the same read-only
+git commands as `/shiplog:today`, to find out whether you made a commit.
+That includes commit messages and, to recognise a commit you rewrote, the
+changes a commit makes. It saves and prints none of that. It opens no file of
+the project. After `/shiplog:watch stop` it reads nothing of the checkout.
 
 The script has no network code. It does not read any other file.
 
@@ -110,10 +113,18 @@ when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.
 
-The monitor of `/shiplog:watch` prints one line into the conversation when
-`HEAD` has moved: fixed words, a command and an event id. The command's
-answer adds the name of the checkout. Neither holds a commit id, a commit
-message or a diff.
+The monitor of `/shiplog:watch` prints one line into the conversation when you
+have made commits: fixed words, a command and an event id, and nothing of a
+commit. The answer of that command does hold what the commits say: the name of
+the repository, the branches, the ticket ids found in their names, and the
+subject, short id, time and number of the commits. The subjects are passed
+through the same redaction. It holds no diff and no folder path, and nothing
+of your sessions, your notes or the queue. Claude asks you about these commits
+and can draft an entry in the conversation. Nothing is saved or posted by that.
+Only when you then say yes to a post or to queueing does Claude read your
+Shiplog settings, write the working files of a run, look at the entries that are
+already queued before it queues one, and use your Work Log, with
+the same steps, checks and redaction as `/shiplog:today`.
 
 How Anthropic handles the content of your conversations is governed by your
 agreement with Anthropic, not by this policy.
@@ -175,9 +186,9 @@ agreement with Anthropic, not by this policy.
   stop removes it. Closing a session without
   stopping leaves this file until the next stop for that checkout, or until
   uninstall. Each reported change saves the checkout path, the previous
-  and current commit IDs and the time. A separate file per checkout stores
-  the latest reported commit ID and time to avoid duplicate alerts across
-  windows. These files contain no commit messages. The cleanup sweep removes
+  and current commit IDs and the time of each. A separate file per checkout
+  stores the latest reported commit ID, the time and the process number of the
+  monitor that reported it, to avoid duplicate alerts across windows. These files contain no commit messages. The cleanup sweep removes
   event and duplicate-check files older than a day.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
