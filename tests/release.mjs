@@ -183,9 +183,12 @@ test('fallback history excludes midnight of the next day', () => {
 test('custom patterns have a size bound', () => {
   assert.equal(fixture().cli('--set','ticketPattern='+'a'.repeat(1024)).status,2);
 });
+// A skill with the steps it prints with --doc written in, and the ones those steps print.
+const wholeSkill = (name, file = 'SKILL.md') => fs.readFileSync(new URL('../skills/'+name+'/'+file,import.meta.url),'utf8')
+  .replace(/--doc ([\w-]+)/g, (all, doc) => all+'\n'+wholeSkill(name,doc+'.md')+'\n');
 test('the release skills require destination, review and recovery', () => {
-  const skill = n => fs.readFileSync(new URL('../skills/'+n+'/SKILL.md',import.meta.url),'utf8');
-  assert.ok(skill('today').split('\n').length <= 500);
+  const skill = wholeSkill;
+  assert.ok(fs.readFileSync(new URL('../skills/today/SKILL.md',import.meta.url),'utf8').split('\n').length <= 500);
   assert.match(skill('today'),/audience/);
   assert.doesNotMatch(skill('today')+skill('standup'), /node -e|last 150|--set 'artifact/);
   assert.match(skill('standup'),/--project /);
@@ -299,7 +302,7 @@ test('a boolean setting can be cleared through a settings file', () => {
 });
 test('the skill checks approval before publication and never widens a failed retry', () => {
   const read = file => fs.readFileSync(new URL('../skills/today/'+file,import.meta.url),'utf8');
-  const skill = read('SKILL.md');
+  const skill = wholeSkill('today');
   const checks = ['--format-entries','final yes','recheck the id','Republish to the same artifact','After a verified post'];
   const places = checks.map(x=>skill.indexOf(x));
   assert.ok(places.every((i,n)=>i>=0 && (!n || i>places[n-1])));
@@ -536,7 +539,7 @@ test('the script prints the skill\'s further instructions with the plugin\'s fol
   const pluginRoot = slashes(path.dirname(path.dirname(script)));
   const folder = fileURLToPath(new URL('../skills/today/', import.meta.url));
   const names = fs.readdirSync(folder).filter(f => f.endsWith('.md') && f !== 'SKILL.md').map(f => f.slice(0, -3)).sort();
-  assert.deepEqual(names, ['drafting', 'migration', 'page-settings', 'settings']);
+  assert.deepEqual(names, ['drafting', 'migration', 'page-settings', 'publish', 'settings']);
   const command = 'node "' + pluginRoot + '/scripts/digest.mjs" --data-dir "' + slashes(dir) + '"';
   for (const name of names) {
     const r = cli('--doc', name);
@@ -559,10 +562,10 @@ test('the script prints the skill\'s further instructions with the plugin\'s fol
   assert.equal(spawnSync(process.execPath, [script, '--doc', 'settings'], { encoding: 'utf8' }).status, 2);
 });
 test('the today skill gets its further instructions from the script, never by opening a file', () => {
-  const skill = fs.readFileSync(new URL('../skills/today/SKILL.md', import.meta.url), 'utf8');
+  const skill = wholeSkill('today');
   assert.doesNotMatch(skill, /CLAUDE_SKILL_DIR/);
   const asked = [...skill.matchAll(/--doc ([\w-]+)/g)].map(m => m[1]);
-  assert.deepEqual([...new Set(asked)].sort(), ['drafting', 'migration', 'page-settings', 'settings']);
+  assert.deepEqual([...new Set(asked)].sort(), ['drafting', 'migration', 'page-settings', 'publish', 'settings']);
   assert.match(skill, /^allowed-tools: Bash\(node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/digest\.mjs" \*\)$/m);
 });
 

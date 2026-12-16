@@ -37,12 +37,16 @@ try {
     const skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
     assert.match(skill, /^disable-model-invocation: true$/m);
     assert.match(skill, /^allowed-tools: Bash\(node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/digest\.mjs" \*\)$/m);
-    // The steps a skill prints with --doc come out of the installed copy with its own folder written in.
-    for (const [, doc] of skill.matchAll(/--doc ([\w-]+)/g)) {
-      const text = run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), '--data-dir', path.join(tmp, 'private data'), '--doc', doc]);
-      assert.doesNotMatch(text, /\$\{CLAUDE_/);
-      assert.ok(text.includes('node "' + cached.split(path.sep).join('/') + '/scripts/digest.mjs"'), doc);
-    }
+    // The steps a skill prints with --doc, and the ones those steps print, come out of the installed copy with its own folder written in.
+    const follow = (steps) => {
+      for (const [, doc] of steps.matchAll(/--doc ([\w-]+)/g)) {
+        const text = run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), '--data-dir', path.join(tmp, 'private data'), '--doc', doc]);
+        assert.doesNotMatch(text, /\$\{CLAUDE_/);
+        assert.ok(text.includes('node "' + cached.split(path.sep).join('/') + '/scripts/digest.mjs"'), doc);
+        follow(text);
+      }
+    };
+    follow(skill);
   }
   const digest = (...args) => run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), ...args]);
   assert.equal(digest('--template-version'), '13');

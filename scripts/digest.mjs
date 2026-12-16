@@ -30,7 +30,7 @@
  *   node digest.mjs --standup DIR/standup-page-RUN.html --data-dir DIR [--project NAME | --project-file DIR/standup-project-RUN.txt]
  *                   [--since YYYY-MM-DD] [--aliases DIR/standup-aliases-RUN.json] [--date ...]
  *   node digest.mjs --data-dir DIR --settings-rule DIR/declaration-RUN.json   the rules for the page's settings
- *   node digest.mjs --data-dir DIR --doc settings|drafting|migration|page-settings   further instructions of the today skill
+ *   node digest.mjs --data-dir DIR --doc settings|drafting|publish|migration|page-settings   further instructions of the today skill
  *   node digest.mjs --data-dir DIR --watch start|stop      turn the watch of this folder's checkout on or off
  *   node digest.mjs --data-dir DIR --watch-monitor         the monitor of the watch: runs until the session ends
  *   node digest.mjs --data-dir DIR --watch-event ID        the tasks of one event the monitor printed, and what to do
@@ -207,7 +207,7 @@ function printHelp() {
 
 /* ---------------------------------------------------------------- the skill's further instructions */
 
-const DOCS = ['drafting', 'migration', 'page-settings', 'settings'];
+const DOCS = ['drafting', 'migration', 'page-settings', 'publish', 'settings'];
 /**
  * A file of the today skill that holds further steps, with the plugin's two folders written in. Claude Code fills
  * in ${CLAUDE_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_DATA} in SKILL.md only, and opening a file of the plugin asks for

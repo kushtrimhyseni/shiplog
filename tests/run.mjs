@@ -43,9 +43,10 @@ const serverWrapped = (html) => SERVER_HEAD + html + SERVER_TAIL;
   }
 }
 function readSkill(name) {
-  const read = file => fs.readFileSync(path.join(here, '..', 'skills', name, file), 'utf8');
-  // The steps a skill prints with --doc are part of it.
-  return read('SKILL.md').replace(/--doc ([\w-]+)/g, (all, name) => all + '\n' + read(name + '.md') + '\n');
+  // The steps a skill prints with --doc are part of it, and so are the ones those steps print.
+  const read = file => fs.readFileSync(path.join(here, '..', 'skills', name, file), 'utf8')
+    .replace(/--doc ([\w-]+)/g, (all, doc) => all + '\n' + read(doc + '.md') + '\n');
+  return read('SKILL.md');
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
