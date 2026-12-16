@@ -922,6 +922,22 @@ try {
       const dg = digest(rroot, '--data-dir', rdata);
       ok('a configured folder that is gone is reported, and the rest are still looked at', () => { assert.ok(dg.warnings.some((w) => w.includes('rr-gone'))); assert.ok(dg.otherCommits.some((o) => o.repo === 'search')); });
       {
+        // The remote branch was deleted after a merge, and a fetch pruned it: the branch still names it as its upstream.
+        const pruned = path.join(tmp, 'rr-pruned'); fs.mkdirSync(pruned);
+        sh(pruned, 'init', '-q', '-b', 'main'); sh(pruned, 'config', 'user.email', 'dev@mail.example'); sh(pruned, 'config', 'user.name', 'Dev'); sh(pruned, 'config', 'commit.gpgsign', 'false');
+        sh(pruned, 'config', 'remote.origin.url', 'https://git.example/pruned.git'); sh(pruned, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+        for (const name of ['feature/ACME-41-merged', 'feature/ACME-42-unheld']) {
+          sh(pruned, 'checkout', '-q', '-b', name); commit(pruned, 'work on ' + name);
+          sh(pruned, 'config', `branch.${name}.remote`, 'origin'); sh(pruned, 'config', `branch.${name}.merge`, 'refs/heads/' + name);
+          if (name.endsWith('merged')) sh(pruned, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+        }
+        set(pruned);
+        const dp = digest(rroot, '--data-dir', rdata);
+        const evidence = (name) => dp.otherCommits.find((o) => o.branch === name)?.evidence;
+        ok('an upstream that was deleted on the remote is not a failed read', () => assert.ok(!dp.warnings.some((w) => w.includes('Git reads failed')), dp.warnings.join('\n')));
+        ok('work whose upstream is gone is pushed when another remote branch holds it, and only committed otherwise', () => { assert.equal(evidence('feature/ACME-41-merged'), 'committed-and-pushed'); assert.equal(evidence('feature/ACME-42-unheld'), 'committed'); });
+      }
+      {
         // More repositories under the configured folders than are looked at.
         const crowd = path.join(tmp, 'repos', 'rr-crowd'); fs.mkdirSync(crowd);
         for (let i = 0; i < 62; i++) { const r = path.join(crowd, 'r' + String(i).padStart(2, '0')); fs.mkdirSync(r); sh(r, 'init', '-q', '-b', 'main'); }

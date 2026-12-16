@@ -258,15 +258,18 @@ function pushedState(root, ref) {
   const raw = git(root, ['for-each-ref', '--format=%(upstream)', ref]);
   if (raw === null) return null;
   const upstream = raw.split('\n')[0];
-  // No upstream of its own: the branch is pushed all the same when a remote branch holds everything on it, as
-  // after a merge into main by hand.
-  if (!upstream) {
+  const heldByRemote = () => {
     const remote = git(root, ['for-each-ref', '--count=1', '--contains', ref, '--format=%(refname)', 'refs/remotes']);
     return remote === null ? null : !!remote;
-  }
+  };
+  // No upstream of its own: the branch is pushed all the same when a remote branch holds everything on it, as
+  // after a merge into main by hand.
+  if (!upstream) return heldByRemote();
   // The upstream is whatever the repository's config says. Only a remote-tracking ref is "pushed", and anything
   // else, text shaped like an option included, never reaches git.
   if (!/^refs\/remotes\/[^\s]+$/.test(upstream) || upstream.includes('..')) return null;
+  // Deleted on the remote, as after a merge. If no remote branch holds the work, as after a squash, it cannot be told.
+  if (git(root, ['rev-parse', '--verify', '--quiet', upstream]) === null) return heldByRemote() || null;
   const ahead = git(root, ['rev-list', '--count', '--end-of-options', upstream + '..' + ref, '--']);
   return ahead === null ? null : ahead === '0';
 }
