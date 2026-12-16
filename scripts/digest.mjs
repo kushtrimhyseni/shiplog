@@ -190,7 +190,7 @@ function printHelp() {
     '                                      inside the artifact server\'s own document (serverWrapper: true)',
     '  --settings-rule FILE                FILE holds a page\'s declaration: print the rules that let only the owner change the',
     '                                      page\'s settings, with who may read them left as it is',
-    '  --doc NAME                          print further instructions of the today skill (' + DOCS.join(', ') + '),',
+    '  --doc NAME                          print further instructions for a review or a post (' + DOCS.join(', ') + '),',
     '                                      with the plugin\'s folder and --data-dir written into their commands',
     '  --watch start|stop                  turn the watch of the checkout that holds this folder on or off, and say',
     '                                      whether the monitor of this session took it',
@@ -209,18 +209,16 @@ function printHelp() {
 
 const DOCS = ['drafting', 'migration', 'page-settings', 'publish', 'settings'];
 /**
- * A file of the today skill that holds further steps, with the plugin's two folders written in. Claude Code fills
+ * A file of a skill that holds further steps, with the plugin's two folders written in. Claude Code fills
  * in ${CLAUDE_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_DATA} in SKILL.md only, and opening a file of the plugin asks for
  * permission, so the skill gets these files from here. Both folders are spelled as this command was given them,
  * with forward slashes as Claude Code writes them, so that a command copied from the text is one the skill's
  * allowed-tools rule covers.
  */
-function skillDoc(name, dataDir) {
-  if (!DOCS.includes(name)) fail(`--doc takes one of ${DOCS.join(', ')}, got "${clip(name, 40)}"`);
-  if (!dataDir) fail('--doc needs --data-dir');
+function skillText(skill, name, dataDir) {
   const slashes = (p) => p.split(path.sep).join('/');
   const root = slashes(path.dirname(path.dirname(path.resolve(process.argv[1]))));
-  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'today', name + '.md'), 'utf8');
+  const text = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', skill, name + '.md'), 'utf8');
   // Only double-quoted command arguments need Bash escaping. File tools use the literal path.
   return text.replace(/("?)\$\{CLAUDE_PLUGIN_(ROOT|DATA)\}/g, (_, quote, name) => {
     const folder = name === 'ROOT' ? root : slashes(dataDir);
@@ -234,7 +232,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   // Before anything looks at the data folder: this reads the plugin's own files only.
   if (args.doc !== undefined) {
-    process.stdout.write(skillDoc(args.doc, args.dataDir));
+    if (!DOCS.includes(args.doc)) fail(`--doc takes one of ${DOCS.join(', ')}, got "${clip(args.doc, 40)}"`);
+    if (!args.dataDir) fail('--doc needs --data-dir');
+    process.stdout.write(skillText('today', args.doc, args.dataDir));
     return;
   }
   tightenDataFolder(args.dataDir);
@@ -381,7 +381,7 @@ async function main() {
       return;
     }
     if (args.watchEvent !== undefined) {
-      process.stdout.write(JSON.stringify(watchEvent(args.dataDir, args.watchEvent), null, 2) + '\n');
+      process.stdout.write(JSON.stringify(watchEvent(args.dataDir, args.watchEvent, () => skillText('watch', 'review', args.dataDir)), null, 2) + '\n');
       return;
     }
     if (!['start', 'stop'].includes(args.watch)) fail('--watch takes start or stop.');

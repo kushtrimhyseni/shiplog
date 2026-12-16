@@ -284,6 +284,9 @@ function workIdIn(name, kind) {
   return name.startsWith(kind + '-') && name.endsWith(ext) ? name.slice(kind.length + 1, name.length - ext.length) : null;
 }
 
+/** Whether a file has the name of a run's working file. */
+export const isWorkFile = (name) => Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(name, kind) ?? ''));
+
 /**
  * The run id of a working file, which must be named `<kind>-<run><ext>`. Any other name is refused: the names
  * every run shared before, a name whose id was left empty or not filled in, and, with `run`, a file of another run.
@@ -338,7 +341,7 @@ export function sweepWorkFiles(dataDir) {
   const oldNames = isPluginDataFolder(dataDir);
   for (const d of items) {
     if (!d.isFile()) continue;                                    // a link or a folder is never a working file
-    const mine = (oldNames && WORK.old.some((re) => re.test(d.name))) || Object.keys(WORK.kinds).some((kind) => WORK.id.test(workIdIn(d.name, kind) ?? ''));
+    const mine = (oldNames && WORK.old.some((re) => re.test(d.name))) || isWorkFile(d.name);
     if (!mine) continue;
     const full = path.join(dataDir, d.name);
     try {

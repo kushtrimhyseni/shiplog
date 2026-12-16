@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import { LIMITS, OUTSIDE, cut, clip } from './shared.mjs';
 import { toDate } from './dates.mjs';
 import { redact } from './redact.mjs';
+import { isWorkFile } from './data-folder.mjs';
 
 /* ---------------------------------------------------------------- session files */
 
@@ -119,17 +120,24 @@ function watchNotification(o) {
 }
 
 // An alert that arrives while Claude is busy starts no turn: it is an attachment in the turn of the work, and no row
-// says where Claude's answer to it ends. So only what is plainly the watch is left out: its command, with the result,
-// and the part of a reply from a line that begins as the watch's instructions ask. The rest of that turn is work.
+// says where Claude's answer to it ends, and a post it leads to goes on in turns the user starts with an answer. So
+// only what is plainly the watch is left out: its command and those of a post, the working files of a run, each with
+// the result, and the part of a reply from a line that begins as the watch's instructions ask. The rest is work.
 const WATCH_CMD = /digest\.mjs"? .*--watch-event [0-9a-f]{12}\s*$/;
+// One command of the script and nothing else in the same call, as the skills write it. In double quotes a shell
+// still runs what stands in $( ) or backticks.
+const OWN_SCRIPT = /^\s*node "[^"\n]*\/scripts\/digest\.mjs"(?: --[a-z-]+(?: (?:"[^"\n$`]*"|(?!--)[^"\s;&|<>$`]+))?)+\s*$/;
 const WATCH_REPLY = /^[ \t*_]{0,8}shiplog watch:[\s\S]*/m;
-/** Whether a message is the watch's command, its result or a reply about it and nothing else. `calls` keeps the ids of the commands. */
+/** Whether a message is a step of the watch or of a post, its result or a reply about it and nothing else. `calls` keeps the ids of the steps. */
 function aboutWatch(content, calls) {
   if (!Array.isArray(content) || content.length !== 1 || !content[0]) return false;
   const [c] = content;
   if (c.type === 'tool_result') return calls.has(c.tool_use_id);
   if (c.type === 'text') return typeof c.text === 'string' && WATCH_REPLY.test(c.text) && !c.text.replace(WATCH_REPLY, '').trim();
-  if (c.type !== 'tool_use' || c.name !== 'Bash' || !WATCH_CMD.test(c.input?.command)) return false;
+  if (c.type !== 'tool_use') return false;
+  const own = c.name === 'Bash' ? WATCH_CMD.test(c.input?.command) || OWN_SCRIPT.test(c.input?.command)
+    : EDIT_TOOLS.has(c.name) && isWorkFile(String(c.input?.file_path ?? '').split(/[\\/]/).pop());
+  if (!own) return false;
   calls.add(c.id);
   return true;
 }

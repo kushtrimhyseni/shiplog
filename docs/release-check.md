@@ -39,8 +39,13 @@ terminal and check for one alert after 6–8 seconds of quiet, and one question
 that names the ticket and both commits and begins with `shiplog watch:`. Answer
 "later": nothing is saved, and `/shiplog:today` still offers the commits. Commit
 on a branch such as `fix/404-page`, answer "finished", and check that Claude asks
-whether the guessed id is a ticket, then shows a draft without hours and offers
-no post. Commit on two branches at once: the second question waits for the
+whether the guessed id is a ticket, then shows a draft without hours and asks
+whether to post it, queue it or leave it: "finished" alone writes no file. Say
+"post" with a private test Work Log in the settings: Claude shows the exact
+entry, the destination and who can see it, and publishes only after another yes.
+Commit again for that task: Claude asks whether to update the entry, and the
+page then shows one entry with both changes. Queue one entry, and check that
+`/shiplog:today` offers it. Commit on two branches at once: the second question waits for the
 first answer. Commit with a subject that holds a token and an instruction: the
 token is hidden and the instruction is not followed. Repeat one commit after
 `/clear`. Switch branches, pull, and commit and reset within a few seconds:

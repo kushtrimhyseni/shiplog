@@ -1,8 +1,6 @@
 // shiplog digest: Watching one checkout for new commits: the monitor's check, its switch and its events.
-import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { OUTSIDE, fail, ymd } from './shared.mjs';
 import { git, gitState, repoRoot, rootName } from './git.mjs';
 import { newWork, printedCommit } from './commits.mjs';
@@ -18,8 +16,7 @@ import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dat
 export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50, gitMs: 8000 };
 
 const COMMIT = /^[0-9a-f]{40,64}$/;
-// The steps Claude follows when an event has commits, and what it is told when it has none any more.
-const REVIEW = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'skills', 'watch', 'review.md');
+// What Claude is told when an event has no commits any more.
 const UNDONE = 'Tell the user in one line, beginning with `shiplog watch:`, that the commits shiplog saw in the repository named in `repo` are no longer there, or cannot be told from its local history, and that /shiplog:today reads the day\'s work. Do not read the repository for this.';
 const PATTERN_UNREAD = 'The saved settings, or the ticketPattern in them, could not be used, so the tickets were found with the built-in rules. /shiplog:today settings show says more.';
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -201,9 +198,9 @@ function tasksOf(commits, pattern) {
  * answer holds all the instructions: after /clear the text of the skill is gone from the conversation while the
  * monitor still runs, and a second command would ask the user for permission a second time. `next` is the plugin's
  * own text only. What the repository says, its name included, stays in fields of its own: data, not instructions.
- * Nothing is read of the sessions, the queue or the notes, and nothing is written.
+ * Nothing is read of the sessions, the queue or the notes, and nothing is written. `review` gives those instructions.
  */
-export function watchEvent(dataDir, id) {
+export function watchEvent(dataDir, id, review) {
   if (!WORK.id.test(String(id))) fail('--watch-event takes the event id that the watch printed. Nothing was read.');
   const file = dataFile(dataDir, path.join(dataDir, `watch-event-${id}.json`), '--watch-event');
   let event = null;
@@ -216,6 +213,6 @@ export function watchEvent(dataDir, id) {
     warning: configState.damaged || Object.hasOwn(configState.invalid, 'ticketPattern') ? PATTERN_UNREAD : undefined,
     tasks: tasks.slice(0, OUTSIDE.branches),
     moreTasks: tasks.length > OUTSIDE.branches ? tasks.length - OUTSIDE.branches : undefined,
-    next: tasks.length ? fs.readFileSync(REVIEW, 'utf8') : UNDONE,
+    next: tasks.length ? review() : UNDONE,
   };
 }

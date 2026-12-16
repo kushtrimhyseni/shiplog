@@ -13,7 +13,7 @@ Work Log artifact on claude.ai with a day-by-day log and charts. New pages start
 /shiplog:note [what you did]   note work that leaves no commit: a call, a review, a deploy
 /shiplog:standup [project]     a standup update since your last standup, ready to paste
 /shiplog:standup days mon wed fri   say once which days you have standups
-/shiplog:watch                 pilot: ask about the work soon after you commit here
+/shiplog:watch                 pilot: ask about the work soon after you commit here, and log it on a yes
 /shiplog:watch stop            end the watch
 ```
 
@@ -118,10 +118,18 @@ guessed from the branch name or the reason for the change, and shows a draft
 of the entry. Commits with one ticket are one task, also from two branches.
 Claude asks about one task at a time, and while it is busy it finishes your
 work first. "Later" saves nothing and hides nothing: `/shiplog:today` still
-offers the commits. The draft never holds hours you did not state.
+offers the commits, and your next commit for the task asks again. The draft
+never holds hours you did not state.
 
-This version saves and posts nothing: `/shiplog:today` is still the review and
-the post at the end of the day. A later commit for the same task asks again.
+Once you have seen the draft, you choose: post it now, queue it on this
+machine, or leave it to `/shiplog:today`. "Finished" alone posts nothing. A post
+takes the same steps as in `/shiplog:today`, with a final yes to the exact
+text, the destination and who can see it. If you tell Claude to post without
+asking again, it can skip that last question. When you commit again that day for a
+task that is already logged, Claude asks whether to update its entry: the page
+shows the new version in place of the earlier one. `/shiplog:today` can offer
+the same commits again. It finds an entry that is already on the page and posts
+nothing over it unless you say so.
 
 - It needs an interactive session (not `-p`) of a Claude Code version that
   runs plugin monitors, started in a folder of the checkout. It was tested on
@@ -131,7 +139,8 @@ the post at the end of the day. A later commit for the same task asks again.
   your permission mode or your permission rules allow that command, Claude
   Code asks you first, for every report: your approval of `/shiplog:watch`
   covers only the turn that started it. In auto mode the command ran without
-  a question.
+  a question. A post runs several more commands, writes working files and uses
+  the artifact tools, and each of these can ask too.
 - `/shiplog:watch stop` ends it, and so does closing the session. Starting it
   is not a yes to any draft or post.
 - The watch belongs to the checkout, not to one session, so a stop still
@@ -144,9 +153,12 @@ the post at the end of the day. A later commit for the same task asks again.
 - The report, the command Claude runs for it and what Claude says about it are
   left out of work summaries and session time. When a report arrives while
   Claude is busy, or the talk goes on after your answer, that depends on
-  Claude beginning its words with `shiplog watch:`, as it is told to. Still
-  counted: a sentence Claude writes before it runs that command, and your own
-  answers, as prompts of the session.
+  Claude beginning its words with `shiplog watch:`, as it is told to. The
+  commands and working files of a post are left out too, when Claude runs each
+  command on its own, as it is told to. Still counted: a sentence Claude writes
+  before it runs a command, the artifact tools in a post, and your own answers.
+  Answers that follow each other closely count as time, so a post you talk
+  through counts about as long as the talk took.
 
 ## What counts as finished
 
