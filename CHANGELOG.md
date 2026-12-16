@@ -6,6 +6,54 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.0
+
+New: `/shiplog:watch`, a pilot. And one fix for 1.5.0 to 1.5.3.
+
+- `/shiplog:watch` watches the checkout your session works in. A few seconds
+  after you commit there, from Claude, a terminal or an editor, Claude asks in
+  the session whether the task is finished, and drafts its Work Log entry if it
+  is. `/shiplog:watch stop` ends it, and so does closing the session.
+- Once you have seen the draft, you choose: post it now, queue it on this
+  machine, or leave it to `/shiplog:today`. A post takes the same steps as in
+  `/shiplog:today`, and Claude asks for a final yes to the exact text, the
+  destination and who can see it. If you tell Claude not to ask again, it can
+  skip that last question.
+- When you commit again that day for a task that is already logged, Claude
+  asks whether to update its entry. The page shows the new version. The earlier
+  line stays in the page's HTML until you let Claude rebuild the page, which
+  it offers.
+- After "still working on it", your next commit for the task asks again.
+- Only commits you made are reported, on any branch of the checkout: not a
+  branch switch, a pull, a merge, a rebase or a reset. Commits made before you
+  start the watch are ignored, and commits in quick succession are reported
+  once. The README names the cases that give no report.
+- The watch is the plugin's first background process: a monitor that Claude
+  Code runs outside its sandbox, with your permissions, until the session
+  ends. The plugin's manifest declares it under `experimental.monitors`. While
+  the watch is on, the monitor runs `git rev-parse` in that checkout every two
+  seconds, and reads the local git history when `HEAD` has changed. The line it
+  prints holds nothing of a commit. The other three commands start no process.
+  See "What the plugin runs" in the README, and PRIVACY.md for the files the
+  watch keeps.
+- It needs an interactive session (not `-p`) of a Claude Code version that
+  runs plugin monitors, started in a folder of the checkout. It was tested on
+  Claude Code 2.1.347 and 2.1.348. When the monitor does not answer, the
+  command says that the watch is not on.
+- Unless your permission mode or your permission rules allow it, Claude Code
+  asks you before the command of each report, and again for the commands, files
+  and artifact tools of a post.
+- The watch belongs to the checkout, not to one session. A stop reaches it
+  after `/clear`, and stops it in every window on that checkout. If two windows
+  watch one checkout, the first to report a change gets the alert.
+- The reports, the commands and what Claude says about them are left out of
+  work summaries and session time. Your own answers, and the artifact tools of a
+  post, are still counted.
+- Fixed: a command that read a file of the data folder, such as the queue
+  (`pending.jsonl`), at the moment another shiplog command replaced that
+  file could stop with `pending.jsonl could not be read (expected a
+  user-owned plain file with one name)`. It reads the file again now.
+
 ## 1.5.3
 
 Fixed, from a real page upgrade on 1.5.2.
