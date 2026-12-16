@@ -6,6 +6,12 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.2
+
+- Changed: after `/shiplog:watch stop`, Claude also says that Claude Code goes
+  on listing the idle monitor as running until the session is closed, and that
+  this does not mean the watch is on.
+
 ## 1.6.1
 
 - Fixed: creating your first Work Log could fail with `only files this session
