@@ -50,8 +50,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 If the command fails, show its message and stop. Otherwise say that the watch
 of `checkout` is off, in every window that watched it. When `monitor` is
 true, the running monitor took the stop: it reads nothing of the checkout
-until the watch is started again. When it is false, the monitor did not
-confirm the stop.
+until the watch is started again. Say too that Claude Code goes on listing
+that monitor as running until this session is closed, and that this does not
+mean the watch is on. When `monitor` is false, the monitor did not confirm
+the stop.
 
 ## When the watch reports
 
