@@ -49,9 +49,25 @@ Read `config.artifact`. If settings are damaged, or a warning says the saved
 `artifact` is not valid, never create a replacement: ask for the address.
 When there is no address, offer to use an existing Work Log or create a
 private one. Get explicit permission to create a blank private "Work Log"
-from `${CLAUDE_PLUGIN_ROOT}/templates/work-log.html` unchanged. Confirm its
-address before saving. Follow `--doc settings` for address
-changes. Never create a second artifact when an address is already saved.
+from the bundled template unchanged. Never create a second artifact when an
+address is already saved.
+
+To create it, write `{"action":"create","path":"<absolute session scratchpad directory>"}`
+as JSON with your file-writing tool to `${CLAUDE_PLUGIN_DATA}/transfer-<run>.json`, and run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --transfer "${CLAUDE_PLUGIN_DATA}/transfer-<run>.json"
+```
+
+It copies the template to `index.html` in a new folder there and prints that
+folder as `directory`. Publish that file with the artifact tool
+`publish_files`, as `index.html`, with the title "Work Log" and no `slug`.
+The tool refuses files in the plugin's own folder, so never publish from
+there, and never type the page out into another tool. Delete that folder and
+the transfer request once the tool has answered, also when it fails. If the
+page was not created, tell the user what the tool said and queue the approved
+entries as described below. Otherwise confirm its address before saving.
+Follow `--doc settings` for address changes.
 
 Resolve the exact saved URL with `get_artifact`. Check the artifact id,
 owner, current audience (private, shared, public or unknown), and edit access.

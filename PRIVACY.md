@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 16 December 2026 (version 1.6.0)
+Last updated: 16 December 2026 (version 1.6.1)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
@@ -176,7 +176,8 @@ agreement with Anthropic, not by this policy.
   the published page is read back. To publish the rebuilt page, Claude copies
   it for that moment into a new folder there, since the artifact tool usually sends
   no file from the plugin's data folder, and deletes that folder once the tool
-  has answered. The transfer helper checks the temporary file or directory specified in
+  has answered. A new Work Log is created in the same way, from a copy of the
+  empty page template. The transfer helper checks the temporary file or directory specified in
   a JSON request. The cleanup sweep covers only the plugin data folder. A run
   that stops between a copy and its deletion can leave a copy of the whole
   page there.

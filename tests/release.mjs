@@ -222,6 +222,26 @@ test('private temporary page transfer requires a valid source and a new folder t
   assert.match(again.stderr,/shiplog-publish-123456abcdef.*Delete that folder/);
   assert.doesNotMatch(again.stderr,/EEXIST/);
 });
+test('the bundled template is copied unchanged to a new folder to create the first Work Log from', () => {
+  const { put, json, cli } = fixture();
+  const scratch = fs.mkdtempSync(path.join(root, 'scratch-'));
+  const file = put('transfer-'+run+'.json', { action:'create', path:scratch });
+  const { ok, directory } = json('--transfer',file);
+  assert.equal(ok,true);
+  assert.equal(path.basename(directory),'shiplog-publish-'+run);
+  assert.deepEqual(fs.readdirSync(directory),['index.html']);
+  assert.equal(fs.readFileSync(path.join(directory,'index.html'),'utf8'),template);
+  const again = cli('--transfer',file);
+  assert.equal(again.status,2);
+  assert.match(again.stderr,/Delete that folder/);
+});
+test('the first Work Log is never published from the plugin folder, which the artifact tool refuses', () => {
+  const steps = fs.readFileSync(new URL('../skills/today/publish.md',import.meta.url),'utf8').replace(/\s+/g,' ');
+  assert.doesNotMatch(steps,/templates\/work-log\.html/);
+  assert.match(steps,/"action":"create"/);
+  assert.match(steps,/--transfer "\$\{CLAUDE_PLUGIN_DATA\}\/transfer-<run>\.json"/);
+  assert.match(steps,/Delete that folder and the transfer request once the tool has answered, also when it fails/);
+});
 test('unverified Git evidence stays unknown, including a failed upstream query', {skip:process.platform==='win32'}, () => {
   const { put, dir } = fixture();
   const fake = put('git', '#!/bin/sh\ncase "$*" in\n  *--show-toplevel*) echo "' + dir + '";;\n  *for-each-ref*) exit 128;;\n  *--get-regexp*) exit 1;;\n  *) exit 0;;\nesac\n');
