@@ -19,14 +19,16 @@ function scratchPath(file) {
   return resolved;
 }
 
-export function transfer(dir, request) {
+export function transfer(dir, request, templateFile) {
   const file = dataFile(dir, request, '--transfer');
   const run = workFileId(file, 'transfer', '--transfer');
   let task;
   try { task = JSON.parse(readChecked(file)); } catch { throw new Error('Invalid transfer request'); }
   const scratch = scratchPath(task?.path);
-  if (task.action === 'publish') {
-    const page = readChecked(dataFile(dir, path.join(dir, `page-new-${run}.html`), '--transfer'));
+  // The artifact tool sends no file from the plugin's own folder or its data folder, so what it publishes is copied out.
+  if (task.action === 'publish' || task.action === 'create') {
+    const page = task.action === 'create' ? fs.readFileSync(templateFile, 'utf8')
+      : readChecked(dataFile(dir, path.join(dir, `page-new-${run}.html`), '--transfer'));
     const dest = path.join(scratch, 'shiplog-publish-' + run);
     // Never reused: the folder sits where other programs can write, and only one made here is known to hold this page alone.
     try { fs.mkdirSync(dest, { mode: 0o700 }); } catch (e) {

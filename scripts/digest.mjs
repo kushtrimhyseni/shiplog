@@ -155,7 +155,7 @@ function printHelp() {
     '  --snapshot RUN                     page a standup or --format-pending from one frozen copy',
     '  --next-page RUN:OFFSET             continue the snapshot with its next cursor',
     '  --check-post FILE                  compare observed-RUN.json to review-RUN.json and the saved URL',
-    '  --transfer FILE                    copy an artifact using transfer-RUN.json',
+    '  --transfer FILE                    copy an artifact or the bundled template using transfer-RUN.json',
     '  --open-work                        check current branch status for a standup',
     '  --settings                         show the current settings',
     '  --settings-file FILE               apply a JSON object from settings-RUN.json in one transaction',
@@ -244,12 +244,12 @@ async function main() {
     process.stdout.write(JSON.stringify(checkPost(args.dataDir, args.checkPost)) + '\n');
     return;
   }
+  const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
   if (args.transfer !== undefined || args.nextPage !== undefined) {
-    const result = args.transfer !== undefined ? transfer(args.dataDir, args.transfer) : continuation(args.dataDir, args.nextPage);
+    const result = args.transfer !== undefined ? transfer(args.dataDir, args.transfer, templateFile) : continuation(args.dataDir, args.nextPage);
     process.stdout.write(JSON.stringify(result) + '\n');
     return;
   }
-  const templateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'work-log.html');
   if (args.templateVersion) {
     const m = TEMPLATE_VERSION.exec(fs.readFileSync(templateFile, 'utf8'));
     process.stdout.write((m ? m[1] : '0') + '\n');

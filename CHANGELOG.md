@@ -6,6 +6,15 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.1
+
+- Fixed: creating your first Work Log could fail with `only files this session
+  is allowed to read can be attached`. The artifact tool refuses files in the
+  plugin's own folder, where the page template is. The template is now copied
+  to a new folder in Claude's scratchpad and published from there, as page
+  updates already were. This applies to `/shiplog:today` and `/shiplog:watch`.
+  Entries approved before the failure could be queued and were not lost.
+
 ## 1.6.0
 
 New: `/shiplog:watch`, a pilot. And one fix for 1.5.0 to 1.5.3.
