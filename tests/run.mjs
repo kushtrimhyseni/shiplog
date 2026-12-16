@@ -3358,7 +3358,8 @@ try {
         assert.doesNotMatch(plain().next, /\$\{CLAUDE_/);
         const commands = raw.split('\n').map((l) => l.trim()).filter((l) => l.includes('digest.mjs'));
         assert.deepEqual(commands, ['--run-id', '--settings', '--doc publish', '--format-pending', '--queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"'].map((c) => 'node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" ' + c));
-        assert.ok(raw.indexOf('digest.mjs') > raw.indexOf('\n## Post\n') && raw.indexOf('\n## Post\n') > raw.indexOf('\n## Draft\n'));
+        const [draft, post, command] = [/^## Draft$/m, /^## Post$/m, /digest\.mjs/].map((re) => raw.search(re));
+        assert.ok(draft >= 0 && draft < post && post < command);
         assert.match(text, /Until the user chooses what to do with the draft, run no other command/);
       });
       ok('the review says what is data, what is an answer, and that finished is not a yes to a post', () => {
