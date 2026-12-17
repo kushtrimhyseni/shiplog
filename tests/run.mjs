@@ -3134,6 +3134,40 @@ try {
     ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
     ok('a warning about a folder of the project\'s own is kept', () => assert.ok(f.warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own')), JSON.stringify(f.warnings)));
     ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
+    // A run of /shiplog:today covers every project. The user's first answer ends the plugin's own turn, so that answer
+    // and what Claude says next are kept under the folder the session is in, and both can name another client.
+    {
+      const coded = makeRepo('pf-wren-coded'); sh(coded, 'remote', 'add', 'origin', 'https://github.com/acme/Wren.git');
+      const B = 'feature/WREN-8-export';
+      sh(coded, 'checkout', '-q', '-b', B); commit(coded, 'WREN-8 tidy the export');
+      const ran = (h) => user(at(h, 0), wren, 'main', '<command-message>shiplog:today</command-message>\n<command-name>/shiplog:today</command-name>\n<command-args></command-args>');
+      const ANSWER = 'ANSWER-MARK yes, post the Osprey merger too', REPLY = 'REPLY-MARK Published the Osprey merger page together with the export.';
+      const QUESTION = 'QUESTION-MARK Was the Osprey merger page approved by their lawyers?', MORE = 'MORE-MARK yes, the Osprey lawyers approved it';
+      const cases = {
+        'an answer and a reply': [ran(9), user(at(9, 1), wren, 'main', ANSWER), say(at(9, 2), wren, 'main', REPLY)],
+        'a question and an answer before the reply': [ran(9), user(at(9, 1), wren, 'main', ANSWER), say(at(9, 2), wren, 'main', QUESTION), user(at(9, 3), wren, 'main', MORE), say(at(9, 4), wren, 'main', REPLY)],
+        'a coding turn after the reply': [ran(9), user(at(9, 1), wren, 'main', ANSWER), say(at(9, 2), wren, 'main', REPLY), user(at(9, 5), coded, B, 'CODING-MARK tidy the export'), say(at(9, 6), coded, B, 'DONE-MARK The export is tidied and committed on its branch.')]
+      };
+      Object.entries(cases).forEach(([what, lines], i) => {
+        const talk = sessions('project-talk-' + i, { '-wren/s.jsonl': lines });
+        const args = ['--root', talk, '--open-work', '--data-dir', pdata];
+        const everything = JSON.parse(node(args)), out = node([...args, '--repos-file', reposFile]), one = JSON.parse(out);
+        ok(`${what}: the digest of all projects still prints the prompts and closing notes`, () => {
+          const g = group(everything, 'Wren', 'main');
+          assert.ok(g.prompts.includes(ANSWER), JSON.stringify(g.prompts)); assert.ok(g.closingNotes.includes(REPLY), JSON.stringify(g.closingNotes));
+        });
+        ok(`${what}: the digest for one project holds no text of the session`, () => {
+          assert.ok(!/-MARK|osprey/i.test(out), out.match(/.{0,60}(?:-MARK|osprey).{0,60}/i)?.[0]);
+          assert.ok(one.groups.length);
+          for (const g of one.groups) { assert.deepEqual(g.prompts, []); assert.deepEqual(g.closingNotes, []); }
+        });
+        if (i === 2) ok('the project\'s own branch, commits and open work are still there', () => {
+          const g = group(one, 'Wren', B);
+          assert.equal(g.ticket, 'WREN-8'); assert.equal(g.evidence, 'committed'); assert.equal(g.openWork, true);
+          assert.deepEqual(g.git.commits.map((c) => c.subject), ['WREN-8 tidy the export']);
+        });
+      });
+    }
     const ln = JSON.parse(node(['--data-dir', pdata, '--list-notes', '--repos-file', reposFile]));
     ok('listing notes with the file gives only the project\'s notes', () => { assert.deepEqual(ln.notes.map((n) => n.repo), ['Wren']); assert.ok(!/osprey/i.test(JSON.stringify(ln))); });
     const refused = (args) => { try { node(args); return null; } catch (e) { return { out: String(e.stdout || ''), err: String(e.stderr || e.message) }; } };
@@ -3156,6 +3190,12 @@ try {
       assert.match(step2, /--date <day> --open-work/); assert.match(step2, /seven local calendar days/); assert.match(step2, /--list-notes/);
       assert.ok(!/keep only groups and items whose `repo`/.test(standupSkill)); assert.ok(!/keep only notes whose `repo`/.test(standupSkill));
       assert.match(standupSkill, /delete `standup-repos-<run>\.json` from `\$\{CLAUDE_PLUGIN_DATA\}`/);
+    });
+    ok('the standup skill says that one project comes without session text, and never to guess what the work was about', () => {
+      const flat = standupSkill.replace(/\s+/g, ' ');
+      assert.match(flat, /`prompts` and `closingNotes` are always empty for one project/);
+      assert.match(flat, /name the branch in a question to the user[^.]*never in the text to paste/);
+      assert.match(flat, /Never guess what the work was about/);
     });
   }
 

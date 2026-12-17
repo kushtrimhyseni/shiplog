@@ -86,6 +86,8 @@ A matching entry appears once. A changed version is marked as a queued correctio
 Without a schedule or prior publication the latest prior queued day is used.
 
 With a project name, the script filters sessions, commits and notes locally.
+It leaves out your prompts and Claude's closing notes, which can be about another project,
+so open work is named by its ticket, branch and commits.
 The settings document still enters the conversation. A manual copy of the
 data block includes all projects and requires your consent. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
