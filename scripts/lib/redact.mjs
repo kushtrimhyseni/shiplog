@@ -61,8 +61,8 @@ const VALUE = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/;
 // take the rest of the text with it, and a labelled secret in there would stay.
 const OPEN_VALUE = /("(?![),.;:!?\]}>]*(?:\s|$))(?:[^"\\]|\\[\s\S])+\\?$|'(?![),.;:!?\]}>]*(?:\s|$))(?:[^'\\]|\\[\s\S])+\\?$)/;
 // A flag's value, as a shell reads it: a backslash escapes a quote between double quotes only. A closing quote
-// right after the flag, as in "add '--token=' to the list", is no value.
-const FLAG_VALUE = /("(?:[^"\\]|\\[\s\S])*"|'[^']*'|"(?![),.;:!?\]}>]*(?:\s|$))(?:[^"\\]|\\[\s\S])+\\?$|'(?![),.;:!?\]}>]*(?:\s|$))[^']+$|(?!["'`)]+(?:\s|$))\S+)/;
+// right after the flag, as in "add '--token=' to the list", is no value, and neither is the sign in "--token = x".
+const FLAG_VALUE = /("(?:[^"\\]|\\[\s\S])*"|'[^']*'|"(?![),.;:!?\]}>]*(?:\s|$))(?:[^"\\]|\\[\s\S])+\\?$|'(?![),.;:!?\]}>]*(?:\s|$))[^']+$|(?!["'`):=]+(?:\s|$))\S+)/;
 const hideValue = (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]');
 
 const SECRET_RULES = [
@@ -88,16 +88,17 @@ const SECRET_RULES = [
   // With a scheme word the next word is the credential. Without one, only a value that looks like a token is
   // hidden, so "the Authorization: header is missing" and "bearer authentication" stay readable. Name and value can
   // be in quotes, as in JSON, and those can be escaped. A scheme word alone in its quotes ('Bearer ' + token) stays.
-  [/\b(authorization\\?["']?\s*[:=]\s*\\?["'`]?)(?!(?:bearer|basic|token)\s*\\?["'`])((?:bearer|basic|token)\s+)?([^\s"'`,;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
+  [/\b(authorization\\?["']?\s*[:=]\s*\\?["'`]?)(?!(?:bearer|basic|token)(?:\s*\\?["']|`))((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
   [/\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, (m, head, value) => (looksLikeToken(value) ? head + '[redacted]' : m)],
   // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass. A flag can stand at the
-  // start of the text, or right after a quote, a backtick or a bracket.
-  [joined('gi', /((?:^|[\s"'`(])--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))/, FLAG_VALUE), '$1[redacted]'],
+  // start of the text, or right after a quote, a backtick or a bracket. A flag given without its value does not take
+  // the next such flag for one: that flag's own value would stay.
+  [joined('gi', /((?:^|[\s"'`(])--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)(?:=|\s+))(?!--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret|u|user)(?:=|\s))/, FLAG_VALUE), '$1[redacted]'],
   [/(\bmysql(?:dump|admin|import)?\b[^|;&\n]{0,200}?\s-p)(\S+)/g, '$1[redacted]'],
   [joined('g', /(\b(?:docker\s+login|sshpass)\b[^|;&\n]{0,200}?\s-p\s*)/, FLAG_VALUE), '$1[redacted]'],
   // -u user:password, but not -u 1000:1000, which is a user and group id
   [/((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?:"[^"\s:]*:(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'[^'\s:]*:[^']*(?:'|$))/g, '$1[redacted]'],
-  [joined('g', /((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?!\d+:\d+(?:\s|$))[^\s:"']+:/, FLAG_VALUE), '$1[redacted]'],
+  [joined('g', /((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?!\d+:\d+(?:\s|$))[^\s:"']+:/, FLAG_VALUE, /\S*/), '$1[redacted]'],
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   [joined('gi', SECRET_KEY, VALUE), hideValue],
   [joined('gi', SECRET_KEY, OPEN_VALUE), hideValue],

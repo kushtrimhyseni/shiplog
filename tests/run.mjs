@@ -2569,6 +2569,8 @@ try {
   hides('{"Authorization":"Basic ZGVtbzp0ZXN0"}', 'ZGVtbzp0ZXN0');
   hides('{\\"Authorization\\":\\"Basic ZGVtbzp0ZXN0\\"}', 'ZGVtbzp0ZXN0');
   hides("headers: { 'Authorization': `Bearer demo44` }", 'demo44');
+  hides('Authorization: demo44`Quokka', 'Quokka');
+  hides('send Authorization: Basic `demo44` with it', 'demo44');
   ok('the credential is hidden and not the scheme word, also when it reads like one', () => assert.equal(redact('{"Authorization":"Bearer token"}'), '{"Authorization":"Bearer [redacted]"}'));
   // A flag at the start of the text, or right after a quote, a backtick or a bracket.
   hides('--password sample123', 'sample123');
@@ -2587,6 +2589,11 @@ try {
   hides("curl --user='kim:demo Pass44x", 'Pass44x');
   hides('curl -u kim:"demo Pass44x" https://api.example', 'Pass44x');
   hides("curl --user=kim:'demo Pass44x", 'Pass44x');
+  hides('curl -u kim:"demo"Pass44x https://api.example', 'Pass44x');
+  // A flag with no value does not take the next flag for one, and leave that flag's secret.
+  hides('--token --password sample123', 'sample123');
+  hides('--token --user kim:Coffee44', 'Coffee44');
+  hides('--token = sample123', 'sample123');
   // Two numbers are a user and group id only when nothing is quoted.
   hides('curl -u "1234:5678" https://api.example', '5678');
   hides('credentials: "demo Pass44x', 'Pass44x');
