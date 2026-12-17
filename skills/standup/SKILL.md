@@ -195,7 +195,11 @@ The answer has:
 When a project was requested, add
 `--repos-file "${CLAUDE_PLUGIN_DATA}/standup-repos-<run>.json"` to every command in
 this step. The script then prints only that project's sessions, commits, notes
-and warnings, so nothing of another project is read here.
+and warnings. `prompts` and `closingNotes` are always empty for one project:
+what was said in a session can be about another one. Name open work by its
+ticket, branch and commits. When a group has `no-commits`, name the branch in a
+question to the user, and never in the text to paste. Never guess what the work
+was about, and never read the session files to find out.
 
 Start yesterday and look back at most seven local calendar days, newest
 first. Use only a computed YYYY-MM-DD and stop at the first day with

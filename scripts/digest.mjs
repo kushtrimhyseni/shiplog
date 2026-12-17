@@ -175,7 +175,8 @@ function printHelp() {
     '  --add-note FILE                     save the text in FILE, which must be note-draft-RUN.txt in the data folder, as a note for today',
     '  --list-notes                        print the notes of the day given with --date (default today)',
     '  --repos-file FILE                   with a digest or --list-notes: only the sessions, commits, notes and warnings of',
-    '                                      these repositories. FILE is the standup-repos-RUN.json that --standup wrote',
+    '                                      these repositories, without the prompts and closing notes of the sessions.',
+    '                                      FILE is the standup-repos-RUN.json that --standup wrote',
     '  --clear-notes DAY --ids A,B         remove the notes of DAY (today, yesterday or YYYY-MM-DD) with these ids',
     '  --standup PAGE [--project NAME | --project-file NAME.txt] [--since DAY] [--aliases SETTINGS]',
     '                                      print the entries a saved Work Log page holds since the last standup: from DAY, or from the',
@@ -580,7 +581,9 @@ async function main() {
   // folder is kept only when it carries one of the project's repositories; any other is counted, not shown.
   let shown = built, shownNotes = notes, aboutFolders = perItem;
   if (keep) {
-    shown = built.filter((g) => keep(g.repo));
+    // What was said in a session can name any client: a run of /shiplog:today covers every project, and what follows the
+    // user's first answer is kept under the folder the session is in. So no prompt and no closing note is printed.
+    shown = built.filter((g) => keep(g.repo)).map((g) => ({ ...g, prompts: [], closingNotes: [] }));
     shownNotes = notes.filter((n) => keep(n.repo));
     aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo));
     const left = perItem.length - aboutFolders.length;
