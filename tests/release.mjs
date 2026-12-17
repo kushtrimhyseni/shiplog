@@ -71,7 +71,7 @@ test('a project filter survives a rename and fails closed on a merge', () => {
   app.applySettings({ aliases: { api: 'Service', web: 'Service' } });
   assert.equal(app.copyBody(), '');
 });
-test('standup uses one range and reconciles queued corrections', () => {
+test('standup uses one range and reconciles the queue with the page', () => {
   const queued = [cleanEntry(row), { ...row, date: '2026-12-13' }];
   // An entry queued as the page already has it is not reported twice. One queued for a later day moves the range to that day.
   assert.equal(standupFrom(page(row), '2026-12-14', null, { queued: queued.slice(0, 1) }).pending, undefined);
@@ -80,9 +80,49 @@ test('standup uses one range and reconciles queued corrections', () => {
   const empty = standupFrom(page(), '2026-12-14', null, { queued });
   assert.equal(empty.from, '2026-12-13');
   assert.equal(empty.pending.length, 1);
-  const correction = standupFrom(page(row), '2026-12-14', null, { queued: [{ ...row, fix: 'amended' }] });
-  assert.equal(correction.pending[0].correction, true);
-  assert.equal(correction.entries.length, 0);
+  const changed = standupFrom(page(row), '2026-12-14', null, { queued: [{ ...row, fix: 'amended' }] });
+  assert.deepEqual(changed.entries.map(e => e.title), [row.title]);
+  assert.deepEqual(changed.pending, [{ date: row.date, ticket: '', project: 'api', conflict: true }]);
+});
+// Which of the two is newer cannot be told: the queued one can be the text the published one was posted to replace.
+test('a standup shows the published entry, and of another queued version only that there is one', () => {
+  const published = { ...row, ticket: '#3', title: 'OK', fix: 'OK' };
+  const queued = { ...published, title: 'WITHDRAWN title', problem: 'WITHDRAWN', fix: 'WITHDRAWN', why: 'WITHDRAWN', type: 'bug' };
+  const conflict = { date: row.date, ticket: '#3', project: 'api', conflict: true };
+  for (const args of [[], ['--project', 'api'], ['--snapshot', run], ['--project', 'api', '--snapshot', run]]) {
+    const { put, json } = fixture();
+    json('--queue-entries', put('approved-' + run + '.json', [queued]));
+    const answer = json('--standup', put('standup-page-' + run + '.html', page(published)), '--date', '2026-12-14', ...args);
+    assert.deepEqual(answer.entries.map(e => [e.title, e.fix]), [['OK', 'OK']], args.join(' '));
+    assert.deepEqual(answer.pending, [conflict]);
+    assert.doesNotMatch(JSON.stringify(answer), /WITHDRAWN/);
+    if (args.includes('--snapshot')) assert.deepEqual([answer.entryCount, answer.pendingCount], [1, 1]);
+  }
+});
+test('a queued entry that is not on the page, or is the same there, is given as before', () => {
+  const posted = cleanEntry({ ...row, ticket: '#3', fix: 'posted' }), waiting = cleanEntry({ ...row, ticket: '#4', fix: 'waiting' });
+  const s = standupFrom(page(posted), '2026-12-14', null, { queued: [posted, waiting] });
+  assert.deepEqual(s.entries.map(e => e.fix), ['posted']);
+  assert.deepEqual(s.pending, [{ date: row.date, ticket: '#4', project: 'api', title: row.title, type: 'review', fix: 'waiting' }]);
+});
+test('a queued version filed under another project counts for the project the page shows', () => {
+  // A ticket such as AB-7 is the same work in every repository, so the two versions can name different projects.
+  const published = { ...row, ticket: 'AB-7', title: 'OK' }, other = { ...row, ticket: 'AB-8', repo: 'web', date: '2026-12-10' };
+  const queued = [cleanEntry({ ...published, repo: 'web', title: 'WITHDRAWN' })];
+  const ask = (project) => standupFrom(page(published, other), '2026-12-14', project, { queued });
+  const conflict = [{ date: row.date, ticket: 'AB-7', project: 'api', conflict: true }];
+  for (const s of [ask(null), ask('api')]) {
+    assert.deepEqual([s.entries.map(e => e.title), s.pending], [['OK'], conflict]);
+  }
+  const web = ask('web');
+  assert.deepEqual([web.from, web.entries.map(e => e.ticket), web.pending], ['2026-12-10', ['AB-8'], undefined]);
+});
+test('the standup skill uses the published entry and never reads the text of another queued version', () => {
+  const flat = wholeSkill('standup').replace(/\s+/g, ' ');
+  assert.match(flat, /`conflict: true`[^.]*`date`, `ticket` and `project`/);
+  assert.match(flat, /say in one line, outside the text to paste, that another version is queued and that `\/shiplog:today` settles it/);
+  assert.match(flat, /Never open the queue for its text/);
+  assert.doesNotMatch(flat, /`correction`|queued correction/);
 });
 test('standup and queue pages are bounded immutable snapshots', () => {
   const { put, json } = fixture();

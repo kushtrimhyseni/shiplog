@@ -82,7 +82,9 @@ Writes a standup update you can paste into chat:
 
 Bare `days` shows the schedule. Use `days off` to clear it and `--project Days Off`
 to select that project. The queue uses the same dates as published work.
-A matching entry appears once. A changed version is marked as a queued correction.
+A matching entry appears once. When a different version of a published entry is queued,
+the update uses the published one and Claude tells you that another is queued. A correction
+you queued is in the standup once it is posted.
 Without a schedule or prior publication the latest prior queued day is used.
 
 With a project name, the script filters sessions, commits and notes locally.

@@ -69,8 +69,10 @@ function standupLine(e, aliases) {
  *
  * `queued` holds the entries approved for the page but still queued on this machine. Those for the same range
  * and project are given as `pending`. They are chosen here, from the whole queue, so that one project's
- * standup never holds another's work. `aliases` are the page's project names: a project is asked for, and
- * shown, by the name the page shows it under.
+ * standup never holds another's work. When the page holds another version of a queued entry, the published one is
+ * reported: which of the two is newer cannot be told, and the queued one can be the text that was withdrawn. The
+ * queued one is then a `conflict`, named by what the page shows and without its text. `aliases` are the page's
+ * project names: a project is asked for, and shown, by the name the page shows it under.
  *
  * The page tells Acme from ACME, and "Juniper  Web" from "Juniper Web". So the name asked for is taken as it was
  * typed, its spaces too, when the page shows that name. A name that differs from the page's only in capitals or
@@ -115,7 +117,9 @@ export function standupFrom(html, today, project, { since = null, days = null, a
   const mine = (e) => want === null || projectOf(e, aliases) === want;
   const before = [...byKey.values()].filter((e) => e.date < today && mine(e));
   const lastDay = before.reduce((latest, e) => (latest === null || e.date > latest ? e.date : latest), null);
-  const waiting = queued.filter(e => e.date < today && mine(e));
+  // Work that is on the page belongs to the project the page shows it under, whatever its queued version says.
+  const publishedOf = (e) => byKey.get(entryKey(e));
+  const waiting = queued.filter(e => e.date < today && mine(publishedOf(e) ?? e));
   const fallback = waiting.reduce((latest, e) => e.date > latest ? e.date : latest, '') || null;
   // Work approved after the page's last day is still to be reported: the range starts at the later of the two.
   const queuedLater = fallback !== null && (lastDay === null || fallback > lastDay);
@@ -129,16 +133,16 @@ export function standupFrom(html, today, project, { since = null, days = null, a
       basis = 'standup-days';
     }
   }
-  const pending = [], corrections = new Set();
+  const pending = [];
   for (const e of waiting.sort(byDate)) {
     if (!from || e.date < from || e.date > to) continue;
-    const key = entryKey(e), published = byKey.get(key);
-    if (published && JSON.stringify(published) === JSON.stringify(e)) continue;
-    const line = standupLine(e, aliases);
-    if (published) { line.correction = true; corrections.add(key); }
-    pending.push(line);
+    const published = publishedOf(e);
+    if (!published) pending.push(standupLine(e, aliases));
+    else if (JSON.stringify(published) !== JSON.stringify(e)) {
+      pending.push({ date: published.date, ticket: published.ticket, project: tidy(projectOf(published, aliases)), conflict: true });
+    }
   }
-  const day = before.filter(e => from && e.date >= from && e.date <= to && !corrections.has(entryKey(e)))
+  const day = before.filter(e => from && e.date >= from && e.date <= to)
     .sort(byDate).map(e => standupLine(e, aliases));
   const out = { today, from, to, basis, lastDay, project: want === null ? null : tidy(want), entries: day };
   if (want !== null) {
