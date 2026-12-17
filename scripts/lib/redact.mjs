@@ -51,19 +51,32 @@ function isSecretKey(key) {
 
 // A rule put together from parts, so that each key below is written once.
 const joined = (flags, ...parts) => new RegExp(parts.map((part) => part.source).join(''), flags);
-const SECRET_KEY = /((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}["']?\s*[:=]\s*)/;
-const CREDENTIALS_KEY = /(credentials?["']?\s*[:=]\s*)/;
-const CAPITALS_KEY = /(\b[A-Z][A-Z0-9_]{0,40}_KEY["']?\s*[:=]\s*)/;
+const SECRET_KEY = /((?:^|[^A-Za-z0-9_.-])[A-Za-z0-9_.-]{0,40}?(?:password|passwd|pass|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]{0,40}(?:\\*["'])?\s*[:=]\s*)/;
+const CREDENTIALS_KEY = /(credentials?(?:\\*["'])?\s*[:=]\s*)/;
+const CAPITALS_KEY = /(\b[A-Z][A-Z0-9_]{0,40}_KEY(?:\\*["'])?\s*[:=]\s*)/;
 const VALUE = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']+)/;
 // A quote that never closes, also when the input was cut before it did: the value runs to the end of the text.
 // In 'the "Password:" label' the quote closes a name and opens no value: a space, or punctuation and a space, follows it.
 // These are rules of their own, after the ones for VALUE: a key that names no secret ("tokens") would otherwise
 // take the rest of the text with it, and a labelled secret in there would stay.
 const OPEN_VALUE = /("(?![),.;:!?\]}>]*(?:\s|$))(?:[^"\\]|\\[\s\S])+\\?$|'(?![),.;:!?\]}>]*(?:\s|$))(?:[^'\\]|\\[\s\S])+\\?$)/;
+// The same two for a value in escaped quotes, as in JSON inside a JSON text: {\"password\":\"x\"}. It ends at the
+// quote with as many backslashes as the one that opened it: one with more is part of the value.
+const ESCAPED_VALUE = /((\\+["'])(?![),.;:!?\]}>]*(?:\s|$))(?:(?!(?<!\\)\3)[\s\S])*(?<!\\)\3)/;
+const OPEN_ESCAPED_VALUE = /((\\+["'])(?![),.;:!?\]}>]*(?:\s|$))(?:(?!(?<!\\)\3)[\s\S])+$)/;
 // A flag's value, as a shell reads it: a backslash escapes a quote between double quotes only. A closing quote
 // right after the flag, as in "add '--token=' to the list", is no value, and neither is the sign in "--token = x".
 const FLAG_VALUE = /("(?:[^"\\]|\\[\s\S])*"|'[^']*'|"(?![),.;:!?\]}>]*(?:\s|$))(?:[^"\\]|\\[\s\S])+\\?$|'(?![),.;:!?\]}>]*(?:\s|$))[^']+$|(?!["'`):=]+(?:\s|$))\S+)/;
 const hideValue = (m, key, value) => (isTrivialValue(value) || !isSecretKey(key) ? m : key + '[redacted]');
+
+// All the ways a value can follow one of the keys above.
+const keyRules = (flags, key, hide) => [
+  ...[ESCAPED_VALUE, OPEN_ESCAPED_VALUE].map((value) => [joined(flags, key, value), (m, head, v) => hide(m, head, v.replace(/\\+(?=["'])/g, ''))]),
+  ...[VALUE, OPEN_VALUE].map((value) => [joined(flags, key, value), hide])
+];
+// A flag and its value as two strings of a list. Words without a digit are the help text of an option:
+// .option('--token', 'API token'). A passphrase is words, so there they are hidden.
+const hideListed = (m, head, value) => (/\s/.test(value) && !/\d/.test(value) && !/passphrase/i.test(head) ? m : head + '[redacted]');
 
 const SECRET_RULES = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[redacted key]'],
@@ -88,7 +101,7 @@ const SECRET_RULES = [
   // With a scheme word the next word is the credential. Without one, only a value that looks like a token is
   // hidden, so "the Authorization: header is missing" and "bearer authentication" stay readable. Name and value can
   // be in quotes, as in JSON, and those can be escaped. A scheme word alone in its quotes ('Bearer ' + token) stays.
-  [/\b(authorization\\?["']?\s*[:=]\s*\\?["'`]?)(?!(?:bearer|basic|token)(?:\s*\\?["']|`))((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
+  [/\b(authorization\\*["']?\s*[:=]\s*\\*["'`]?)(?!(?:bearer|basic|token)(?:\s*\\*["']|`))((?:bearer|basic|token)\s+)?([^\s"',;]+)/gi, (m, head, scheme, value) => (scheme || looksLikeToken(value) ? head + (scheme || '') + '[redacted]' : m)],
   [/\b(bearer\s+)([A-Za-z0-9._~+/=-]{12,})/gi, (m, head, value) => (looksLikeToken(value) ? head + '[redacted]' : m)],
   // command-line flags: --password x, --token=x, -p for the mysql tools, curl -u user:pass. A flag can stand at the
   // start of the text, or right after a quote, a backtick or a bracket. A flag given without its value does not take
@@ -99,9 +112,11 @@ const SECRET_RULES = [
   // -u user:password, but not -u 1000:1000, which is a user and group id
   [/((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?:"[^"\s:]*:(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'[^'\s:]*:[^']*(?:'|$))/g, '$1[redacted]'],
   [joined('g', /((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?!\d+:\d+(?:\s|$))[^\s:"']+:/, FLAG_VALUE, /\S*/), '$1[redacted]'],
+  // the same flags in a list: ["--password", "x"], ["-u", "user:password"]. A flag after the comma is the next flag.
+  [/(["'`]--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)\\*["'`]\s*,\s*)((\\*["'`])(?!--?[a-z][a-z-]*\3|--[a-z])(?:(?!(?<!\\)\3)[\s\S])+(?:\3|$))/gi, hideListed],
+  [/(["'`](?:-u|--user)\\*["'`]\s*,\s*)(\\*["'`])(?!\d+:\d+\2)[^\s:"'`\\]+:(?:(?!(?<!\\)\2)[\s\S])+(?:\2|$)/g, '$1[redacted]'],
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
-  [joined('gi', SECRET_KEY, VALUE), hideValue],
-  [joined('gi', SECRET_KEY, OPEN_VALUE), hideValue],
+  ...keyRules('gi', SECRET_KEY, hideValue),
   // A passphrase is often several words, and the rule above looks at the first only: it hides that word, or leaves
   // it when it is short or reads like "none". So what follows a passphrase label is hidden here to the end of the
   // line, whatever its first word is: a full stop, a comma, a quote or a bracket can be part of the phrase, and
@@ -116,10 +131,8 @@ const SECRET_RULES = [
   // "credentials" and names such as ENCRYPTION_KEY are ordinary words as often as they name a secret
   // ("invalid credentials: check the login", PRIMARY_KEY=order_id), so only a value of 8 characters or more that
   // holds a digit, or a very long one with no space in it, is hidden. CAPITALS_KEY is for names in capitals only: cache_key=user is not one.
-  [joined('gi', CREDENTIALS_KEY, VALUE), hideToken],
-  [joined('gi', CREDENTIALS_KEY, OPEN_VALUE), hideToken],
-  [joined('g', CAPITALS_KEY, VALUE), hideToken],
-  [joined('g', CAPITALS_KEY, OPEN_VALUE), hideToken],
+  ...keyRules('gi', CREDENTIALS_KEY, hideToken),
+  ...keyRules('g', CAPITALS_KEY, hideToken),
   [/\b[A-Fa-f0-9]{32,}\b/g, '[redacted]'],
   [/[A-Za-z0-9+/_=-]{40,}/g, hideIfRandom]
 ];
