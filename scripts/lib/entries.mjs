@@ -1,7 +1,7 @@
 // shiplog digest: Approved entries: cleaning, keys, page lines and reading entry files.
 import { createHash } from 'node:crypto';
 import { readChecked } from './data-folder.mjs';
-import { fail, TEXT_FIELDS, tidy, wholeChars } from './shared.mjs';
+import { fail, projectName, TEXT_FIELDS, tidy, wholeChars } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { settle } from './redact.mjs';
 
@@ -11,15 +11,23 @@ const ENTRY_TYPES = ['bug', 'feature', 'refactor', 'chore', 'review', 'other'];
 export const ENTRY_TEXT = ['ticket', 'repo', 'title', 'problem', 'fix', 'why'];
 
 const NO_TITLE = '(no title)';   // what the page shows for an entry with no title
+const ENTRY_ID = /^[a-f0-9]{12}-[1-9]\d{0,5}$/;
+/** An id as the page reads it: trimmed, and '' when it is not a valid one. */
+export const pageEntryId = (v) => { const id = String(v ?? '').trim(); return ENTRY_ID.test(id) ? id : ''; };
 /**
- * A line of the page as the page itself reads it: the page trims the date, and shows an entry with no title as
- * "(no title)". A line corrected by hand in that form is an entry on the page, so the rebuild and the standup read
- * it as one too, instead of keeping it as a note and bringing back the earlier wording it replaced.
+ * A line of the page as the page itself reads it: the page trims the date and the id, passes over an id that is
+ * not valid, and shows an entry with no title as "(no title)". A line corrected by hand in that form is an entry
+ * on the page, so the rebuild and the standup read it as one too, instead of keeping it as a note. The page also
+ * shows a project name of any length. One too long to store is shortened as the digest shortens it; a new entry
+ * with such a name is still refused (`redactEntry`).
  */
 export function asThePageReadsIt(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const out = { ...obj };
   if (typeof out.date === 'string') out.date = out.date.trim();
+  out.entryId = pageEntryId(out.entryId);
+  if (!out.entryId) delete out.entryId;
+  if (out.repo !== undefined && out.repo !== null) out.repo = projectName(out.repo);
   if (out.title === undefined || out.title === null || !tidy(out.title)) out.title = NO_TITLE;
   return out;
 }
@@ -35,7 +43,7 @@ export function cleanEntry(obj) {
     if (text || f === 'ticket') out[f] = wholeChars(text, max);
   }
   if (!out.ticket && obj.entryId !== undefined) {
-    if (typeof obj.entryId !== 'string' || !/^[a-f0-9]{12}-[1-9]\d{0,5}$/.test(obj.entryId)) throw new Error('Invalid entryId');
+    if (typeof obj.entryId !== 'string' || !ENTRY_ID.test(obj.entryId)) throw new Error('Invalid entryId');
     out.entryId = obj.entryId;
   }
   if (!out.title) throw new Error('An entry needs a title');

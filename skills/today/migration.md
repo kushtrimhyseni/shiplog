@@ -130,7 +130,8 @@ To update:
    update. The earlier version of the artifact still shows a shortened entry
    as it was. A line that could not be read is kept in the
    new page as a note, and later updates carry that note over. Tell the user
-   about each one so that they can repair or remove it. Other notes on the
+   about each one so that they can repair or remove it. If it replaced an
+   earlier line, the new page shows neither until it is repaired. Other notes on the
    old page are not carried over.
 3. Review every change with the user and get approval for the rebuilt
    page. Recheck access and the original revision immediately before publishing.
