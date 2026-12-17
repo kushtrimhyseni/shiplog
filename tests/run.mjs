@@ -2623,6 +2623,9 @@ try {
   hides('["--passphrase", "correct horse"]', 'horse');
   hides('["curl", "-u", "kim:demo44"]', 'demo44');
   hides("['--user', 'kim:demo Quokka']", 'Quokka');
+  // The user name can be empty: a token is often given so.
+  hides('["curl", "-u", ":demo44"]', 'demo44');
+  hides('curl -u :demo44 https://api.example', 'demo44');
   ok('a quoted password whose closing quote is past the part that is read is hidden', () => {
     const out = redact('password="demoPass44 ' + 'x '.repeat(2200) + '"');
     assert.equal(out, 'password=[redacted]'); assert.equal(redact(out), out);

@@ -111,10 +111,10 @@ const SECRET_RULES = [
   [joined('g', /(\b(?:docker\s+login|sshpass)\b[^|;&\n]{0,200}?\s-p\s*)/, FLAG_VALUE), '$1[redacted]'],
   // -u user:password, but not -u 1000:1000, which is a user and group id
   [/((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?:"[^"\s:]*:(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|'[^'\s:]*:[^']*(?:'|$))/g, '$1[redacted]'],
-  [joined('g', /((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?!\d+:\d+(?:\s|$))[^\s:"']+:/, FLAG_VALUE, /\S*/), '$1[redacted]'],
+  [joined('g', /((?:^|[\s"'`(])(?:-u|--user)(?:\s+|=))(?!\d+:\d+(?:\s|$))[^\s:"']*:/, FLAG_VALUE, /\S*/), '$1[redacted]'],
   // the same flags in a list: ["--password", "x"], ["-u", "user:password"]. A flag after the comma is the next flag.
   [/(["'`]--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|client-?secret)\\*["'`]\s*,\s*)((\\*["'`])(?!--?[a-z][a-z-]*\3|--[a-z])(?:(?!(?<!\\)\3)[\s\S])+(?:\3|$))/gi, hideListed],
-  [/(["'`](?:-u|--user)\\*["'`]\s*,\s*)(\\*["'`])(?!\d+:\d+\2)[^\s:"'`\\]+:(?:(?!(?<!\\)\2)[\s\S])+(?:\2|$)/g, '$1[redacted]'],
+  [/(["'`](?:-u|--user)\\*["'`]\s*,\s*)(\\*["'`])(?!\d+:\d+\2)[^\s:"'`\\]*:(?:(?!(?<!\\)\2)[\s\S])+(?:\2|$)/g, '$1[redacted]'],
   // key = value and key: value, including camelCase and UPPER_CASE keys. Bounded, so it stays fast on any input.
   ...keyRules('gi', SECRET_KEY, hideValue),
   // A passphrase is often several words, and the rule above looks at the first only: it hides that word, or leaves
