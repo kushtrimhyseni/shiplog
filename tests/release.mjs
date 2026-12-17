@@ -691,3 +691,79 @@ test('an upgrade of a page the artifact server wraps verifies whole after publis
   assert.equal(changed.status, 2);
   assert.match(changed.stderr, /The published template or rendering code differs/);
 });
+
+/* ---- 1.6.3: the last row of the same work is picked as the page picks it, before redaction ---- */
+// Rows as a person or an earlier version wrote them: not cleaned and not redacted, unlike those of page().
+const rawPage = (...rows) => template.replace(marker, () => [...rows.map(r => JSON.stringify(r)), marker].join('\n'));
+const onPage = html => {
+  const logic = template.slice(template.indexOf('/* page-logic:begin'), template.indexOf('/* page-logic:end */'));
+  return new Function('document', logic + '\nreturn ALL;')({
+    getElementById: () => ({ textContent: /id="worklog-data">([\s\S]*?)<\/script>/.exec(html)[1] })
+  });
+};
+const fixes = list => list.map(e => e.fix);
+const old = { date: '2026-12-10', repo: 'A', title: 'Rotate password=Fake909', fix: 'WITHDRAWN' }, corrected = { ...old, fix: 'OK' };
+const longName = 'b'.repeat(81);
+for (const [name, rows] of [
+  ['a title that redaction changes', [old, corrected]],
+  ['a padded entryId', [{ ...old, entryId: run + '-1' }, { ...corrected, entryId: ' ' + run + '-1 ' }]],
+  ['an entryId that is not valid', [{ ...old, title: 'Plain' }, { ...corrected, title: 'Plain', entryId: 'mine' }]],
+  ['a repository name over 80 characters', [{ ...old, ticket: 'AB-1' }, { ...corrected, ticket: 'AB-1', repo: longName }]],
+]) {
+  test('a correction replaces the earlier row on the page, in the standup and after a rebuild: ' + name, () => {
+    const html = rawPage(...rows), r = rebuildPage(html, template);
+    assert.deepEqual(fixes(onPage(html)), ['OK']);
+    assert.deepEqual(fixes(standupFrom(html, '2026-12-11').entries), ['OK']);
+    assert.deepEqual(fixes(onPage(r.html)), ['OK']);
+    assert.doesNotMatch(r.html, /WITHDRAWN/);
+    assert.deepEqual([r.shown, r.entries, r.superseded.length, r.unreadable.length, r.linesIn], [1, 1, 1, 0, 2]);
+    // The row taken out is still named to the person.
+    assert.equal(r.details.find(d => d.line === r.superseded[0]).date, old.date);
+    const again = rebuildPage(r.html, template);
+    assert.deepEqual([again.superseded, again.redacted, again.changed], [[], [], []]);
+    assert.equal(again.html, r.html);
+  });
+}
+test('two different titles that redaction makes the same stay two entries', () => {
+  const html = rawPage(old, { ...corrected, title: 'Rotate password=Fake908' });
+  for (const shown of [onPage(html), standupFrom(html, '2026-12-11').entries, onPage(rebuildPage(html, template).html)]) {
+    assert.deepEqual(fixes(shown), ['WITHDRAWN', 'OK']);
+  }
+});
+test('a correction that cannot be read does not bring the earlier text back', () => {
+  const ticket = 'AB-' + '1'.repeat(60);
+  const html = rawPage({ ...old, ticket }, { ...row, date: old.date }, { ...corrected, ticket });
+  assert.deepEqual(fixes(onPage(html)), ['OK', '']);
+  const s = standupFrom(html, '2026-12-11'), r = rebuildPage(html, template);
+  assert.deepEqual([s.entries.map(e => e.title), s.unreadableLines], [[row.title], 1]);
+  assert.doesNotMatch(r.html, /WITHDRAWN/);
+  assert.match(r.html, /# UNREADABLE LINE KEPT FROM THE OLD PAGE: .*"fix":"OK"/);
+  assert.deepEqual([r.entries, r.unreadable.length, r.superseded.length, r.linesIn], [1, 1, 1, 3]);
+  assert.equal(rebuildPage(r.html, template).html, r.html);
+});
+test('a row the page skips replaces nothing', () => {
+  for (const bad of [{ type: { toString: 1 } }, { entryId: { toString: 1 } }, { date: '2026-02-30' }]) {
+    const html = rawPage({ ...old, ticket: 'AB-1' }, { ...corrected, ticket: 'AB-1', ...bad });
+    const r = rebuildPage(html, template);
+    assert.deepEqual(fixes(onPage(html)), ['WITHDRAWN']);
+    assert.deepEqual(fixes(standupFrom(html, '2026-12-11').entries), ['WITHDRAWN']);
+    assert.deepEqual([fixes(onPage(r.html)), r.shown, r.unreadable.length], [['WITHDRAWN'], 1, 1]);
+  }
+});
+test('a long repository name on the page is shortened and reported, and refused in a new entry', () => {
+  const { put, cli } = fixture();
+  const other = longName.slice(0, 80) + 'c';
+  const r = rebuildPage(rawPage({ ...old, ticket: '#1', repo: longName }, { ...corrected, ticket: '#1', repo: other }), template);
+  const names = onPage(r.html).map(e => e.repo);
+  assert.equal(new Set(names).size, 2);
+  assert.ok(names.every(n => n.length === 80));
+  assert.equal(r.changed.length, 2);
+  assert.equal(cli('--format-entries', put('approved-' + run + '.json', [{ ...row, repo: longName }])).status, 2);
+});
+test('a name that differs only in inner spaces still takes the last line', () => {
+  const spaced = (repo, fix) => ({ ...old, ticket: '#1', repo, fix });
+  const html = rawPage(spaced('A  B', 'first'), spaced('A B', 'second'), spaced('A  B', 'third'));
+  const r = rebuildPage(html, template);
+  assert.deepEqual([fixes(onPage(r.html)), fixes(standupFrom(html, '2026-12-11').entries)], [['third'], ['third']]);
+  assert.deepEqual([r.entries, r.superseded.length, r.linesIn], [1, 2, 3]);
+});

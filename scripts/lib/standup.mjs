@@ -2,7 +2,7 @@
 import { ymd, ALIAS_LIMIT, INVISIBLE, isPlainMap, clip, tidy } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { entryKey, historicalReader, asThePageReadsIt } from './entries.mjs';
-import { dataLines } from './page.mjs';
+import { dataLines, pageRows } from './page.mjs';
 
 /** The project an entry is filed under, by the page's own rule: its repository, else its ticket's letters. */
 export function projectOf(e, aliases = NO_ALIASES) {
@@ -81,16 +81,18 @@ function standupLine(e, aliases) {
 export function standupFrom(html, today, project, { since = null, days = null, aliases = NO_ALIASES, queued = [], paginate = false } = {}) {
   const lines = dataLines(html);
   if (lines === null) throw new Error('This page has no Work Log data block');
-  const byKey = new Map();
+  const byKey = new Map(), lineOf = new Map();
   const readEntry = historicalReader();
   let unreadable = 0;
-  for (const l of lines) {
+  for (const l of pageRows(lines)) {
     if (l.note) continue;
     let e;
     // A line posted by an earlier version was never redacted, so it passes today's rules as it is read.
-    try { e = readEntry(asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')))).entry; } catch { unreadable++; continue; }
+    try { e = readEntry(asThePageReadsIt(l.row)).entry; } catch { unreadable++; continue; }
     // Keyed by the entry as filed, so that #12 in two repositories shown under one name stays two entries.
-    byKey.set(entryKey(e), e);
+    const key = entryKey(e);
+    if (lineOf.get(key) > l.n) continue;   // the later line stays
+    byKey.set(key, e); lineOf.set(key, l.n);
   }
   const all = [...byKey.values(), ...queued];
   // The names the page shows: those of the entries, on the page and queued, and those the settings give.

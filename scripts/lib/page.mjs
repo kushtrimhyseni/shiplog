@@ -1,7 +1,7 @@
 // shiplog digest: The Work Log page: its data block, and rebuilding the page on a new template.
-import { REDACT_INPUT_CHARS, clip, capList } from './shared.mjs';
+import { REDACT_INPUT_CHARS, clip, capList, isPlainMap } from './shared.mjs';
 import { settle } from './redact.mjs';
-import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, historicalReader, redactEntry, asThePageReadsIt } from './entries.mjs';
+import { ENTRY_TEXT, cleanEntry, entryKey, pageLine, historicalReader, redactEntry, asThePageReadsIt, pageEntryId } from './entries.mjs';
 import { realDate } from './dates.mjs';
 
 const MARKER = '#APPEND-NEW-ENTRIES-ABOVE';
@@ -87,15 +87,54 @@ export function dataLines(html) {
   return out;
 }
 
+const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+/**
+ * A line of the data block as the page judges it: its object, its date, and `work`, which is the same for two lines
+ * the page takes for the same work. Null for a line the page skips: no JSON object, no real date, or a field that
+ * cannot be turned into text, or hours into a number.
+ */
+function pageRow(text) {
+  try {
+    const row = JSON.parse(text.replace(/,$/, ''));
+    if (!isPlainMap(row)) return null;
+    const date = str(row.date);
+    if (!realDate(date)) return null;
+    for (const f of [...ENTRY_TEXT, 'type']) str(row[f]);
+    Number(row.hours);
+    return { row, date, work: entryKey({ ...row, date, entryId: pageEntryId(row.entryId) }) };
+  } catch { return null; }
+}
+
+/**
+ * The lines of `dataLines` as the page shows them: of the lines for the same work only the last, in the place of
+ * the first, with the lines it replaced as `earlier`. This is decided on the text as it stands. Redaction can change
+ * a title, and with it which lines look like the same work, and the last line can be one that cannot be stored:
+ * decided after that, an earlier wording the page hides would come back. A line the page skips stands by itself,
+ * with no `row`.
+ */
+export function pageRows(lines) {
+  const out = [], place = new Map();
+  for (const l of lines) {
+    const read = l.note ? null : pageRow(l.text);
+    const item = { ...l, ...read, earlier: [] };
+    const at = read ? place.get(read.work) : undefined;
+    if (at !== undefined) { item.earlier = [...out[at].earlier, out[at]]; out[at] = item; continue; }
+    if (read) place.set(read.work, out.length);
+    out.push(item);
+  }
+  return out;
+}
+
 /**
  * Put the entries of an existing Work Log page onto the bundled template.
  *
  * A corrected entry was posted as one more line. The page shows the later line of the same work and hides the
  * earlier one, which stayed in the HTML every viewer gets. Here the earlier line is taken out: the later one
  * stands in its place, as the page showed it. Every entry also passes today's redaction, since a line posted by
- * an earlier version never did. Entries are redacted first and compared after, so that a second run on the
- * page built here finds nothing more to take out. A line that cannot be read is never dropped: it is kept as a
- * note, redacted as text.
+ * an earlier version never did. Which line is the later one is decided before redaction, as the page decides it
+ * (`pageRows`). The entries that are left are compared once more in the form they are stored in, so that a second
+ * run on the page built here finds nothing more to take out. A line that cannot be read is kept as a note, redacted
+ * as text, and the line it replaced does not come back.
  */
 /**
  * The number of entries the page itself shows at its top ("N entries"), counted from the lines of its data block
@@ -106,24 +145,14 @@ export function dataLines(html) {
  * comes from the copy itself, so it cannot show that.
  */
 function shownCount(lines, legacy = false) {
-  const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
   const t = new Date(), horizon = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
   const keys = new Set();
   for (const l of lines) {
-    if (l.note) continue;
-    // The page turns every field of a line into text, and its hours into a number. It skips a line where one of
-    // them cannot be turned, so such a line is not counted here either, and it does not stop the count.
-    try {
-      const o = JSON.parse(l.text.replace(/,$/, ''));
-      if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
-      const date = str(o.date), d = realDate(date);
-      if (!d || d > horizon) continue;
-      for (const f of [...ENTRY_TEXT, 'type']) str(o[f]);
-      Number(o.hours);
-      const ticket = str(o.ticket);
-      if (!legacy) { keys.add(entryKey({ ...o, date })); continue; }
-      keys.add(date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
-    } catch { continue; }
+    const read = l.note ? null : pageRow(l.text);
+    if (!read || realDate(read.date) > horizon) continue;
+    if (!legacy) { keys.add(read.work); continue; }
+    const o = read.row, ticket = str(o.ticket);
+    keys.add(read.date + '|' + (ticket ? 't:' + ticket.toUpperCase() + (ticket.charAt(0) === '#' ? '@' + str(o.repo).toLowerCase() : '') : 'n:' + str(o.title).toLowerCase()));
   }
   return keys.size;
 }
@@ -206,18 +235,24 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
     }
     return { text: UNREADABLE_NOTE + safe(kept), n: l.n, redacted };
   };
+  const describe = (n, e) => about.set(n, { date: e.date, ticket: e.ticket || '', title: e.title });
   let notes = 0;
-  for (const l of lines) {
+  for (const l of pageRows(lines)) {
     if (l.note) { kept.push(note(l, l.text.slice(UNREADABLE_NOTE.length))); notes++; continue; }
+    for (const gone of l.earlier) {
+      superseded.push(gone.n);
+      try { describe(gone.n, redactEntry(asThePageReadsIt(gone.row)).entry); } catch { /* reported by its number alone */ }
+    }
     let item = null;
     try {
-      const was = asThePageReadsIt(JSON.parse(l.text.replace(/,$/, '')));
+      const was = asThePageReadsIt(l.row);   // without a row, cleanEntry refuses it
       const plain = cleanEntry(was), hidden = readEntry(was);
       // An entry written by hand can be longer than a field allows, or hold line breaks. It is carried over in
       // the stored form, and the line is reported so that the person can look at what was cut.
-      const cut = ENTRY_TEXT.some((f) => typeof was[f] === 'string' && was[f].trim() !== (plain[f] ?? ''));
+      const written = { ...was, repo: l.row.repo };   // the name before it was shortened
+      const cut = ENTRY_TEXT.some((f) => typeof written[f] === 'string' && written[f].trim() !== (plain[f] ?? ''));
       item = { text: pageLine(hidden.entry), n: l.n, key: entryKey(hidden.entry), cut, redacted: hidden.changed.length > 0 };
-      about.set(l.n, { date: hidden.entry.date, ticket: hidden.entry.ticket || '', title: hidden.entry.title });
+      describe(l.n, hidden.entry);
     } catch { item = null; }
     if (!item) {
       unreadable.push(l.n);
@@ -227,8 +262,12 @@ export function rebuildPage(oldHtml, templateHtml, posted = null) {
     }
     const at = place.get(item.key);
     if (at === undefined) { place.set(item.key, kept.length); kept.push(item); }
-    else { superseded.push(kept[at].n); kept[at] = item; }
+    else {
+      const [gone, stays] = kept[at].n < item.n ? [kept[at], item] : [item, kept[at]];
+      superseded.push(gone.n); kept[at] = stays;
+    }
   }
+  for (const list of [unreadable, superseded]) list.sort((x, y) => x - y);
   // Of two posted lines for the same work, the page shows the later. Each goes through the steps a line of the
   // copy went through above, so that the two are compared in one form.
   const latest = new Map();
