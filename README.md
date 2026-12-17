@@ -349,7 +349,9 @@ The prompts, notes, commands, commit subjects and file names go through secret
 redaction: common API key and token formats, passwords in `key=value` form,
 what follows a passphrase label up to the end of the line, passwords on
 command lines and in sentences such as "the password is hunter22",
-credentials in URLs, private keys, and long random strings. It does not
+`Authorization` headers, credentials in URLs, private keys, and long random
+strings. When the quote in front of a password never closes, everything after
+it is hidden. It does not
 catch everything: a short password such as `password=123456`, the words
 after the first one in `password: correct horse battery`, and a random
 string with no label that holds only lower-case letters and digits, or a

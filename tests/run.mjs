@@ -2565,6 +2565,38 @@ try {
   phrase('passphrase: correct horse. More, text; and. more, still; on. and, on', 'passphrase: [redacted]');
   // What follows a hidden token without a space is hidden with it.
   hides('token=' + 'sk' + '_live_' + 'abcdefgh12345678-moresecret', 'moresecret');
+  // The header name and its value in quotes, as in JSON, also inside a JSON text.
+  hides('{"Authorization":"Basic ZGVtbzp0ZXN0"}', 'ZGVtbzp0ZXN0');
+  hides('{\\"Authorization\\":\\"Basic ZGVtbzp0ZXN0\\"}', 'ZGVtbzp0ZXN0');
+  hides("headers: { 'Authorization': `Bearer demo44` }", 'demo44');
+  ok('the credential is hidden and not the scheme word, also when it reads like one', () => assert.equal(redact('{"Authorization":"Bearer token"}'), '{"Authorization":"Bearer [redacted]"}'));
+  // A flag at the start of the text, or right after a quote, a backtick or a bracket.
+  hides('--password sample123', 'sample123');
+  hides('`--password sample123`', 'sample123');
+  hides('--user kim:Coffee44', 'Coffee44');
+  hides('(-u kim:Coffee44)', 'Coffee44');
+  hides('curl --user=kim:Coffee44', 'Coffee44');
+  // A quote that never closes: the value runs to the end of the text.
+  hides('password: "demoPass44', 'demoPass44');
+  hides("password: 'demoPass44 and more", 'and more');
+  hides('deploy --password "demo Pass44x', 'Pass44x');
+  hides("deploy --password 'demo Pass44x", 'Pass44x');
+  hides('deploy --password "de\\"mo Pass44x', 'Pass44x');
+  hides('sshpass -p "demo Pass44x', 'Pass44x');
+  hides('curl -u "kim:demo Pass44x', 'Pass44x');
+  hides("curl --user='kim:demo Pass44x", 'Pass44x');
+  hides('curl -u kim:"demo Pass44x" https://api.example', 'Pass44x');
+  hides("curl --user=kim:'demo Pass44x", 'Pass44x');
+  // Two numbers are a user and group id only when nothing is quoted.
+  hides('curl -u "1234:5678" https://api.example', '5678');
+  hides('credentials: "demo Pass44x', 'Pass44x');
+  hides('SIGNING_KEY="demo Pass44x', 'Pass44x');
+  // A quote left open after an ordinary key does not shield a secret that comes later.
+  hides('tokens: "a list, then password: hunter2secret', 'hunter2secret');
+  ok('a quoted password whose closing quote is past the part that is read is hidden', () => {
+    const out = redact('password="demoPass44 ' + 'x '.repeat(2200) + '"');
+    assert.equal(out, 'password=[redacted]'); assert.equal(redact(out), out);
+  });
   const keeps = (text) => { texts.push(text); ok(`keeps ${text.slice(0, 48)}`, () => assert.equal(redact(text), text)); };
   keeps('Add bearer authentication to the API client');
   keeps('open sqlite://:memory: for the test');
@@ -2608,6 +2640,13 @@ try {
   keeps('MAX_KEY: 100 per page');
   keeps('credentials: 2 of 3 rotated');
   keeps('CACHE_KEY=user:42 collided across tenants');
+  keeps('docker run --user=1000:1000 node:22');
+  keeps("add '--token=' to the list of flags");
+  keeps("headers.Authorization = 'Bearer ' + token");
+  keeps('{"Authorization": "none"}');
+  // Here the quote after the colon closes the name of a label, and opens no value.
+  keeps('The label "Password:" is missing on the login page');
+  keeps('the prompt ("Password:") is shown twice');
   // What was approved once is shown again when redaction changes it, so a text already redacted must stay as it is.
   ok('redacting a second time changes nothing', () => { for (const t of texts) assert.equal(redact(redact(t)), redact(t), t); });
   ok('a huge line of junk is handled quickly', () => {
@@ -2620,6 +2659,14 @@ try {
     const start = Date.now(), out = redact('passphrase: ' + 'ab '.repeat(100000));
     for (const shape of ['passphrase: ', 'passphrase: [redacted] x ', 'passphrase' + ' '.repeat(50), 'passphrase: [']) redact(shape.repeat(4000));
     assert.equal(out, 'passphrase: [redacted]'); assert.equal(redact(out), out);
+    assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
+  });
+  ok('a quote that never closes is read to the end quickly, whatever follows it', () => {
+    const start = Date.now();
+    for (const head of ['password: "', '--password "', 'sshpass -p "', '-u "kim:', 'credentials: "', 'SIGNING_KEY="']) {
+      for (const tail of ['\\', '\\\\', '\\"', 'a\\', ':', ':\\', ')', '),', ' ']) redact(head + tail.repeat(4000));
+      redact(head.repeat(400)); redact((head + '\\').repeat(400)); redact((head + head.replace('"', "'")).repeat(200));
+    }
     assert.ok(Date.now() - start < 1500, 'took ' + (Date.now() - start) + ' ms');
   });
   /* ============================================================ stored records */
@@ -2763,6 +2810,36 @@ try {
       ] });
       const d = JSON.stringify(digest(root, '--no-git', '--data-dir', path.join(tmp, 'phrase-none')));
       ok('a passphrase said in a session is hidden in the digest, in the request and in the closing note', () => { assert.ok(d.includes('Unlock the backup key'), 'the session is not in the digest'); assert.ok(!d.includes('dog barks'), 'request'); assert.ok(!d.includes('way home'), 'closing note'); });
+    }
+
+    // The forms 1.6.2 let through, on each way they can reach the page.
+    {
+      const fd = path.join(tmp, 'stored-forms'); fs.mkdirSync(fd);
+      const secrets = ['ZGVtbzp0ZXN0', 'sample123', 'Coffee44', 'demoPass44', 'Quokka'];
+      const noneOf = (text) => assert.deepEqual(secrets.filter((secret) => text.includes(secret)), []);
+      const flag = '--password sample123', mixed = 'Sent {"Authorization":"Basic ZGVtbzp0ZXN0"} with curl --user=kim:Coffee44 and password: "demoPass44 Quokka';
+      const entry = { date: '2026-12-03', ticket: 'ACME-51', repo: 'api', title: 'Call the deploy hook', type: 'chore', problem: flag, fix: mixed };
+      const fQueue = path.join(fd, 'pending.jsonl'), fNotes = path.join(fd, 'notes.jsonl');
+
+      const approved = work(fd, 'approved');
+      fs.writeFileSync(approved, JSON.stringify([entry]));
+      ok('quoted, leading and unclosed secrets are hidden in the line for the page', () => { const out = node(['--data-dir', fd, '--format-entries', approved]); assert.ok(out.includes('Call the deploy hook')); noneOf(out); });
+      node(['--data-dir', fd, '--queue-entries', approved]);
+      ok('and in the queue, on disk and when it is read', () => { const out = node(['--data-dir', fd, '--format-pending']); assert.ok(out.includes('Call the deploy hook')); noneOf(out); noneOf(fs.readFileSync(fQueue, 'utf8')); });
+      fs.writeFileSync(fQueue, JSON.stringify(entry) + '\n');
+      ok('and in an entry queued under the older rules', () => { const out = node(['--data-dir', fd, '--format-pending']); assert.ok(out.includes('Call the deploy hook')); noneOf(out); });
+
+      for (const text of [flag, mixed]) { const draft = work(fd, 'note-draft'); fs.writeFileSync(draft, text); node(['--data-dir', fd, '--add-note', draft, '--no-git']); }
+      ok('and in a new note, on disk and when the notes are listed', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 2); noneOf(out); noneOf(fs.readFileSync(fNotes, 'utf8')); });
+      fs.writeFileSync(fNotes, [flag, mixed].map((text) => JSON.stringify({ date: day, time: '09:30', text, repo: null }) + '\n').join(''));
+      ok('and in a note saved under the older rules', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 2); noneOf(out); });
+
+      const cwd = path.join(tmp, 'forms-project'); fs.mkdirSync(cwd);
+      const root = sessions('forms-sessions', { '-f/a.jsonl': [user(at(9, 0), cwd, '', flag), user(at(9, 2), cwd, '', mixed), say(at(9, 5), cwd, '', mixed)] });
+      ok('and in the digest, in the requests and in the closing note', () => { const out = JSON.stringify(digest(root, '--no-git', '--data-dir', path.join(tmp, 'forms-none'))); assert.ok(out.includes('Sent {')); noneOf(out); });
+
+      const page = fs.readFileSync(template, 'utf8'), marker = '#APPEND-NEW-ENTRIES-ABOVE';
+      ok('and in a rebuilt page', () => { const r = rebuildPage(page.replace(marker, () => JSON.stringify(entry) + '\n' + marker), page); assert.equal(r.entries, 1); assert.ok(r.html.includes('Call the deploy hook')); noneOf(r.html); });
     }
 
     // The user reviews a queued entry in step 4, so the skill must show all of it there, not the title alone.
