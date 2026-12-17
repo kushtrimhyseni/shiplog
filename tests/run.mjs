@@ -2600,6 +2600,32 @@ try {
   hides('SIGNING_KEY="demo Pass44x', 'Pass44x');
   // A quote left open after an ordinary key does not shield a secret that comes later.
   hides('tokens: "a list, then password: hunter2secret', 'hunter2secret');
+  // JSON inside a JSON text: the quotes around the key and the value are escaped, once or more.
+  hides('{\\"password\\":\\"demo44\\",\\"user\\":\\"kim\\"}', 'demo44');
+  hides('{\\"accessToken\\": \\"demo Quokka\\"}', 'Quokka');
+  hides('{\\\\\\"password\\\\\\":\\\\\\"demo44\\\\\\"}', 'demo44');
+  hides('{\\"password\\":\\"demo\\\\\\"Quokka\\"}', 'Quokka');
+  hides('{\\\\\\"Authorization\\\\\\":\\\\\\"Basic demo44\\\\\\"}', 'demo44');
+  hides('{\\"password\\":\\"demo Quokka', 'Quokka');
+  hides('{\\"password\\": demo4477}', 'demo4477');
+  hides('export DB_PASSWORD=\\"demo Quokka\\"', 'Quokka');
+  hides('{\\"credentials\\":\\"demo4477\\"}', 'demo4477');
+  hides('{\\"SIGNING_KEY\\":\\"demo4477\\"}', 'demo4477');
+  hides('{\\"tokens\\":\\"a list, \\"password\\":\\"demo44', 'demo44');
+  ok('only the value is hidden in escaped JSON, and the rest of it stays', () => assert.equal(redact('{\\"password\\":\\"demo44\\",\\"user\\":\\"kim\\"}').endsWith('user\\":\\"kim\\"}'), true));
+  // A command as a list: the flag and its value are strings of their own.
+  hides('["deploy", "--password", "demo44"]', 'demo44');
+  hides("['--token','Quokka']", 'Quokka');
+  hides('[\\"--password\\",\\"demo44\\"]', 'demo44');
+  hides('["--password", "demo 44x"]', '44x');
+  hides('["--password", "de\\"mo44x"]', 'mo44x');
+  hides('["--password", "demo44', 'demo44');
+  hides('["--passphrase", "correct horse"]', 'horse');
+  hides('["curl", "-u", "kim:demo44"]', 'demo44');
+  hides("['--user', 'kim:demo Quokka']", 'Quokka');
+  // The user name can be empty: a token is often given so.
+  hides('["curl", "-u", ":demo44"]', 'demo44');
+  hides('curl -u :demo44 https://api.example', 'demo44');
   ok('a quoted password whose closing quote is past the part that is read is hidden', () => {
     const out = redact('password="demoPass44 ' + 'x '.repeat(2200) + '"');
     assert.equal(out, 'password=[redacted]'); assert.equal(redact(out), out);
@@ -2654,6 +2680,16 @@ try {
   // Here the quote after the colon closes the name of a label, and opens no value.
   keeps('The label "Password:" is missing on the login page');
   keeps('the prompt ("Password:") is shown twice');
+  keeps('{\\"password\\":\\"none\\"}');
+  keeps('log(\\"Password: \\" + x)');
+  keeps('the \\"Password:\\" label is missing');
+  // After a comma, words are the help text of an option, and a flag is the next one in a list of flags.
+  keeps('add_argument("--password", help="the password")');
+  keeps(".option('--token', 'API token')");
+  keeps("['--password', '--token', '--secret']");
+  keeps('spawn("deploy", ["--password", password])');
+  keeps('["--user", "1000:1000"]');
+  keeps('["git", "push", "-u", "origin"]');
   // What was approved once is shown again when redaction changes it, so a text already redacted must stay as it is.
   ok('redacting a second time changes nothing', () => { for (const t of texts) assert.equal(redact(redact(t)), redact(t), t); });
   ok('a huge line of junk is handled quickly', () => {
@@ -2670,7 +2706,7 @@ try {
   });
   ok('a quote that never closes is read to the end quickly, whatever follows it', () => {
     const start = Date.now();
-    for (const head of ['password: "', '--password "', 'sshpass -p "', '-u "kim:', 'credentials: "', 'SIGNING_KEY="']) {
+    for (const head of ['password: "', '--password "', 'sshpass -p "', '-u "kim:', 'credentials: "', 'SIGNING_KEY="', '\\"password\\":\\"', '["--password", "', '["-u", "kim:']) {
       for (const tail of ['\\', '\\\\', '\\"', 'a\\', ':', ':\\', ')', '),', ' ']) redact(head + tail.repeat(4000));
       redact(head.repeat(400)); redact((head + '\\').repeat(400)); redact((head + head.replace('"', "'")).repeat(200));
     }
@@ -2822,10 +2858,10 @@ try {
     // The forms 1.6.2 let through, on each way they can reach the page.
     {
       const fd = path.join(tmp, 'stored-forms'); fs.mkdirSync(fd);
-      const secrets = ['ZGVtbzp0ZXN0', 'sample123', 'Coffee44', 'demoPass44', 'Quokka'];
+      const secrets = ['ZGVtbzp0ZXN0', 'sample123', 'Coffee44', 'demoPass44', 'Quokka', 'Wombat44', 'Numbat44'];
       const noneOf = (text) => assert.deepEqual(secrets.filter((secret) => text.includes(secret)), []);
-      const flag = '--password sample123', mixed = 'Sent {"Authorization":"Basic ZGVtbzp0ZXN0"} with curl --user=kim:Coffee44 and password: "demoPass44 Quokka';
-      const entry = { date: '2026-12-03', ticket: 'ACME-51', repo: 'api', title: 'Call the deploy hook', type: 'chore', problem: flag, fix: mixed };
+      const flag = '--password sample123', listed = 'Ran ["--token", "Wombat44"] with {\\"password\\":\\"Numbat44\\"} as the body', mixed = 'Sent {"Authorization":"Basic ZGVtbzp0ZXN0"} with curl --user=kim:Coffee44 and password: "demoPass44 Quokka';
+      const entry = { date: '2026-12-03', ticket: 'ACME-51', repo: 'api', title: 'Call the deploy hook', type: 'chore', problem: flag, fix: mixed, why: listed };
       const fQueue = path.join(fd, 'pending.jsonl'), fNotes = path.join(fd, 'notes.jsonl');
 
       const approved = work(fd, 'approved');
@@ -2836,13 +2872,13 @@ try {
       fs.writeFileSync(fQueue, JSON.stringify(entry) + '\n');
       ok('and in an entry queued under the older rules', () => { const out = node(['--data-dir', fd, '--format-pending']); assert.ok(out.includes('Call the deploy hook')); noneOf(out); });
 
-      for (const text of [flag, mixed]) { const draft = work(fd, 'note-draft'); fs.writeFileSync(draft, text); node(['--data-dir', fd, '--add-note', draft, '--no-git']); }
-      ok('and in a new note, on disk and when the notes are listed', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 2); noneOf(out); noneOf(fs.readFileSync(fNotes, 'utf8')); });
-      fs.writeFileSync(fNotes, [flag, mixed].map((text) => JSON.stringify({ date: day, time: '09:30', text, repo: null }) + '\n').join(''));
-      ok('and in a note saved under the older rules', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 2); noneOf(out); });
+      for (const text of [flag, mixed, listed]) { const draft = work(fd, 'note-draft'); fs.writeFileSync(draft, text); node(['--data-dir', fd, '--add-note', draft, '--no-git']); }
+      ok('and in a new note, on disk and when the notes are listed', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 3); noneOf(out); noneOf(fs.readFileSync(fNotes, 'utf8')); });
+      fs.writeFileSync(fNotes, [flag, mixed, listed].map((text) => JSON.stringify({ date: day, time: '09:30', text, repo: null }) + '\n').join(''));
+      ok('and in a note saved under the older rules', () => { const out = node(['--data-dir', fd, '--list-notes']); assert.equal(JSON.parse(out).notes.length, 3); noneOf(out); });
 
       const cwd = path.join(tmp, 'forms-project'); fs.mkdirSync(cwd);
-      const root = sessions('forms-sessions', { '-f/a.jsonl': [user(at(9, 0), cwd, '', flag), user(at(9, 2), cwd, '', mixed), say(at(9, 5), cwd, '', mixed)] });
+      const root = sessions('forms-sessions', { '-f/a.jsonl': [user(at(9, 0), cwd, '', flag), user(at(9, 2), cwd, '', mixed), user(at(9, 3), cwd, '', listed), say(at(9, 5), cwd, '', mixed)] });
       ok('and in the digest, in the requests and in the closing note', () => { const out = JSON.stringify(digest(root, '--no-git', '--data-dir', path.join(tmp, 'forms-none'))); assert.ok(out.includes('Sent {')); noneOf(out); });
 
       const page = fs.readFileSync(template, 'utf8'), marker = '#APPEND-NEW-ENTRIES-ABOVE';
