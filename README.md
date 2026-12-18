@@ -123,7 +123,8 @@ commits on a detached `HEAD` after a rebase there, until the next checkout.
 Claude shows the ticket and the commits and asks whether the task is finished.
 If it is, Claude asks for what is missing, such as a ticket id that was only
 guessed from the branch name or the reason for the change, and shows a draft
-of the entry. Commits with one ticket are one task, also from two branches.
+of the entry. Commits with one ticket on one day are one task, also from two
+branches; work on either side of midnight is a task for each day.
 Claude asks about one task at a time, and while it is busy it finishes your
 work first. "Later" saves nothing and hides nothing: `/shiplog:today` still
 offers the commits, and your next commit for the task asks again. The draft

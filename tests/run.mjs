@@ -3639,6 +3639,30 @@ try {
       });
       const crowd = eventOf(() => { for (let i = 0; i < 10; i++) on('part-' + 'abcdefghij'[i], 'part'); });
       ok('more tasks than are printed are counted', () => { const shown = crowd(); assert.deepEqual([shown.tasks.length, shown.moreTasks], [8, 2]); });
+      {
+        // The Work Log keeps one entry per day and ticket: work on either side of midnight is two tasks, in the local day.
+        const mn = makeRepo('watch-midnight');
+        let t = 0;
+        const at = (iso) => { t = Date.parse(iso); };
+        const g = (...args) => execFileSync('git', ['-C', mn, ...args], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, GIT_COMMITTER_DATE: new Date(t).toISOString(), GIT_AUTHOR_DATE: new Date(t).toISOString() } }).trim();
+        const days = (iso1, iso2, tz) => {
+          at(iso1); t -= 10000; g('checkout', '-q', '-B', 'feature/ACME-40-night', 'main');
+          const from = g('rev-parse', 'HEAD'), fromAt = t + 500;
+          at(iso1); g('commit', '-q', '--allow-empty', '-m', 'before');
+          at(iso2); g('commit', '-q', '--allow-empty', '-m', 'after');
+          const n = ++events;
+          fs.writeFileSync(work(ed, 'watch-event', n), JSON.stringify({ root: mn, from, fromAt, to: g('rev-parse', 'HEAD'), at: t + 500 }) + '\n', { mode: 0o600 });
+          const shown = JSON.parse(node(['--data-dir', ed, '--watch-event', runOf(n)], { env: { ...baseEnv, PATH: process.env.PATH, TZ: tz } }));
+          return shown.tasks.map((task) => [task.ticket, task.date, task.commits.map((c) => c.subject)]);
+        };
+        ok('one ticket worked on across midnight is a task for each local day, in UTC and in another zone', () => {
+          assert.deepEqual(days('2026-12-09T23:59:58Z', '2026-12-10T00:00:02Z', 'UTC'), [['ACME-40', '2026-12-09', ['before']], ['ACME-40', '2026-12-10', ['after']]]);
+          assert.deepEqual(days('2026-12-09T22:59:58Z', '2026-12-09T23:00:02Z', 'Europe/Belgrade'), [['ACME-40', '2026-12-09', ['before']], ['ACME-40', '2026-12-10', ['after']]]);
+        });
+        ok('a clock change inside one day keeps the work of that day one task', () => {
+          assert.deepEqual(days('2026-03-29T00:59:58Z', '2026-03-29T01:00:02Z', 'Europe/Belgrade'), [['ACME-40', '2026-03-29', ['after', 'before']]]);
+        });
+      }
 
       ok('reading an event changes nothing in the data folder, and the day still offers its commits', () => {
         const look = () => fs.readdirSync(ed).sort().map((f) => [f, fs.readFileSync(path.join(ed, f), 'utf8')]);
