@@ -6,6 +6,29 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.4
+
+More fixes from the review of 1.6.2.
+
+- Fixed: a command killed while it took over an old lock no longer blocks
+  every later change to the settings, the queue or the notes. Since 1.5.0 they
+  failed until a folder was removed by hand.
+- Fixed: a commit made after `git checkout --detach main` or
+  `git switch --detach main` is no longer dropped by `/shiplog:watch` and
+  `/shiplog:today`. It was judged against `main`, found not on it, and left
+  out.
+- Fixed: when posting and queueing both failed, the entries you reviewed were
+  lost with the next day's cleanup. They are now kept, with secrets hidden, in
+  `unqueued-<run>.json` in the plugin's data folder until you ask Claude to
+  queue them.
+- Fixed: when creating the first Work Log failed, Claude queued entries you
+  had only picked as drafts. It now asks before it queues, and shows the text
+  again when formatting changed it.
+- Fixed: project names that differ only in the spaces inside them, such as
+  `A  B` and `A B`, are two projects, as on the page. A standup for one no
+  longer includes the other's work, and a rebuild no longer merges their
+  entries.
+
 ## 1.6.3
 
 Fixes from a review of 1.6.2.
