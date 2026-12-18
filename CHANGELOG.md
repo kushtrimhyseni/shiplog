@@ -6,6 +6,20 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.5
+
+The last fix from the review of 1.6.2.
+
+- Fixed: a commit that a colleague or a bot made in your checkout under its
+  own Git identity is no longer offered as your work by `/shiplog:watch` or
+  `/shiplog:today`. Shiplog compares the address git recorded for each commit
+  with the checkout's `committer.email`, or its `user.email`, and
+  `/shiplog:today` says how many commits were left out. A cherry-pick you made
+  of someone else's commit still counts. A commit of your own made with
+  another address, for example before you changed `user.email`, is left out
+  too, and counts again once the checkout's address matches. Without an
+  address in the checkout, every commit counts, as before.
+
 ## 1.6.4
 
 More fixes from the review of 1.6.2.
