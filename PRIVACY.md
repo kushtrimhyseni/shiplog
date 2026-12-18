@@ -131,7 +131,9 @@ the repository, the branches, the ticket ids found in their names, and the
 subject, short id, time and number of the commits. The subjects are passed
 through the same redaction. It holds no diff and no folder path, and nothing
 of your sessions, your notes or the queue. Claude asks you about these commits
-and can draft an entry in the conversation. Nothing is saved or posted by that.
+and can draft an entry in the conversation. Nothing is posted by that. The
+command saves only the IDs of the commits it showed, so that another report
+does not ask about them again.
 Only when you then say yes to a post or to queueing does Claude read your
 Shiplog settings, write the working files of a run, look at the entries that are
 already queued before it queues one, and use your Work Log, with
@@ -200,8 +202,11 @@ agreement with Anthropic, not by this policy.
   uninstall. Each reported change saves the checkout path, the previous
   and current commit IDs and the time of each. A separate file per checkout
   stores the latest reported commit ID, the time and the process number of the
-  monitor that reported it, to avoid duplicate alerts across windows. These files contain no commit messages. The cleanup sweep removes
-  event and duplicate-check files older than a day.
+  monitor that reported it, to avoid duplicate alerts across windows. A third
+  file per checkout stores the full ID of each commit a report showed, with the
+  report's ID and the time, for at most two days, so that each commit is asked
+  about once. These files contain no commit messages. The cleanup sweep removes
+  event, duplicate-check and claims files older than a day.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
   have other owners or viewers, including the public. Review the destination

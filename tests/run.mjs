@@ -62,7 +62,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json', 'watch-event': '.json' };
+const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json', 'watch-event': '.json', 'watch-claims': '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -3641,6 +3641,64 @@ try {
       const crowd = eventOf(() => { for (let i = 0; i < 10; i++) on('part-' + 'abcdefghij'[i], 'part'); });
       ok('more tasks than are printed are counted', () => { const shown = crowd(); assert.deepEqual([shown.tasks.length, shown.moreTasks], [8, 2]); });
       {
+        // Two windows can report changes that overlap, and an amend can end two changes at one commit. Each commit is
+        // asked about once, by the first report read; reading that report again shows it again.
+        const tip = () => [sh(rv, 'rev-parse', 'HEAD').trim(), sec * 1000 + 500];
+        const eventFrom = ([from, fromAt], [to, at]) => {
+          const n = ++events;
+          fs.writeFileSync(work(ed, 'watch-event', n), JSON.stringify({ root: rv, from, fromAt, to, at }) + '\n', { mode: 0o600 });
+          return () => JSON.parse(node(['--data-dir', ed, '--watch-event', runOf(n)]));
+        };
+        const subjects = (shown) => shown.tasks.flatMap((t) => t.commits.map((c) => c.subject));
+        const claims = () => fs.readdirSync(ed).filter((f) => /^watch-claims-[0-9a-f]{12}\.json$/.test(f)).map((f) => path.join(ed, f));
+
+        run('checkout', '-q', '-B', 'feature/ACME-50-both', 'main');
+        const base = tip(); make('B'); const b = tip(); make('C'); const c = tip();
+        const first = eventFrom(base, b), second = eventFrom(base, c);
+        ok('two windows that report overlapping changes ask about each commit once, and a report read again shows its own', () => {
+          assert.deepEqual(subjects(first()), ['B']);
+          const later = second();
+          assert.deepEqual([subjects(later), later.tasks[0].commitCount, later.next], [['C'], 1, instructions]);
+          assert.deepEqual(subjects(first()), ['B']);
+          assert.deepEqual(subjects(second()), ['C']);
+        });
+        run('checkout', '-q', '-B', 'feature/ACME-51-both', 'main');
+        const base2 = tip(); make('D'); const d = tip(); make('E'); const e = tip();
+        const small = eventFrom(base2, d), large = eventFrom(base2, e);
+        ok('a report whose commits were all shown by another asks nothing, and does not say they are gone', () => {
+          assert.deepEqual(subjects(large()), ['E', 'D']);
+          const shown = small();
+          assert.deepEqual([shown.tasks, Object.keys(shown)], [[], ['event', 'repo', 'tasks', 'next']]);
+          assert.match(shown.next, /already shown/);
+          assert.doesNotMatch(shown.next, /no longer there/);
+        });
+        run('checkout', '-q', '-B', 'feature/ACME-52-amend', 'main');
+        const base3 = tip(); make('made'); const made = tip(); run('commit', '-q', '--amend', '-m', 'amended'); const amended = tip();
+        const before = eventFrom(base3, made), after = eventFrom(made, amended);
+        ok('a commit amended before its report was read is asked about once, and a cleared conversation gets it again', () => {
+          assert.deepEqual(subjects(before()), ['amended']);
+          assert.match(after().next, /already shown/);
+          assert.deepEqual(subjects(before()), ['amended']);
+        });
+        ok('the claims file holds commit ids, event ids and times only', () => {
+          const [file] = claims();
+          assert.ok(file);
+          const text = fs.readFileSync(file, 'utf8');
+          assert.match(text, /^[0-9a-f",:[\]{}\n]+$/);
+          if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+        });
+        ok('a claims file that cannot be understood counts as empty, and one that cannot be read still shows the commits', () => {
+          const [file] = claims();
+          run('checkout', '-q', '-B', 'feature/ACME-53-damaged', 'main');
+          const from = tip(); make('F'); const f = tip(); make('G'); const g = tip();
+          fs.writeFileSync(file, '{not json');
+          assert.deepEqual(subjects(eventFrom(from, f)()), ['F']);
+          assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')));
+          fs.rmSync(file); fs.mkdirSync(file);
+          try { assert.deepEqual(subjects(eventFrom(from, g)()), ['G', 'F']); } finally { fs.rmSync(file, { recursive: true }); }
+        });
+      }
+      {
         // The Work Log keeps one entry per day and ticket: work on either side of midnight is two tasks, in the local day.
         const mn = makeRepo('watch-midnight');
         let t = 0;
@@ -3665,9 +3723,10 @@ try {
         });
       }
 
-      ok('reading an event changes nothing in the data folder, and the day still offers its commits', () => {
+      ok('reading an event again changes nothing in the data folder, and the day still offers its commits', () => {
         const look = () => fs.readdirSync(ed).sort().map((f) => [f, fs.readFileSync(path.join(ed, f), 'utf8')]);
         fs.writeFileSync(path.join(ed, 'notes.jsonl'), JSON.stringify({ id: 'abcdefabcdef', date: at(9, 0).slice(0, 10), time: '09:00', text: 'MANGO note', repo: null }) + '\n', { mode: 0o600 });
+        plain();                                                                   // the first read claims its commits
         const before = look(), shown = plain();
         assert.deepEqual(look(), before);
         assert.ok(!JSON.stringify(shown).includes('MANGO'));

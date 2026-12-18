@@ -285,6 +285,8 @@ export const WORK = {
     // An event of the watch: written by its monitor, read when Claude runs the command the monitor printed.
     'watch-event': '.json',
     'watch-last': '.json',
+    // The commits each report of the watch showed, so that another report does not ask about them again.
+    'watch-claims': '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [

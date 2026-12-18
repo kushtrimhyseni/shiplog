@@ -159,6 +159,11 @@ nothing over it unless you say so.
   waits to be reported is still reported. If two
   windows watch the same checkout, the first to report a change gets the
   notification. Shiplog suppresses reports of the same tip for 12 seconds.
+- Each commit is asked about once, in the first report that Claude reads, even
+  when the reports of two windows overlap or an amend follows the commit.
+  The same report read again, for example after `/clear`, shows its commits
+  again. A report that was read and then left without an answer is not offered
+  again by the watch: `/shiplog:today` still finds its commits.
 - The report, the command Claude runs for it and what Claude says about it are
   left out of work summaries and session time. When a report arrives while
   Claude is busy, or the talk goes on after your answer, that depends on
