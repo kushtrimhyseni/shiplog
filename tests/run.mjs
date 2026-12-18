@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
 import { redact, ticketInfo, pageLine, cleanEntry, entryKey, safeBranch, fitToBudget, rebuildPage, settingsRule, settle, redactEntry, standupFrom } from '../scripts/digest.mjs';
 import { step, WATCH } from '../scripts/lib/watch.mjs';
 import { newWork } from '../scripts/lib/commits.mjs';
@@ -3749,6 +3750,29 @@ try {
       const control = fs.readdirSync(wd).filter((f) => /^watch-[0-9a-f]{12}\.json$/.test(f));
       assert.equal(control.length, 0);
     });
+    {
+      // A watch that its monitors confirmed is not turned off by a start again that no monitor answers in time: they
+      // can be busy for longer than the wait, with git alone allowed eight seconds.
+      const kd = path.join(tmp, 'watch-kept'); fs.mkdirSync(kd, { mode: 0o700 });
+      const kr = makeRepo('watch-kept-repo'), top = sh(kr, 'rev-parse', '--show-toplevel').trim();
+      const file = path.join(kd, 'watch-' + createHash('sha256').update(JSON.stringify([top])).digest('hex').slice(0, 12) + '.json');
+      const confirmed = { active: true, token: 'aaaaaaaaaaaa', since: 'bbbbbbbbbbbb', acknowledged: true };
+      fs.writeFileSync(file, JSON.stringify(confirmed) + '\n', { mode: 0o600 });
+      const again = JSON.parse(node(['--data-dir', kd, '--watch', 'start'], { cwd: kr, env }));
+      ok('a start again that no monitor answers keeps the confirmed watch on, and says so', () => {
+        assert.deepEqual([again.watching, again.monitor, again.kept], [true, false, true]);
+        assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), confirmed);
+        const skill = readSkill('watch').replace(/\s+/g, ' ');
+        assert.match(skill, /If `kept` is true, add that no monitor answered in time this once, so the watch was left on as it was\./);
+        assert.match(skill, /If `monitor` is false and `kept` is not true, the watch is not on\./);
+      });
+      fs.writeFileSync(file, JSON.stringify({ active: true, token: 'aaaaaaaaaaaa', since: 'aaaaaaaaaaaa' }) + '\n', { mode: 0o600 });
+      const unconfirmed = JSON.parse(node(['--data-dir', kd, '--watch', 'start'], { cwd: kr, env }));
+      ok('a start that no monitor ever confirmed is still cleaned up', () => {
+        assert.deepEqual([unconfirmed.watching, unconfirmed.monitor, unconfirmed.kept], [false, false, undefined]);
+        assert.ok(!fs.existsSync(file));
+      });
+    }
     // Both starts reach the same checkout before a monitor starts polling.
     const first = spawn(process.execPath, [script, '--data-dir', wd, '--watch', 'start'], { cwd: repo, env });
     let error = '';

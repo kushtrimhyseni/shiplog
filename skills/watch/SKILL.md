@@ -35,8 +35,9 @@ answer. If it fails, show its message and stop.
   rebase or a reset; `/shiplog:today` still covers the whole day, with what
   was not posted here. `/shiplog:watch
   stop` ends the watch of this checkout, in every window that watches it. If several windows watch this checkout, the first to
-  report the commits gets the alert.
-- If `monitor` is false, the watch is not on. Say so, and say what it needs:
+  report the commits gets the alert. If `kept` is true, add that no monitor
+  answered in time this once, so the watch was left on as it was.
+- If `monitor` is false and `kept` is not true, the watch is not on. Say so, and say what it needs:
   an interactive Claude Code session of a version that runs plugin monitors,
   started in a folder of this checkout. Say that `/shiplog:today` works as
   before.
