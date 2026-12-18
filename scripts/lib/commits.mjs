@@ -9,7 +9,8 @@ const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-
 
 /**
  * Reflog of a ref, oldest first: [{hash, time, message, actor}]. The reflog records what was done on this machine,
- * and `actor` is the address of the Git identity that did it. `me` is the checkout's user.email, or null.
+ * and `actor` is the address of the Git identity that did it. `me` is the address git records for a commit in
+ * this checkout: its committer.email, else its user.email, else null.
  */
 export const REFLOG_LINES = 3000;
 const address = (email) => String(email ?? '').trim().toLowerCase();
@@ -28,7 +29,9 @@ function reflog(root, ref) {
     out.push({ hash, time, authored: /^\d+$/.test(authored) ? Number(authored) : null, actor: address(actor), message: rest.join('\t') });
   }
   out.reverse();
-  out.me = address(git(root, ['config', '--get', 'user.email'])) || null;
+  const set = new Map((git(root, ['config', '--get-regexp', '^(committer|user)\\.email$']) || '').split('\n')
+    .map((l) => /^(\S+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1].toLowerCase(), address(m[2])]));
+  out.me = set.get('committer.email') || set.get('user.email') || null;
   // Only the newest lines were read. If they do not reach back past the day, earlier work may be missing.
   out.cut = out.length >= REFLOG_LINES;
   return out;
@@ -36,8 +39,8 @@ function reflog(root, ref) {
 
 /**
  * Commits made today, taken from an oldest-first reflog. `onBranch(i)` says whether entry i counts. A commit made
- * under another Git identity than the checkout's user.email, a colleague's or a bot's, is not the user's: it is
- * left out and counted in `gitState.byOthers`. With no user.email to compare with, every commit counts.
+ * under another Git identity than the checkout's own (`me`), a colleague's or a bot's, is not the user's: it is
+ * left out and counted in `gitState.byOthers`. With no address to compare with, every commit counts.
  */
 function ownCommits(entries, day, onBranch) {
   const picked = [];

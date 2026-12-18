@@ -110,7 +110,8 @@ reported once, six seconds after the last of them.
 
 Only commits you made are reported, on any branch of the checkout. A commit
 made there under another Git identity than the checkout's `user.email`, such as
-a colleague's or a bot's, is not reported. A branch
+a colleague's or a bot's, is not reported; nor is one of yours made with
+another address, for example before you changed `user.email`. A branch
 switch, a pull, a merge, a rebase or a reset is not, and neither is a commit
 you reset away before the report. An amend counts as the commit it made. A
 commit on another branch that you leave again within two seconds is reported
@@ -181,7 +182,9 @@ evidence:
   another branch are not counted as yours, and neither is a stash. A commit
   made in the checkout under another Git identity than its `user.email`, such
   as a colleague's or a bot's, is left out, and the digest says how many were.
-  Without a `user.email` in the checkout, every commit made there counts.
+  So is one of yours made with another address; it counts again once the
+  checkout's `user.email` (or `committer.email`) is that address. Without
+  either in the checkout, every commit made there counts.
 - A commit you later squashed, reworded or rebased still counts, as the commit
   the branch holds now. A commit you reset away, or deleted with its branch,
   does not. A branch you merged and deleted is counted once, under its own
