@@ -2273,7 +2273,7 @@ try {
     const has = (re) => assert.match(choosing, re, String(re));
     ok('a blank page that is refused or not created queues nothing until the user says yes to queueing', () => {
       assert.doesNotMatch(choosing, /\bqueue (?:the |what was )?approved\b/i, 'a queue before the final yes');
-      has(/When the user does not want a page created, or it was not created, nothing can be posted/);
+      has(/When there is still no address, because the user wants no new page and names no existing one, or the page was not created, nothing can be posted/);
       has(/never queue them on that choice/);
       has(/Queue them as described below only when the user's next message says yes to queueing/);
       has(/Without that yes, queue nothing/);

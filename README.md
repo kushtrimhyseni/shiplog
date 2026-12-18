@@ -269,7 +269,8 @@ posts to a claude.ai artifact, so it does not work in other coding agents such
 as Codex, even where they can install a Claude Code plugin.
 
 If artifacts are unavailable in a session, Claude offers to queue the entries on
-the machine, queues them only on your yes, and the next run offers them again.
+the machine and queues them on your yes. A post you said yes to that then fails
+is queued without asking again. The next run offers queued entries again.
 If the queue cannot be written either, Claude names the file in the plugin's data folder that keeps them, with
 secrets hidden, until you ask Claude to queue them. Standup can summarize just the
 local queue with your consent. If database tools are unavailable, page

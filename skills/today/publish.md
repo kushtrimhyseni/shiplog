@@ -68,8 +68,8 @@ the transfer request once the tool has answered, also when it fails. If the
 page was not created, tell the user what the tool said. Otherwise confirm its
 address before saving. Follow `--doc settings` for address changes.
 
-When the user does not want a page created, or it was not created, nothing can
-be posted. So far the user has chosen drafts only: never queue them on that
+When there is still no address, because the user wants no new page and names no
+existing one, or the page was not created, nothing can be posted. So far the user has chosen drafts only: never queue them on that
 choice. Offer to queue them on this machine instead, show all formatted fields
 of every line as described below, and ask. Queue them as described below only
 when the user's next message says yes to queueing. Without that yes, queue
