@@ -1,7 +1,7 @@
 // shiplog digest: Approved entries: cleaning, keys, page lines and reading entry files.
 import { createHash } from 'node:crypto';
 import { readChecked } from './data-folder.mjs';
-import { fail, projectName, TEXT_FIELDS, tidy, wholeChars } from './shared.mjs';
+import { fail, oneLine, projectName, TEXT_FIELDS, tidy, wholeChars } from './shared.mjs';
 import { realDate } from './dates.mjs';
 import { settle } from './redact.mjs';
 
@@ -27,17 +27,19 @@ export function asThePageReadsIt(obj) {
   if (typeof out.date === 'string') out.date = out.date.trim();
   out.entryId = pageEntryId(out.entryId);
   if (!out.entryId) delete out.entryId;
-  if (out.repo !== undefined && out.repo !== null) out.repo = projectName(out.repo);
+  if (out.repo !== undefined && out.repo !== null) out.repo = projectName(out.repo, oneLine);
   if (out.title === undefined || out.title === null || !tidy(out.title)) out.title = NO_TITLE;
   return out;
 }
+// The project name keeps its inner spaces, as the page reads it; the other texts are tidied.
+const fieldText = (f, value) => (f === 'repo' ? oneLine(value) : tidy(value));
 export function cleanEntry(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('An entry must be a JSON object');
   if (!realDate(obj.date)) throw new Error(`An entry needs a real date as YYYY-MM-DD, got "${obj.date}"`);
   const out = { date: String(obj.date), ticket: '' };
   for (const [f, max] of Object.entries(TEXT_FIELDS)) {
     if (obj[f] === undefined || obj[f] === null) continue;
-    let text = tidy(obj[f]);
+    let text = fieldText(f, obj[f]);
     // Half of a two-part character in a ticket id breaks the link a page builds from it: it becomes U+FFFD.
     if (f === 'ticket') text = text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
     if (text || f === 'ticket') out[f] = wholeChars(text, max);
@@ -88,7 +90,7 @@ const ENTRY_PROSE = ['title', 'problem', 'fix', 'why'];
 export function redactEntry(obj) {
   cleanEntry(obj);
   for (const field of ['repo', 'ticket']) {
-    if (tidy(obj[field] ?? '').length > TEXT_FIELDS[field]) throw new Error(field + ' is too long');
+    if (fieldText(field, obj[field] ?? '').length > TEXT_FIELDS[field]) throw new Error(field + ' is too long');
   }
   const copy = { ...obj }, changed = [];
   for (const f of ENTRY_PROSE) {

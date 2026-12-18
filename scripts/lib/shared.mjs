@@ -29,10 +29,16 @@ export const TEXT_FIELDS = { ticket: 60, repo: 80, title: 200, problem: 1200, fi
  */
 // eslint-disable-next-line no-control-regex
 export const INVISIBLE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
-export const tidy = (value) => String(value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-/** A project name as an entry stores it, so the digest, the page and the standup all use the same one. */
-export function projectName(value) {
-  const name = tidy(value);
+/** As `tidy`, but the spaces inside are kept: the page tells the project "A  B" from "A B". */
+// eslint-disable-next-line no-control-regex
+export const oneLine = (value) => String(value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
+export const tidy = (value) => oneLine(value).replace(/\s+/g, ' ');
+/**
+ * A project name as an entry stores it, so the digest, the page and the standup all use the same one. An entry's
+ * name keeps its inner spaces (`clean` is `oneLine`), as the page does; a folder's name is tidied.
+ */
+export function projectName(value, clean = tidy) {
+  const name = clean(value);
   if (name.length <= TEXT_FIELDS.repo) return name;
   const suffix = createHash('sha256').update(name).digest('hex').slice(0, 12);
   return wholeChars(name, TEXT_FIELDS.repo - 13) + '-' + suffix;

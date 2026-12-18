@@ -93,8 +93,9 @@ so open work is named by its ticket, branch and commits.
 The settings document still enters the conversation. A manual copy of the
 data block includes all projects and requires your consent. The name is the one
 your Work Log shows: a name that stands for several repositories in the page's
-settings covers all of them. Capitals count, as they do on the page: `Acme`
-and `ACME` are two projects. A name typed with other capitals or spaces is
+settings covers all of them. Capitals and the spaces inside a name count, as
+they do on the page: `Acme` and `ACME` are two projects, and so are `A  B` and
+`A B`. A name typed with other capitals or spaces is
 taken when it can mean only one project; when it can mean more than one,
 Claude asks which. Nothing is posted or
 saved: the update is text for you to copy.

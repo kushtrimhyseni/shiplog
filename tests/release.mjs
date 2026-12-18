@@ -869,12 +869,29 @@ test('a long repository name on the page is shortened and reported, and refused 
   assert.equal(r.changed.length, 2);
   assert.equal(cli('--format-entries', put('approved-' + run + '.json', [{ ...row, repo: longName }])).status, 2);
 });
-test('a name that differs only in inner spaces still takes the last line', () => {
+/* ---- finding 2 of the 1.6.2 review: the page trims a project name only, so "A  B" and "A B" are two ---- */
+test('names that differ only in inner spaces stay two projects, as on the page, through two rebuilds', () => {
   const spaced = (repo, fix) => ({ ...old, ticket: '#1', repo, fix });
   const html = rawPage(spaced('A  B', 'first'), spaced('A B', 'second'), spaced('A  B', 'third'));
-  const r = rebuildPage(html, template);
-  assert.deepEqual([fixes(onPage(r.html)), fixes(standupFrom(html, '2026-12-11').entries)], [['third'], ['third']]);
-  assert.deepEqual([r.entries, r.superseded.length, r.linesIn], [1, 2, 3]);
+  const r = rebuildPage(html, template), again = rebuildPage(r.html, template);
+  const live = fixes(onPage(html));
+  assert.deepEqual(live, ['third', 'second']);
+  assert.deepEqual([fixes(onPage(r.html)), fixes(onPage(again.html))], [live, live]);
+  assert.deepEqual([r.entries, r.superseded.length, r.linesIn, again.entries], [2, 1, 3, 2]);
+  assert.deepEqual(fixes(standupFrom(html, '2026-12-11').entries).sort(), ['second', 'third']);
+});
+test('a project asked for by one spelling gets none of the work filed under the other', () => {
+  const html = rawPage({ ...old, repo: 'A  B', ticket: '#1', fix: 'PRIVATE' }, { ...old, repo: 'A B', ticket: '#2', fix: 'OK' });
+  for (const h of [html, rebuildPage(html, template).html]) {
+    assert.deepEqual(fixes(standupFrom(h, '2026-12-11', 'A B').entries), ['OK']);
+    assert.deepEqual(fixes(standupFrom(h, '2026-12-11', 'A  B').entries), ['PRIVATE']);
+  }
+});
+test('an entry keeps the inner spaces of its project name, so the queue keeps the two apart', () => {
+  const two = cleanEntry({ ...row, ticket: '#1', repo: ' A  B ' }), one = cleanEntry({ ...row, ticket: '#1', repo: 'A B' });
+  assert.equal(two.repo, 'A  B');
+  assert.notEqual(entryKey(two), entryKey(one));
+  assert.match(pageLine({ ...row, repo: 'A\tB' }), /"repo":"A B"/);
 });
 
 /* ---- finding 14 of the 1.6.2 review: a failed queue keeps the reviewed entries ---- */
