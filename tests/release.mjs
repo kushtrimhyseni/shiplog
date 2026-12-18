@@ -719,10 +719,10 @@ test('manual migration counts the source template while preserving both rows', (
   const block = /<script[^>]*id="worklog-data">[\s\S]*?<\/script>/.exec(html)[0];
   const build = text => json('--rebuild-page', put('page-old-' + run + '.html', text),
     '--out', path.join(dir, 'page-new-' + run + '.html'));
-  const legacy = build(html.replace('worklog-template" content="13"', 'worklog-template" content="12"'));
+  const legacy = build(html.replace('worklog-template" content="14"', 'worklog-template" content="12"'));
   assert.equal(legacy.shownEntries, 1);
   assert.equal(build(block).shownEntries, legacy.shownEntries);
-  for (const version of [12, 13]) {
+  for (const version of [12, 13, 14]) {
     const manual = build('<meta name="worklog-template" content="' + version + '">\n' + block);
     assert.equal(manual.fromVersion, String(version));
     assert.equal(manual.shownEntries, version === 12 ? 1 : 2);
@@ -790,7 +790,7 @@ test('an upgrade of a page the artifact server wraps verifies whole after publis
   // Byte for byte as the server served a Work Log on 2026-12-14: its own document, with the published page inside.
   const head = '<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>\n';
   const wrap = html => head + html + '\n</body></html>';
-  const old = put('page-old-' + run + '.html', wrap(page(row).replace('worklog-template" content="13"', 'worklog-template" content="12"')));
+  const old = put('page-old-' + run + '.html', wrap(page(row).replace('worklog-template" content="14"', 'worklog-template" content="12"')));
   const rebuilt = json('--rebuild-page', old, '--out', path.join(dir, 'page-new-' + run + '.html'));
   assert.equal(rebuilt.fromVersion, '12');
   const built = fs.readFileSync(path.join(dir, 'page-new-' + run + '.html'), 'utf8');

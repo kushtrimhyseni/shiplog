@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="worklog-template" content="13">
+<meta name="worklog-template" content="14">
 <title>Work Log</title>
 <style>
 /* Layout idea: a night table. One filter row, a band with the daily grid and the figures, then the log as a
@@ -272,6 +272,7 @@ details.tbl .tscroll { max-height: 240px; overflow: auto; }
 .s-row input.s-key { flex: 0 1 110px; min-width: 90px; font-family: var(--mono); }
 .s-row input.s-url { flex: 1 1 300px; font-family: var(--mono); font-size: 13px; }
 .s-row .s-name { flex: 0 1 200px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.s-row .s-older { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow-wrap: anywhere; }
 .s-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .s-add { align-self: flex-start; }
 .btn.primary { background: var(--accent-bg); color: var(--on-accent); border-color: var(--accent-bg); font-weight: 600; }
@@ -644,7 +645,7 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
   var LIMIT = { name: 80, link: 500, prefixes: 100, repos: 200, aliases: 200 };
   /* '' is the page's own way of writing dates. */
   var LOCALES = ['en-US', 'browser'];
-  var SETTINGS = { links: Object.create(null), issues: Object.create(null), aliases: Object.create(null), locale: '' };
+  var SETTINGS = { links: Object.create(null), issues: Object.create(null), older: Object.create(null), aliases: Object.create(null), locale: '' };
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   function shortText(v, max) { return typeof v === 'string' && v.trim() && v.trim().length <= max ? v.trim() : ''; }
@@ -666,33 +667,37 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     return out;
   }
   function upper(k) { return k.toUpperCase(); }
-  // Older settings used lower-case keys. Resolve a legacy spelling only
-  // if exactly one repository matches it and no other key conflicts.
-  function issueLinks(raw) {
-    var links = cleanMap(raw, LIMIT.repos, function (k) { return k; }, linkTemplate);
-    var names = Object.create(null);
+  /* Issue links are kept by the exact repository name: Acme and ACME can be two clients. Pages before template 13
+     saved them in lower case. Such a key, with no repository of that exact name on the page and exactly one
+     other spelling of it, is an address that may be that repository's or another client's: it is only offered
+     in the settings form, by that repository's name, and used once the form saves it there. */
+  function olderIssueLinks(links) {
+    var spellings = Object.create(null), older = Object.create(null);
     ALL.forEach(function (e) {
       if (!e.repo) return;
       var k = e.repo.toLowerCase();
-      if (!own(names, k)) names[k] = e.repo;
-      else if (names[k] !== e.repo) names[k] = null;
+      if (!own(spellings, k)) spellings[k] = [];
+      if (spellings[k].indexOf(e.repo) < 0) spellings[k].push(e.repo);
     });
     Object.keys(links).forEach(function (key) {
-      var name = names[key.toLowerCase()];
-      if (name && !own(links, name)) { links[name] = links[key]; delete links[key]; }
+      var names = own(spellings, key) ? spellings[key] : [];
+      if (key !== key.toLowerCase() || names.length !== 1 || names[0] === key || own(links, names[0])) return;
+      older[names[0]] = { from: key, url: links[key] };
     });
-    return links;
+    return older;
   }
   function cleanSettings(raw) {
     var s = isMap(raw) ? raw : {};
     var links = isMap(s.links) ? s.links : {};
     var prefixes = {};
     Object.keys(links).forEach(function (k) { if (k !== '#') prefixes[k] = links[k]; });
+    /* An issue number such as #12 means a different issue in each repository, so it is linked by repository. */
+    var issues = cleanMap(links['#'], LIMIT.repos, function (k) { return k; }, linkTemplate);
     return {
       /* By the letters of a ticket id: ACME for ACME-7244. */
       links: cleanMap(prefixes, LIMIT.prefixes, upper, linkTemplate),
-      /* An issue number such as #12 means a different issue in each repository, so it is linked by repository. */
-      issues: issueLinks(links['#']),
+      issues: issues,
+      older: olderIssueLinks(issues),
       /* Project name, as the entry is filed, to the name it is shown under. */
       aliases: cleanMap(s.aliases, LIMIT.aliases, function (k) { return k; }, function (v) { return shortText(v, LIMIT.name); }),
       locale: LOCALES.indexOf(s.locale) >= 0 ? s.locale : ''
@@ -1532,6 +1537,23 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     row.appendChild(el('span', 's-name', name));
     row.appendChild(textInput(value, label, placeholder, cls));
     host.appendChild(row);
+    return row;
+  }
+  /* An address an older page saved in lower case, shown on the row of the one repository it may belong to. The
+     button moves it there, out of the lower-case row, and the save then writes both. */
+  function offerOlder(row, r) {
+    var o = SETTINGS.older[r], box = el('div', 's-older');
+    box.appendChild(el('span', 'note', 'An older page saved an address for ' + o.from + ': ' + o.url + '. It may be the address of ' + r + ', or of another project named ' + o.from + '.'));
+    var use = el('button', 'btn', 'Use it for ' + r);
+    use.type = 'button';
+    use.addEventListener('click', function () {
+      row.querySelector('input').value = o.url;
+      Array.prototype.forEach.call($('s-issues').children, function (other) { if (other.dataset.name === o.from) other.querySelector('input').value = ''; });
+      row.removeChild(box);
+      row.querySelector('input').focus();
+    });
+    box.appendChild(use);
+    row.appendChild(box);
   }
   function fillPanel() {
     clear($('s-links')); clear($('s-issues')); clear($('s-aliases'));
@@ -1542,9 +1564,11 @@ a.ticket:hover, a.ticket:focus-visible { text-decoration-style: solid; }
     function addRepo(r) { if (r && !seen[r]) { seen[r] = true; repos.push(r); } }
     ALL.forEach(function (e) { if (/^#\d+$/.test(e.ticket)) addRepo(e.repo); });
     Object.keys(SETTINGS.issues).forEach(addRepo);
+    Object.keys(SETTINGS.older).forEach(addRepo);
     repos.sort().forEach(function (r) {
       var v = own(SETTINGS.issues, r) ? SETTINGS.issues[r] : '';
-      namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
+      var row = namedRow($('s-issues'), r, v, 'Issue address for ' + r, 'https://tracker.example/' + r + '/issues/{ticket}', 's-url');
+      if (own(SETTINGS.older, r)) offerOlder(row, r);
     });
     $('s-issues-set').hidden = !repos.length;
     /* Every project in the log, and any other that has a name saved, so each saved name can be seen and counted. */
