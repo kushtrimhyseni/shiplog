@@ -149,10 +149,11 @@ export function setWatch(dataDir, cwd, on) {
   const { root } = repoRoot(cwd);
   if (!root) fail('This folder is not inside a git checkout, so there is nothing to watch. /shiplog:today reads the day\'s work as before.');
   const files = filesOf(dataDir, root), token = newRunId();
+  let before = null;
   withLock(dataDir, () => {
     // A start of a watch that is on is the same watch, and keeps its `since`: the monitors keep their baseline
     // and a change that waits to be reported. Only a start of a watch that is off begins at HEAD as it is then.
-    const before = on ? readControl(files.control) : null;
+    before = on ? readControl(files.control) : null;
     replacePrivate(files.control, JSON.stringify(on ? { active: true, token, since: before?.active ? before.since : token } : { active: false, token }) + '\n');
   });
   // Never hold the lock while waiting for the monitor. Only the current
@@ -163,13 +164,18 @@ export function setWatch(dataDir, cwd, on) {
     if (current?.token !== token || current.acknowledged) break;
     pause(WATCH.ackStepMs);
   }
+  let kept = false;
   const answered = withLock(dataDir, () => {
     const current = readControl(files.control);
     if (current?.token !== token) fail('A newer watch command superseded this one. Its setting was left alone.');
-    if (!on || !current.acknowledged) removePrivate(files.control);
+    if (on && !current.acknowledged && before?.active && before.acknowledged) {
+      // A watch its monitors confirmed stays on: they can be busy for longer than this wait, git alone for gitMs.
+      replacePrivate(files.control, JSON.stringify(before) + '\n');
+      kept = true;
+    } else if (!on || !current.acknowledged) removePrivate(files.control);
     return current.acknowledged === true;
   });
-  return { watching: on && answered, monitor: answered, checkout: rootName(root), path: root };
+  return { watching: on && (answered || kept), monitor: answered, kept: kept || undefined, checkout: rootName(root), path: root };
 }
 
 /**
