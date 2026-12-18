@@ -892,6 +892,9 @@ test('an entry keeps the inner spaces of its project name, so the queue keeps th
   assert.equal(two.repo, 'A  B');
   assert.notEqual(entryKey(two), entryKey(one));
   assert.match(pageLine({ ...row, repo: 'A\tB' }), /"repo":"A B"/);
+  const { put, cli, json } = fixture();
+  assert.equal(json('--queue-entries', put('approved-' + run + '.json', [two, one])).pendingCount, 2);
+  assert.deepEqual(cli('--format-pending').stdout.trim().split('\n').map((l) => JSON.parse(l).repo).sort(), ['A  B', 'A B']);
 });
 
 /* ---- finding 14 of the 1.6.2 review: a failed queue keeps the reviewed entries ---- */
