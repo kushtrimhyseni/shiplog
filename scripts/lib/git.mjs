@@ -7,7 +7,9 @@ import { projectName } from './shared.mjs';
 
 /* ---------------------------------------------------------------- git */
 
-export const gitState = { missing: false, deadline: Infinity, failures: 0, timeouts: 0, reflogCut: false, byOthers: new Set(), redirected: [] };
+// git not found is believed for this long. A monitor lives for hours, and git can be back after an update.
+export const MISSING_RETRY_MS = 30000;
+export const gitState = { missing: false, missingAt: 0, deadline: Infinity, failures: 0, timeouts: 0, reflogCut: false, byOthers: new Set(), redirected: [] };
 // Settings a repository's own config could use to run a program during a read-only command are switched off.
 // log.mailmap is off because a repository can point it at a file that never ends. safe.bareRepository stops git
 // from adopting a folder that merely looks like a repository inside a checkout, config and all.
@@ -29,13 +31,14 @@ for (const name of GIT_NEEDS) if (process.env[name] !== undefined) GIT_ENV[name]
 
 export function git(cwd, args) {
   const remaining = gitState.deadline - Date.now();
+  if (gitState.missing && Date.now() - gitState.missingAt >= MISSING_RETRY_MS) gitState.missing = false;
   if (gitState.missing || remaining <= 0) return null;
   try {
     return execFileSync('git', [...GIT_SAFE, '-C', cwd, ...args], {
       encoding: 'utf8', timeout: Math.min(8000, remaining), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: GIT_ENV, maxBuffer: 16 * 1024 * 1024, cwd: SCRIPT_DIR
     }).trimEnd();   // not a pattern: output can hold a very long run of spaces
   } catch (e) {
-    if (e && e.code === 'ENOENT') gitState.missing = true;
+    if (e && e.code === 'ENOENT') { gitState.missing = true; gitState.missingAt = Date.now(); }
     else if (e && (e.killed || e.code === 'ETIMEDOUT')) gitState.timeouts++;
     // A missing setting/ref or a negative ancestor check has a documented negative exit.
     const negative = e.status === 1 && ['merge-base', 'config', 'rev-parse', 'symbolic-ref'].includes(args[0]);

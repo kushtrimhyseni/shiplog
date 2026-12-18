@@ -13,7 +13,7 @@ import { readChecked, writePrivate, replacePrivate, removePrivate, withLock, dat
 // How often the monitor looks at HEAD, how long HEAD must stay the same before it reports, and how long a
 // start or a stop waits for the running monitor to take it: three looks, as a look also starts git. Then how long
 // git may take to tell what is new in a change.
-export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50, gitMs: 8000 };
+export const WATCH = { tickMs: 2000, quietMs: 6000, ackMs: 6000, ackStepMs: 50, gitMs: 8000, retries: 5 };
 
 const COMMIT = /^[0-9a-f]{40,64}$/;
 // What Claude is told when an event has no commits any more.
@@ -54,6 +54,14 @@ function readControl(file) {
 function readNew(root, event) {
   gitState.deadline = Date.now() + WATCH.gitMs;
   try { return newWork(root, event); } finally { gitState.deadline = Infinity; }
+}
+
+/** As `readNew`, and whether git itself failed on the way: a failure can pass, where a history that does not tell stays. */
+function readNewOnce(root, event) {
+  const { failures, timeouts } = gitState, began = Date.now();
+  const work = readNew(root, event);
+  const late = Date.now() - began >= WATCH.gitMs;
+  return { work, failed: work === null && (gitState.failures !== failures || gitState.timeouts !== timeouts || gitState.missing || late) };
 }
 
 // Called with the data lock held. Two windows can see the same tip a poll or two apart, and the first reports
@@ -110,17 +118,25 @@ export function monitor(dataDir, cwd, script, print) {
   const { root } = repoRoot(cwd);
   if (!root) return null;
   const files = filesOf(dataDir, root);
-  let state = null, said = null;
+  let state = null, said = null, tries = 0;
   const look = () => {
     try {
       const control = readControl(files.control);
+      // A new start looks for git again at once, if it was missing.
+      if (control?.active && state?.since !== control.since) gitState.missing = false;
       const next = step(state, control, Date.now, () => {
         const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         return head && COMMIT.test(head) ? head : null;
       });
       // A change with no own commit in it, and one the history does not explain, are left to /shiplog:today.
       // Asked outside the lock: git can take seconds, and no other run should wait for it.
-      const found = next.event && readNew(root, next.event)?.length > 0;
+      const read = next.event ? readNewOnce(root, next.event) : null;
+      // A read that git failed keeps the baseline, so a later look asks for the same change again, up to WATCH.retries
+      // times. Moving on would lose the commit for good: the next change starts where this one ended.
+      const again = read?.failed && tries < WATCH.retries;
+      if (read) tries = again ? tries + 1 : 0;
+      if (read?.failed && !again) process.stderr.write('shiplog watch: git could not read the local history for a change of HEAD, so it is not reported here. /shiplog:today still reads the day\'s work.\n');
+      const found = read?.work?.length > 0;
       if (control && (!control.acknowledged || found)) {
         withLock(dataDir, () => {
           // A stop or a new start may have arrived during the git read. Only the request this look read is
@@ -132,7 +148,7 @@ export function monitor(dataDir, cwd, script, print) {
         });
       }
       // A failed write leaves the previous baseline intact for the next tick.
-      state = next.state;
+      if (!again) state = next.state;
       said = null;
     } catch (e) {
       // A problem that stays is said once, not every two seconds.
