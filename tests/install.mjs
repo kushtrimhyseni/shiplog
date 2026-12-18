@@ -49,7 +49,8 @@ try {
     follow(skill);
   }
   const digest = (...args) => run(process.execPath, [path.join(cached, 'scripts/digest.mjs'), ...args]);
-  assert.equal(digest('--template-version'), '13');
+  // The installed script reports the template it bundles, whatever its number.
+  assert.equal(digest('--template-version'), /<meta name="worklog-template" content="(\d+)">/.exec(fs.readFileSync(path.join(root, 'templates/work-log.html'), 'utf8'))[1]);
   // The one monitor starts with /shiplog:watch only, and its command is one the installed script takes.
   const { monitors } = JSON.parse(fs.readFileSync(path.join(cached, '.claude-plugin/plugin.json'), 'utf8')).experimental;
   assert.deepEqual(monitors.map(m => m.when), ['on-skill-invoke:shiplog:watch']);
