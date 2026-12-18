@@ -130,7 +130,11 @@ In those steps, for this post:
 - There are no queued entries, no digest and no "step 1": skip what is said about
   them. Entries in the queue stay there for `/shiplog:today`.
 - To queue, write `approved-<run>.json` and have its line formatted as the steps
-  say, then go to "If the post cannot be made". Read no artifact for it.
+  say. The user chose to queue the draft as it was shown. When formatting changed
+  it (a line that says redaction changed the entry, or a warning of clipping or
+  rounding), show the line as it now reads and ask whether to queue it. Queue it
+  only when the user's next message says yes. Then go to "If the post cannot be
+  made". Read no artifact for it.
 - Before you queue, also when a post failed, look at what is queued:
 
   ```bash
