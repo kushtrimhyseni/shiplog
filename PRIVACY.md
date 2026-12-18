@@ -24,7 +24,10 @@ When you run `/shiplog:today`, a script bundled with the plugin
 - the git history of the repositories in those folders, and of the
   repositories in and directly under the folders you list in the `repoRoots`
   setting, using read-only git commands, and the address of each repository's
-  remote, from which only the repository's name is kept
+  remote, from which only the repository's name is kept. The email address that
+  git recorded for each commit made in a checkout is compared with that
+  checkout's `user.email`, to leave out work done there under another identity,
+  such as a colleague's or a bot's; neither address is kept or printed
 - its own settings file, its queue of approved entries and your notes
 
 When you run `/shiplog:note`, Claude writes your note to a file in the

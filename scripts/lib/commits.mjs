@@ -7,29 +7,38 @@ import { gitState, git, gitOk, safeBranch, rootName } from './git.mjs';
 const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
 
-/** Reflog of a ref, oldest first: [{hash, time, message}]. The reflog records what was done on this machine. */
+/**
+ * Reflog of a ref, oldest first: [{hash, time, message, actor}]. The reflog records what was done on this machine,
+ * and `actor` is the address of the Git identity that did it. `me` is the checkout's user.email, or null.
+ */
 export const REFLOG_LINES = 3000;
+const address = (email) => String(email ?? '').trim().toLowerCase();
 function reflog(root, ref) {
-  const raw = git(root, ['log', '-g', '--date=iso-strict', '--format=%H%x09%gd%x09%at%x09%gs', '-n', String(REFLOG_LINES), ref, '--']);
+  const raw = git(root, ['log', '-g', '--date=iso-strict', '--format=%H%x09%gd%x09%at%x09%ge%x09%gs', '-n', String(REFLOG_LINES), ref, '--']);
   if (raw === null) return null;
   const out = [];
   for (const line of raw.split('\n')) {
     if (!line) continue;
-    const [hash, selector, authored, ...rest] = line.split('\t');
+    const [hash, selector, authored, actor, ...rest] = line.split('\t');
     if (!/^[0-9a-f]{40,64}$/.test(hash)) continue;
     const m = /@\{([^}]+)\}$/.exec(selector || '');
     const time = m ? new Date(m[1]) : null;
     if (!time || Number.isNaN(time.getTime())) continue;
     // authored: when the commit was first written. It survives a rebase, a squash and a reworded message.
-    out.push({ hash, time, authored: /^\d+$/.test(authored) ? Number(authored) : null, message: rest.join('\t') });
+    out.push({ hash, time, authored: /^\d+$/.test(authored) ? Number(authored) : null, actor: address(actor), message: rest.join('\t') });
   }
   out.reverse();
+  out.me = address(git(root, ['config', '--get', 'user.email'])) || null;
   // Only the newest lines were read. If they do not reach back past the day, earlier work may be missing.
   out.cut = out.length >= REFLOG_LINES;
   return out;
 }
 
-/** Commits made today, taken from an oldest-first reflog. `onBranch(i)` says whether entry i counts. */
+/**
+ * Commits made today, taken from an oldest-first reflog. `onBranch(i)` says whether entry i counts. A commit made
+ * under another Git identity than the checkout's user.email, a colleague's or a bot's, is not the user's: it is
+ * left out and counted in `gitState.byOthers`. With no user.email to compare with, every commit counts.
+ */
 function ownCommits(entries, day, onBranch) {
   const picked = [];
   entries.forEach((e, i) => {
@@ -39,10 +48,12 @@ function ownCommits(entries, day, onBranch) {
     if (!m || !onBranch(i)) return;
     // An amend replaces the commit made just before it.
     if (m[1] === 'commit (amend)' && picked.length && picked[picked.length - 1].index === i - 1) picked.pop();
-    picked.push({ index: i, hash: e.hash, time: e.time, authored: e.authored, subject: e.message.slice(m[0].length) });
+    picked.push({ index: i, hash: e.hash, time: e.time, authored: e.authored, subject: e.message.slice(m[0].length), other: !!entries.me && e.actor !== entries.me });
   });
   if (entries.cut && entries.length && entries[0].time >= day.start) gitState.reflogCut = true;
-  return picked.filter((c) => c.time >= day.start);
+  const inDay = picked.filter((c) => c.time >= day.start);
+  for (const c of inDay) if (c.other) gitState.byOthers.add(c.hash);
+  return inDay.filter((c) => !c.other).map(({ other, ...c }) => c);
 }
 
 /**

@@ -108,7 +108,9 @@ commit came from Claude, a terminal or an editor. Commits made before you
 start it are ignored. Commits and amends made in quick succession are
 reported once, six seconds after the last of them.
 
-Only commits you made are reported, on any branch of the checkout. A branch
+Only commits you made are reported, on any branch of the checkout. A commit
+made there under another Git identity than the checkout's `user.email`, such as
+a colleague's or a bot's, is not reported. A branch
 switch, a pull, a merge, a rebase or a reset is not, and neither is a commit
 you reset away before the report. An amend counts as the commit it made. A
 commit on another branch that you leave again within two seconds is reported
@@ -176,7 +178,10 @@ evidence:
 - A branch counts as finished work when you made commits on it that day, on
   that machine. The plugin reads this from git's own local history (the
   reflog), so commits that arrived through a merge, a pull or a rebase onto
-  another branch are not counted as yours, and neither is a stash.
+  another branch are not counted as yours, and neither is a stash. A commit
+  made in the checkout under another Git identity than its `user.email`, such
+  as a colleague's or a bot's, is left out, and the digest says how many were.
+  Without a `user.email` in the checkout, every commit made there counts.
 - A commit you later squashed, reworded or rebased still counts, as the commit
   the branch holds now. A commit you reset away, or deleted with its branch,
   does not. A branch you merged and deleted is counted once, under its own
