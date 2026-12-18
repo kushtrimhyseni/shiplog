@@ -742,6 +742,48 @@ try {
       ok('while the user\'s own commit still is', () => assert.deepEqual(group(run('other-author', repo, [B]), 'other-author', B).git.commits.map((c) => c.subject), ['ACME-10 my work']));
     }
     {
+      // With reflogs: the local history records who made each commit. Work done in this checkout under another
+      // Git identity, a colleague's or a bot's, is not the user's.
+      const repo = makeRepo('peer-identity');
+      const B = 'feature/ACME-11-shared';
+      sh(repo, 'checkout', '-q', '-b', B);
+      const as = (who, subject) => {
+        fs.writeFileSync(path.join(repo, subject.replace(/\W/g, '-') + '.txt'), subject + '\n'); sh(repo, 'add', '-A');
+        sh(repo, ...(who ? ['-c', 'user.name=' + who[0], '-c', 'user.email=' + who[1]] : []), 'commit', '-q', '-m', subject);
+      };
+      const peer = ['Peer', 'peer@mail.example'], bot = ['ci-bot', 'bot@ci.example'];
+      as(peer, 'ACME-11 peer work');
+      const subjects = (d) => group(d, 'peer-identity', B).git.commits.map((c) => c.subject);
+      const byPeer = run('peer-identity', repo, [B]);
+      ok('a commit another person made in the checkout is not the user\'s, and the digest says one was left out', () => {
+        assert.deepEqual(subjects(byPeer), []);
+        assert.ok(byPeer.warnings.some((w) => /^1 commit\(s\) made under another Git identity than the checkout's user\.email were left out/.test(w)), JSON.stringify(byPeer.warnings));
+        assert.ok(!JSON.stringify(byPeer).includes('peer@mail.example') && !JSON.stringify(byPeer).includes('dev@mail.example'));
+      });
+      as(bot, 'ACME-11 bot work');
+      ok('nor is a commit a bot made there', () => assert.deepEqual(subjects(run('peer-identity', repo, [B])), []));
+      // The user's own cherry-pick of a colleague's commit: the colleague wrote it, the user made the step.
+      sh(repo, 'checkout', '-q', '-b', 'side', 'main'); as(peer, 'ACME-11 peer fix');
+      const fix = sh(repo, 'rev-parse', 'HEAD').trim();
+      sh(repo, 'checkout', '-q', B); sh(repo, 'cherry-pick', fix);
+      as(null, 'ACME-11 my work');
+      // git records committer.email, when it is set, before user.email.
+      sh(repo, 'config', 'committer.email', 'work@mail.example'); as(null, 'ACME-11 work address');
+      ok('a commit made with the checkout\'s committer.email is the user\'s', () => assert.ok(subjects(run('peer-identity', repo, [B])).includes('ACME-11 work address')));
+      sh(repo, 'config', '--unset', 'committer.email');
+      ok('a cherry-pick the user made of a colleague\'s commit is the user\'s, as is a plain commit', () => {
+        assert.equal(sh(repo, 'log', '-1', '--skip=2', '--format=%ae', B).trim(), 'peer@mail.example');
+        assert.deepEqual(subjects(run('peer-identity', repo, [B])).sort(), ['ACME-11 my work', 'ACME-11 peer fix']);
+      });
+      // No user.email to compare with: everything recorded here counts, as before.
+      const noConfig = path.join(tmp, 'empty-gitconfig'); fs.writeFileSync(noConfig, '');
+      sh(repo, 'config', '--unset', 'user.email');
+      const root = sessions('peer-identity-noemail', { '-peer-identity-noemail/a.jsonl': today(user(at(9, 0), repo, B, 'hello')) });
+      const plain = JSON.parse(node(['--root', root], { env: { ...process.env, GIT_CONFIG_GLOBAL: noConfig, GIT_CONFIG_NOSYSTEM: '1' } }));
+      ok('without a user.email in the checkout, every commit made there still counts', () => assert.deepEqual(subjects(plain).sort(), ['ACME-11 bot work', 'ACME-11 my work', 'ACME-11 peer fix', 'ACME-11 peer work', 'ACME-11 work address']));
+      sh(repo, 'config', 'user.email', 'dev@mail.example');
+    }
+    {
       // A repository name longer than an entry keeps.
       const repo = makeRepo('long-name');
       const long = 'M'.repeat(90);
@@ -3466,6 +3508,16 @@ try {
       a = c.end();
       c.make('after the abort');
       ok('a commit made after a rebase that was given up is new work', () => assert.deepEqual(c.subjects(a), ['after the abort']));
+
+      // A colleague or a bot committing in this checkout under its own Git identity: not the user's work.
+      const o = history('watch-other-identity');
+      a = o.end();
+      o.write('theirs.txt', 'theirs\n'); assert.ok(o.run('-c', 'user.name=Peer', '-c', 'user.email=peer@mail.example', 'commit', '-q', '-m', 'their work'));
+      o.make('mine');
+      ok('a commit made under another Git identity brings no alert, the user\'s own still does', () => assert.deepEqual(o.subjects(a), ['mine']));
+      assert.ok(o.run('config', 'committer.email', 'work@mail.example'));
+      a = o.end(); o.make('with the work address');
+      ok('so does one made with the checkout\'s committer.email, which git records before user.email', () => assert.deepEqual(o.subjects(a), ['with the work address']));
 
       // "git checkout --detach main" writes "checkout: moving from main to main", as a plain checkout of main does.
       const d = history('watch-detach-named');

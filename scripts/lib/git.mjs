@@ -7,7 +7,7 @@ import { projectName } from './shared.mjs';
 
 /* ---------------------------------------------------------------- git */
 
-export const gitState = { missing: false, deadline: Infinity, failures: 0, timeouts: 0, reflogCut: false, redirected: [] };
+export const gitState = { missing: false, deadline: Infinity, failures: 0, timeouts: 0, reflogCut: false, byOthers: new Set(), redirected: [] };
 // Settings a repository's own config could use to run a program during a read-only command are switched off.
 // log.mailmap is off because a repository can point it at a file that never ends. safe.bareRepository stops git
 // from adopting a folder that merely looks like a repository inside a checkout, config and all.

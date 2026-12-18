@@ -598,6 +598,7 @@ async function main() {
   if (gitState.missing) warnings.push('git was not found on this machine, so no commits could be checked. Nothing can be confirmed as finished.');
   if (gitState.failures && !gitState.missing) warnings.push('Some Git reads failed. Commit coverage is incomplete.');
   if (gitState.timeouts) warnings.push(`${gitState.timeouts} git command(s) timed out. Some commit checks may be incomplete.`);
+  if (gitState.byOthers.size) warnings.push(`${gitState.byOthers.size} commit(s) made under another Git identity than the checkout's user.email were left out as someone else's work. If they are yours, they count again once the checkout's user.email is the address they were made with.`);
   if (gitState.reflogCut) warnings.push(`A repository's local history holds more than ${REFLOG_LINES} moves for this day's range, and only the newest were read. Commits made early in the day may be missing.`);
   for (const r of gitState.redirected) perItem.push(`${path.basename(r.cwd)}: git names another folder (${cut(r.root, 200)}) as this repository's working folder, so its commits were not read.`);
 
