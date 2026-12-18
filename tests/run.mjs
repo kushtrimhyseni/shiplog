@@ -3168,17 +3168,21 @@ try {
     sh(osprey, 'checkout', '-q', '-b', 'feature/OSP-5-by-hand'); commit(osprey, 'OSPREY-COMMIT-SUBJECT'); sh(osprey, 'checkout', '-q', 'main');
     const gone = path.join(tmp, 'gone-osprey-folder');
     // A folder named like the project, whose git config names another project's folder: its warning starts with
-    // "Wren:" but is about Osprey's folder. And a removed folder of the project's own, whose warning is kept.
+    // "Wren:" but is about Osprey's folder. And two removed folders named Wren: one was the project's own, the other
+    // held Osprey's checkout. Once gone, only the folder's name is left, so neither can be told for the project's.
     const target = makeRepo('osprey-private-target');
     const lookalike = makeRepo('pf-collide/Wren'); sh(lookalike, 'config', 'core.worktree', target);
     const goneOwn = path.join(tmp, 'gone-own', 'Wren');
+    const moved = makeRepo('moved-osprey-checkout/Wren'); sh(moved, 'remote', 'add', 'origin', 'https://github.com/acme/Osprey.git');
     const root = sessions('project-filter', {
       '-wren/s.jsonl': [user(at(9, 0), wren, 'main', 'WREN-PROMPT tidy the export')],
       '-osprey/s.jsonl': [user(at(10, 0), osprey, 'main', 'OSPREY-SECRET-PROMPT plan the merger')],
       '-gone/s.jsonl': [user(at(11, 0), gone, 'main', 'OSPREY-GONE-PROMPT in a folder since removed')],
       '-collide/s.jsonl': [user(at(12, 0), lookalike, 'main', 'a folder named like the project')],
-      '-gone-own/s.jsonl': [user(at(13, 0), goneOwn, 'main', 'the project in a folder since removed')]
+      '-gone-own/s.jsonl': [user(at(13, 0), goneOwn, 'main', 'the project in a folder since removed')],
+      '-moved/s.jsonl': [user(at(14, 0), moved, 'main', 'OSPREY-MOVED-PROMPT in a folder named like the project')]
     });
+    fs.renameSync(path.dirname(moved), path.dirname(moved) + '-elsewhere');
     const pdata = path.join(tmp, 'pf-data'); fs.mkdirSync(pdata);
     // A repoRoots folder removed since it was set: its warning names it.
     const rootsGone = path.join(tmp, 'osprey-roots-missing'); fs.mkdirSync(rootsGone);
@@ -3197,7 +3201,7 @@ try {
       pageLine({ date: twoDaysAgo, ticket: 'OSP-1', repo: 'Osprey', title: 'Merger page', type: 'feature', fix: 'f' }),
       '#APPEND-NEW-ENTRIES-ABOVE'].join('\n')));
     const plain = JSON.stringify(digest(root, '--data-dir', pdata));
-    const markers = ['OSPREY-SECRET-PROMPT', 'OSPREY-GONE-PROMPT', 'OSPREY-COMMIT-SUBJECT', 'OSPREY-NOTE-TODAY', 'OSPREY-QUEUED-TITLE', 'gone-osprey-folder', 'osprey-roots-missing', 'OSP-5-by-hand', 'osprey-private-target'];
+    const markers = ['OSPREY-SECRET-PROMPT', 'OSPREY-GONE-PROMPT', 'OSPREY-COMMIT-SUBJECT', 'OSPREY-NOTE-TODAY', 'OSPREY-QUEUED-TITLE', 'gone-osprey-folder', 'osprey-roots-missing', 'OSP-5-by-hand', 'osprey-private-target', 'OSPREY-MOVED-PROMPT', 'moved-osprey-checkout'];
     ok('without a project, the digest of that day holds the other project in every place it can be', () => { for (const m of markers) assert.ok(plain.includes(m), m); assert.ok(JSON.parse(plain).notesOtherDays.some((d) => d.date === twoDaysAgo)); });
     const picked = JSON.parse(node(['--standup', spage, '--data-dir', pdata, '--project', 'wren']));
     const reposFile = work(pdata, 'standup-repos', 41);
@@ -3211,7 +3215,12 @@ try {
     ok('a digest with nothing left out for that reason does not say so', () => assert.ok(!plain.includes('only in capitals')));
     ok('queued entries are left out, with a note that the standup gives the project\'s own', () => { assert.deepEqual(f.pending, []); assert.match(f.pendingNote, /project/); });
     ok('notes kept for other days are counted for the project only', () => assert.ok(!f.notesOtherDays.some((d) => d.date === twoDaysAgo)));
-    ok('a warning about a folder of the project\'s own is kept', () => assert.ok(f.warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own')), JSON.stringify(f.warnings)));
+    ok('a session in a folder that no longer exists is left out with its warning, even one named like the project, and counted', () => {
+      assert.ok(!ftext.includes('gone-own'), ftext.match(/.{0,60}gone-own.{0,60}/)?.[0]);
+      assert.ok(!f.groups.some((g) => g.evidence === 'folder-missing'), JSON.stringify(f.groups.map((g) => [g.repo, g.path])));
+      assert.ok(f.warnings.includes('2 session(s) in folders that no longer exist were left out: a folder\'s name can differ from its repository\'s, so their project cannot be checked. A digest without --repos-file shows them.'), JSON.stringify(f.warnings));
+    });
+    ok('without a project, a session in a folder that no longer exists is still shown with its warning', () => assert.ok(JSON.parse(plain).warnings.some((w) => w.startsWith('Wren: the folder ') && w.includes('gone-own'))));
     ok('warnings that name another project\'s folder are replaced by how many there were', () => assert.ok(f.warnings.some((w) => /^\d+ warning\(s\) naming folders were left out/.test(w)), JSON.stringify(f.warnings)));
     // A run of /shiplog:today covers every project. The user's first answer ends the plugin's own turn, so that answer
     // and what Claude says next are kept under the folder the session is in, and both can name another client.
