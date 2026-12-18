@@ -3958,6 +3958,56 @@ try {
       await closed;
     }
 
+    if (windows) console.log('  --  skipped on Windows: the checks put a shell script named git on the PATH, which Windows will not run');
+    else {
+      // One failed read of the local history, after HEAD has stayed on the new commit for the quiet time: the commit is
+      // still reported, once, at a later look. Only a read that git itself failed is tried again.
+      const fd = path.join(tmp, 'watch-flaky'); fs.mkdirSync(fd, { mode: 0o700 });
+      const fr = makeRepo('watch-flaky-repo'), flag = path.join(fd, 'fail-once'), bin = path.join(tmp, 'flaky-bin'); fs.mkdirSync(bin);
+      const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"log -g "*) if test -e "${flag}"; then mv "${flag}" "${flag}.done"; exit 128; fi;; esac\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+      const fenv = { ...env, PATH: bin + path.delimiter + process.env.PATH };
+      const flaky = spawn(process.execPath, [script, '--data-dir', fd, '--watch-monitor'], { cwd: fr, env: fenv });
+      let said = '', complained = '';
+      flaky.stdout.on('data', (d) => { said += d; });
+      flaky.stderr.on('data', (d) => { complained += d; });
+      const flakyClosed = new Promise((done) => flaky.on('close', done));
+      try {
+        assert.equal(JSON.parse(node(['--data-dir', fd, '--watch', 'start'], { cwd: fr, env: fenv })).watching, true);
+        fs.writeFileSync(flag, '');
+        commit(fr, 'FLAKY first commit');
+        for (const end = Date.now() + 30000; !said.includes('\n') && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, WATCH.tickMs * 2));
+        ok('a read of the history that git failed once is tried again, and the commit is reported once', () => {
+          assert.ok(fs.existsSync(flag + '.done'), 'the failure was never hit');
+          const lines = said.split('\n').filter(Boolean);
+          assert.equal(lines.length, 1, said + complained);
+          const shown = JSON.parse(node(['--data-dir', fd, '--watch-event', lines[0].slice(-12)], { cwd: fr, env: fenv }));
+          assert.deepEqual(shown.tasks.map((t) => t.commits.map((c) => c.subject)), [['FLAKY first commit']]);
+        });
+      } finally {
+        flaky.kill();
+        await flakyClosed;
+      }
+      // git gone for a moment, in a process that lives for hours: it is looked for again after a while.
+      const gone = path.join(tmp, 'git-gone-bin'); fs.mkdirSync(gone);
+      fs.symlinkSync(realGit, path.join(gone, 'git'));
+      const probe = `
+        import fs from 'node:fs';
+        const { git, gitState, MISSING_RETRY_MS } = await import(${JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'lib', 'git.mjs')).href)});
+        const top = () => git(${JSON.stringify(fr)}, ['rev-parse', '--show-toplevel']) !== null;
+        const out = [top()];
+        fs.renameSync(${JSON.stringify(path.join(gone, 'git'))}, ${JSON.stringify(path.join(gone, 'away'))});
+        out.push(top(), gitState.missing);
+        fs.renameSync(${JSON.stringify(path.join(gone, 'away'))}, ${JSON.stringify(path.join(gone, 'git'))});
+        out.push(top());
+        gitState.missingAt -= MISSING_RETRY_MS;
+        out.push(top(), gitState.missing);
+        console.log(JSON.stringify(out));`;
+      const seen = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', env: { ...process.env, PATH: gone } }));
+      ok('git that was missing is looked for again after a while, not for the life of the process', () => assert.deepEqual(seen, [true, false, true, false, true, false]));
+    }
+
     const skill = readSkill('watch').replace(/\s+/g, ' ');
     ok('only a person starts the watch, and the skill starts and stops it with the script', () => {
       assert.match(skill, /disable-model-invocation: true/);
