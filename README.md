@@ -128,8 +128,8 @@ never holds hours you did not state.
 Once you have seen the draft, you choose: post it now, queue it on this
 machine, or leave it to `/shiplog:today`. "Finished" alone posts nothing. A post
 takes the same steps as in `/shiplog:today`, with a final yes to the exact
-text, the destination and who can see it. If you tell Claude to post without
-asking again, it can skip that last question. When you commit again that day for a
+text, the destination and who can see it. Claude asks that last question for
+every post. When you commit again that day for a
 task that is already logged, Claude asks whether to update its entry: the page
 shows the new version in place of the earlier one. `/shiplog:today` can offer
 the same commits again. It finds an entry that is already on the page and posts

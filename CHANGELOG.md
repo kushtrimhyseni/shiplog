@@ -6,6 +6,30 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.3
+
+Fixes from a review of 1.6.2.
+
+- Fixed: an update of the Work Log page and a standup no longer bring back the
+  earlier text of a corrected entry when its title holds something redaction
+  hides, or when the correction has a project name over 80 characters or a
+  padded ID.
+- Fixed: secrets in a quoted `Authorization` header, in a flag at the start of
+  a text, in `--user=name:password` and behind a quote that never closes are
+  now hidden. So are secrets in JSON with escaped quotes and in a list of
+  command arguments, such as `["--password", "…"]`.
+- Fixed: a standup for one project no longer prints your prompts or Claude's
+  closing notes. What was said after a `/shiplog:today` in the same folder
+  could name another project. Open work is named by its ticket, branch and
+  commits.
+- Fixed: when a different version of a published entry is still queued, a
+  standup now shows the published entry and says that another version is
+  queued. It used to show the queued text, which could be wording a later post
+  had withdrawn. A correction you queue is in the standup once it is posted.
+- Corrected: the 1.6.0 notes said that `/shiplog:watch` can skip the final
+  question before a post if you tell Claude not to ask again. That was wrong.
+  Claude asks it for every post. The README said the same and is fixed.
+
 ## 1.6.2
 
 - Fixed: a branch whose remote branch was deleted, as after a merge, gave the
