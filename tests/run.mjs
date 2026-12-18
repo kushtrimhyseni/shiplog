@@ -1625,7 +1625,7 @@ try {
         { date: d0, ticket: 'BETA-3', title: 'No repository' }
       ]);
       const web = 'https://github.com/me/juniper-web/issues/{ticket}', api = 'https://github.com/me/juniper-api/issues/{ticket}';
-      const merged = { aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', '#': { 'Juniper-web': web, 'juniper-API': api } } };
+      const merged = { aliases: { 'Juniper-web': 'Juniper', 'Juniper-api': 'Juniper' }, links: { ACME: 'https://acme.atlassian.net/browse/{ticket}', '#': { 'Juniper-web': web, 'Juniper-api': api } } };
       const j = juniper();
       ok('with no settings, nothing is merged and nothing is linked', () => { assert.deepEqual(j.ALL.map((e) => e.project), ['Juniper-web', 'Juniper-api', 'Kestrel', 'BETA']); assert.deepEqual(j.ALL.map(j.ticketLink), ['', '', '', '']); });
       j.applySettings(merged);
@@ -1725,6 +1725,51 @@ try {
       ok('a link or name taken out is saved as null, and the page reads it as no setting', () => { assert.deepEqual(removed, { links: { ACME: null }, aliases: { 'Juniper-web': null } }); const k = juniper(); k.applySettings(merge(start, removed)); assert.equal(k.ALL[0].project, 'Juniper-web'); assert.equal(k.ticketLink({ ticket: 'ACME-1' }), ''); });
       ok('taking out every issue link takes out each one, not the issue links saved meanwhile', () => assert.deepEqual(j.settingsPatch({ links: { '#': { web: 'https://a.example/{ticket}' } } }, { links: {} }), { links: { '#': { web: null } } }));
       ok('a form saved unchanged writes nothing', () => assert.equal(j.settingsPatch(openedWith, JSON.parse(JSON.stringify(openedWith))), null));
+      {
+        // Issue links are kept by the exact repository name. Pages before template 13 saved them in lower case: such an
+        // address is offered for the one other spelling on the page, and is used for it only once the form confirms it.
+        const url = 'https://old.example/{ticket}', other = 'https://different.example/{ticket}';
+        const repos = (...names) => shown(names.map((repo, i) => ({ date: d0, ticket: '#1', repo, title: 'Work ' + i })));
+        const plain = (o) => JSON.parse(JSON.stringify(o));
+        ok('an issue link saved for another spelling of the repository is neither used nor offered', () => {
+          const k = repos('ACME'), s = k.applySettings({ links: { '#': { Acme: other } } });
+          assert.equal(k.ticketLink(k.ALL[0]), '');
+          assert.deepEqual([Object.keys(s.issues), plain(s.older)], [['Acme'], {}]);
+        });
+        ok('the form shows the key that is saved, so taking it out takes the saved link out', () => {
+          const k = repos('ACME'), raw = { links: { '#': { Acme: other } } }, s = k.applySettings(raw);
+          const rows = Object.keys(s.issues).map((r) => [r, s.issues[r]]);
+          const patch = k.settingsPatch(k.settingsFrom({ issues: rows }).sections, k.settingsFrom({ issues: rows.map(([r]) => [r, '']) }).sections);
+          assert.deepEqual(patch, { links: { '#': { Acme: null } } });
+          assert.deepEqual(Object.keys(k.applySettings(merge(raw, patch)).issues), []);
+          assert.equal(k.ticketLink(k.ALL[0]), '');
+        });
+        ok('a lower-case link from an older page is offered for the one other spelling, and not used until confirmed', () => {
+          const k = repos('ACME'), s = k.applySettings({ links: { '#': { acme: url } } });
+          assert.equal(k.ticketLink(k.ALL[0]), '');
+          assert.deepEqual(plain(s.older), { ACME: { from: 'acme', url } });
+        });
+        ok('it is not offered beside the repository of that exact name, between two other spellings, or over a link of its own', () => {
+          const both = repos('acme', 'ACME'), s = both.applySettings({ links: { '#': { acme: url } } });
+          assert.deepEqual([both.ALL.map(both.ticketLink), plain(s.older)], [['https://old.example/1', ''], {}]);
+          assert.deepEqual(plain(repos('ACME', 'Acme').applySettings({ links: { '#': { acme: url } } }).older), {});
+          const mine = repos('ACME');
+          assert.deepEqual(plain(mine.applySettings({ links: { '#': { acme: url, ACME: other } } }).older), {});
+          assert.equal(mine.ticketLink(mine.ALL[0]), 'https://different.example/1');
+        });
+        ok('confirmed, the address moves to that repository and the lower-case key is taken out', () => {
+          const k = repos('ACME'), raw = { links: { '#': { acme: url } } };
+          k.applySettings(raw);
+          const patch = k.settingsPatch(k.settingsFrom({ issues: [['ACME', ''], ['acme', url]] }).sections, k.settingsFrom({ issues: [['ACME', url], ['acme', '']] }).sections);
+          assert.deepEqual(patch, { links: { '#': { ACME: url, acme: null } } });
+          const s = k.applySettings(merge(raw, patch));
+          assert.deepEqual([k.ticketLink(k.ALL[0]), plain(s.older)], ['https://old.example/1', {}]);
+        });
+        ok('the settings form offers an older address on the row it may belong to, with a button that moves it', () => {
+          assert.match(page, /own\(SETTINGS\.older, r\)/);
+          assert.match(page, /An older page saved an address for /);
+        });
+      }
       // A save against a fake document: what it asks the database to do.
       const fakeRef = (exists, updateErr) => {
         const calls = [];

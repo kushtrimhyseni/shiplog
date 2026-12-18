@@ -245,8 +245,12 @@ with its default names and links.
   tracker's address with `{ticket}` where the id goes, such as
   `https://acme.atlassian.net/browse/{ticket}`. Each `ACME-7244` on the page
   then opens that ticket. Issue numbers such as `#12` are linked per
-  repository, such as `https://github.com/you/juniper-web/issues/{ticket}`.
-  Only `https://` addresses are accepted. No API key is needed or stored: the
+  repository, such as `https://github.com/you/juniper-web/issues/{ticket}`,
+  by its exact name: `Acme` and `ACME` can be two clients. Pages before
+  template 13 saved these in lower case. When such an address may belong to a
+  repository spelled with capitals, the settings form shows it on that
+  repository's row with a button to use it there, and the page links it only
+  after you save that. Only `https://` addresses are accepted. No API key is needed or stored: the
   link opens in your browser, where you are already signed in.
 - **Project names.** Give several repositories the same name, such as
   `Juniper` for `Juniper-web` and `Juniper-api`, and they show as one
