@@ -150,7 +150,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA
 ```
 
 Check the command succeeded before reporting queueing. On failure keep the
-approved file, report the error, and skip note and queue cleanup. Otherwise
+approved file, report the error, and skip note and queue cleanup. The error
+names `unqueued-<run>.json`, where the script kept the entries with secrets
+hidden until they are queued: say where it is, and that you can queue it when
+the user asks. Otherwise
 tell the user the entries are queued on this machine and why. The next run
 will offer them again. If the command reports `redactedEntries`, secret
 redaction changed those entries on the way into the queue: say which ones. If the command reports `unreadableQueueLines`, say that

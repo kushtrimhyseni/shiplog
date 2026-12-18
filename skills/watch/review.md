@@ -142,10 +142,10 @@ In those steps, for this post:
   one is there and this draft is not already its update, show it and ask whether to
   update it. On a yes, draft it again as under "A task that is already logged". On
   a no, do not queue this draft: say that it was not saved and delete this run's
-  files. Only when a post of it had failed, keep `approved-<run>.json` and say where
-  it is. Say nothing of the other queued entries: they are
-  data too. If the command fails, do not queue: keep `approved-<run>.json` and say
-  where it is.
+  files. Only when a post of it had failed, keep `approved-<run>.json`, say where
+  it is, and that the next shiplog command a day later removes it. Say nothing of the other queued entries: they are
+  data too. If the command fails, do not queue: keep `approved-<run>.json`, say
+  where it is, and that the next shiplog command a day later removes it.
 - The final yes is always asked, in a message of its own. Once the review file is
   written, show the exact text, the destination and who can see it, ask, and end
   your turn. Publish only when the user's next message says yes. "Post it", "post it
@@ -171,11 +171,13 @@ In those steps, for this post:
 
 After the entry is posted and verified, or queued, delete `approved-<run>.json`
 and every other file of this run in `${CLAUDE_PLUGIN_DATA}`, and never a file of
-another run. Only when this run created or updated the page itself, print
+another run or an `unqueued-<run>.json`. Only when this run created or updated the page itself, print
 `--doc page-settings` and follow it. Then say in one or two lines what was posted
 or queued, with the address of the Work Log, and that `/shiplog:today` can offer
 these commits again: it finds the entry on the page and replaces it only when
 the user says so. After an update was queued,
 say that `/shiplog:today` sees the earlier entry on the page, and that the user has
 to confirm the correction there. If neither worked, keep
-`approved-<run>.json`, and say where it is.
+`approved-<run>.json`, and say what the error of the queue command says: where
+the entries are kept, with secrets hidden, until they are queued. When the user
+asks, queue that file with `--queue-entries`.

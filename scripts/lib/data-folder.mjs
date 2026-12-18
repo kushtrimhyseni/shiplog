@@ -207,8 +207,8 @@ function isPluginDataFolder(dataDir) {
   const full = path.resolve(dataDir);
   return path.basename(path.dirname(full)) === 'data' && path.basename(path.dirname(path.dirname(full))) === 'plugins';
 }
-/** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
-export function tightenDataFolder(dataDir) {
+/** The data folder is a private directory of this account, or the run stops. Its files are not looked at. */
+export function checkDataFolder(dataDir) {
   if (!dataDir) return;
   let st;
   try { st = fs.lstatSync(dataDir); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
@@ -218,6 +218,12 @@ export function tightenDataFolder(dataDir) {
     const problem = notPrivate(dataDir);
     if (problem) fail(problem);
   } else if (posix && (st.mode & 0o022)) fail('The data folder is writable by other accounts. Make it private before using it.');
+}
+/** Files an earlier version wrote with the default permissions are tightened the next time the folder is used. */
+export function tightenDataFolder(dataDir) {
+  if (!dataDir) return;
+  checkDataFolder(dataDir);
+  if (!fs.existsSync(dataDir)) return;
   for (const name of ['config.json', 'pending.jsonl', 'notes.jsonl', 'pending-unreadable.txt', 'notes-unreadable.txt']) {
     const file = path.join(dataDir, name);
     try {

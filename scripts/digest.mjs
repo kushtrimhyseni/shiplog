@@ -17,7 +17,7 @@
  *   node digest.mjs --inspect [--date ...]          field and tool names (MCP server names too), no text
  *   node digest.mjs --data-dir DIR --set key=value
  *   node digest.mjs --data-dir DIR --format-entries DIR/approved-RUN.json   print page-safe lines for approved entries
- *   node digest.mjs --data-dir DIR --queue-entries DIR/approved-RUN.json
+ *   node digest.mjs --data-dir DIR --queue-entries DIR/approved-RUN.json   or DIR/unqueued-RUN.json, kept by a run that could not queue
  *   node digest.mjs --data-dir DIR --format-pending
  *   node digest.mjs --data-dir DIR --queue-drop DIR/queue-done-RUN.json   remove the queued entries in the file, as they were shown
  *   node digest.mjs --data-dir DIR --queue-clear
@@ -44,13 +44,13 @@ import { transfer } from './lib/transfer.mjs';
 import { snapshot, continuation, checkQueueLine } from './lib/snapshots.mjs';
 import { OUTPUT_BUDGET, OUTSIDE, ROOTS, fail, tidy, cut, clip } from './lib/shared.mjs';
 import { realDate, resolveDay } from './lib/dates.mjs';
-import { readChecked, ensureDir, writePrivate, tightenDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles } from './lib/data-folder.mjs';
+import { readChecked, ensureDir, writePrivate, tightenDataFolder, checkDataFolder, notPrivate, dataFile, WORK, newRunId, workFileId, readRepos, sweepWorkFiles, replacePrivate, removePrivate } from './lib/data-folder.mjs';
 import { parseDays, configState, loadConfig, checkPattern, saveSettings, refuseDamagedConfig, invalidSettingsNote } from './lib/config.mjs';
 import { pageLine, readEntriesFile } from './lib/entries.mjs';
 import { TEMPLATE_VERSION, rebuildPage, samePage } from './lib/page.mjs';
 import { cleanAliases, standupFrom } from './lib/standup.mjs';
 import { settingsRule } from './lib/settings-rule.mjs';
-import { readPending, dropQueued, clearQueue, queueEntries } from './lib/queue.mjs';
+import { readPending, dropQueued, clearQueue, queueEntries, keptCopy, keptRun } from './lib/queue.mjs';
 import { gitState, rootCache, repoRoot, rootName } from './lib/git.mjs';
 import { readNotes, dayNotes, notesOtherDays, addNote, clearNotes } from './lib/notes.mjs';
 import { listSessionFiles, configuredRepos, recentFolders, scanFile } from './lib/sessions.mjs';
@@ -161,7 +161,8 @@ function printHelp() {
     '  --settings-file FILE               apply a JSON object from settings-RUN.json in one transaction',
     '  --set key=value                     save a config value and exit',
     '  --format-entries FILE               print one page-safe line per entry in FILE and exit',
-    '  --queue-entries FILE                queue the entries in FILE for a later post and exit',
+    '  --queue-entries FILE                queue the entries in FILE for a later post and exit; until they are queued,',
+    '                                      a copy with secrets hidden is kept in unqueued-RUN.json, also a FILE for this',
     '                                      FILE, PAGE and NEW (below) must be files directly in --data-dir, named for their run:',
     '                                      approved-RUN.json for the two above, queue-done-RUN.json, declaration-RUN.json,',
     '                                      page-old-RUN.html and page-new-RUN.html, with the RUN that --run-id printed',
@@ -227,6 +228,32 @@ function skillText(skill, name, dataDir) {
   });
 }
 
+/**
+ * The entries of --queue-entries, checked and read before anything is saved or cleared, so that a refused name, or
+ * a file that holds no entries, changes nothing. Then a copy of them, secrets hidden, is kept under a name the
+ * cleanup of a day later leaves alone, and an exit with an error names it. The copy goes once they are queued.
+ */
+function entriesToQueue(dataDir, name) {
+  const file = dataFile(dataDir, name, '--queue-entries');
+  // A copy kept by an earlier run that could not queue is queued under its own name.
+  const keptFrom = keptRun(file);
+  const run = keptFrom ?? workFileId(file, 'approved', '--queue-entries');
+  const entries = readEntriesFile(file, true);
+  entries.forEach((entry, index) => checkQueueLine(pageLine(entry), index));
+  let kept = keptFrom !== null ? file : null, why = '';
+  if (!kept) {
+    try { replacePrivate(keptCopy(dataDir, run), JSON.stringify(entries) + '\n'); kept = keptCopy(dataDir, run); } catch (e) { why = e.message; }
+  }
+  const untilQueued = (code) => {
+    if (!code) return;
+    process.stderr.write(kept
+      ? `shiplog: The entries were not queued. They are kept, with secrets hidden, in ${kept} until they are queued: run --queue-entries with that file.\n`
+      : `shiplog: The entries were not queued, and no copy of them could be kept (${why}). ${file} is removed a day later.\n`);
+  };
+  process.on('exit', untilQueued);
+  return { entries, kept, untilQueued };
+}
+
 /* ---------------------------------------------------------------- main */
 
 async function main() {
@@ -238,6 +265,9 @@ async function main() {
     process.stdout.write(skillText('today', args.doc, args.dataDir));
     return;
   }
+  checkDataFolder(args.dataDir);
+  // Before the data folder's own files are read: a run that stops on one of them still keeps what it was given.
+  const toQueue = args.queueEntries ? entriesToQueue(args.dataDir, args.queueEntries) : null;
   tightenDataFolder(args.dataDir);
   sweepWorkFiles(args.dataDir);
 
@@ -460,18 +490,10 @@ async function main() {
   }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
+    const { entries, kept, untilQueued } = toQueue ?? {};
     // Both are read before anything is saved or cleared: one that cannot be read stops the run here, not after
     // the other was written.
     const before = { config: loadConfig(args.dataDir), pending: readPending(args.dataDir).length };
-    // The file is checked and read before anything is saved or cleared, so that a refused name, or a file that
-    // holds no entries, changes nothing.
-    let entries;
-    if (args.queueEntries) {
-      const file = dataFile(args.dataDir, args.queueEntries, '--queue-entries');
-      workFileId(file, 'approved', '--queue-entries');
-      entries = readEntriesFile(file, true);
-      entries.forEach((entry, index) => checkQueueLine(pageLine(entry), index));
-    }
     if (args.set.length) cfg = saveSettings(args.dataDir, args.set);
     let aside = 0, redacted = [];
     if (entries) {
@@ -483,6 +505,8 @@ async function main() {
     if (entries?.normalized.length) out.normalizedEntries = entries.normalized;
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
+    if (untilQueued) process.off('exit', untilQueued);
+    if (kept) { try { removePrivate(kept); } catch (e) { out.cleanupWarning = 'The entries are queued. ' + e.message; } }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }
