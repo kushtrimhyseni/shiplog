@@ -6,6 +6,34 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.6.6
+
+More fixes from the review of 1.6.2.
+
+- Page template 14. `/shiplog:today` offers the update on your next post.
+- Fixed: an issue link saved for one repository no longer opens for another
+  whose name differs only in capitals, such as `Acme` and `ACME`. A link saved
+  in lower case by an older page, with exactly one repository of another
+  spelling on the page, is used only after you confirm it in the Settings
+  form. Clearing a link in the form now removes the saved one.
+- Fixed: when the page's settings could not be read, a standup for one
+  project went on by repository names without asking, so another client's
+  work could fill Done. It now stops and goes on by repository only after you
+  say the name is a repository's.
+- Fixed: a standup for one project no longer shows sessions in folders that
+  no longer exist, or in folders git does not read as repositories. Such a
+  folder is known only by its name, which can be another client's. They are
+  counted instead.
+- Fixed: two windows reviewing the same queued entry can no longer overwrite
+  each other's newer version. A draft based on an older version is not
+  queued: Claude shows both and asks.
+- Fixed in `/shiplog:watch`:
+  - work on one ticket on both sides of midnight is a task for each day;
+  - running it again while a monitor is busy no longer turns the watch off;
+  - a commit is no longer lost when git fails once while it is read, and a
+    git that was missing is looked for again;
+  - each commit is asked about once, across windows and after an amend.
+
 ## 1.6.5
 
 The last fix from the review of 1.6.2.

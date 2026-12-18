@@ -1,6 +1,6 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 18 December 2026 (version 1.6.5)
+Last updated: 18 December 2026 (version 1.6.6)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
 Code session. Its author runs no server, receives no data from the plugin, and
