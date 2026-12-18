@@ -173,15 +173,15 @@ export function setWatch(dataDir, cwd, on) {
 }
 
 /**
- * The commits of one event as the tasks to ask about, oldest first. A ticket is one task, whatever branches of the
- * repository it was worked on in, as the Work Log keeps one entry for it. One that was only guessed from the name
- * of a branch does not join two branches.
+ * The commits of one event as the tasks to ask about, oldest first. A ticket is one task a day, whatever branches of the
+ * repository it was worked on in, as the Work Log keeps one entry for it on each day. One that was only guessed from
+ * the name of a branch does not join two branches. Work on either side of midnight is two tasks, each of its local day.
  */
 function tasksOf(commits, pattern) {
   const tasks = new Map();
   for (const c of commits) {
     const { ticket, guess } = ticketInfo(c.branch || '', pattern);
-    const name = JSON.stringify(ticket && !guess ? [ticket] : [null, c.branch]);
+    const name = JSON.stringify([ymd(c.time), ...(ticket && !guess ? [ticket] : [null, c.branch])]);
     if (!tasks.has(name)) tasks.set(name, { ticket, ticketGuess: guess || undefined, branches: [], made: [] });
     const task = tasks.get(name);
     if (c.branch && !task.branches.includes(c.branch)) task.branches.push(c.branch);
