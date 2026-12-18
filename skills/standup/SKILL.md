@@ -168,7 +168,8 @@ The answer has:
 - `lastDay`: the last day before today that has entries at all, or null.
 - `pending` when entries for those days, and for the project asked for, were
   approved but are still queued on this machine. They have the same fields as
-  `entries`.
+  `entries`. One with `conflict: true` has only `date`, `ticket` and `project`:
+  the page holds another version of that entry, and it is in `entries`.
 - `entryCount` and `pendingCount` give both totals. Check
   `unreadableLines` for page lines that could not be read.
 - `unknownProject` and `projects` when no entry on the page or in the queue
@@ -225,8 +226,12 @@ say so and tell the user to run the script with `--inspect`.
 Leave out this plugin's own conversation, as in `/shiplog:today`.
 
 If the answer to step 1 has `pending`, those entries were approved but are not
-on the page yet. Label pending work as queued, including any `correction` to an existing entry.
+on the page yet. Label pending work as queued.
 Use only that list, not the `pending` of the digest above.
+For one with `conflict`, use the published entry. Then say in one line, outside
+the text to paste, that another version is queued and that `/shiplog:today`
+settles it. Never open the queue for its text: it can be an old version that
+was withdrawn.
 
 Then read today's notes:
 
@@ -265,7 +270,7 @@ Blockers:
 - One line per entry.
 - Work that was committed but not pushed goes under "Today" as "push or open
   a pull request for ...".
-- Never repeat a queued correction alongside the superseded published entry.
+- A `conflict` gets no line here: its published entry is already in the update.
 - "Today" lists the open work and today's notes, and is a suggestion: say so
   in one line under the update. Never invent plans.
 - "Blockers" is "none" unless a note or the user names one. Ask the user once
