@@ -789,6 +789,17 @@ try {
       ok('a commit made with no branch is listed even when that checkout had a session', () => assert.ok(d.otherCommits.some((o) => o.branch === null && o.commits.some((c) => c.subject.includes('OPS-3')))));
     }
     {
+      // Detached at a branch's name, in a checkout with a session on that branch today.
+      const repo = makeRepo('detach-named');
+      sh(repo, 'checkout', '-q', '--detach', 'main'); commit(repo, 'OPS-4 made with main detached');
+      const left = makeRepo('detach-named-kept');
+      sh(left, 'checkout', '-q', '--detach', 'main'); commit(left, 'OPS-5 made detached, then kept'); sh(left, 'switch', '-q', '-c', 'kept');
+      const d = digest(sessions('detach-named', { '-dn/a.jsonl': [user(at(9, 0), repo, 'main', 'hello')], '-dk/a.jsonl': [user(at(9, 0), left, 'main', 'hello')] }));
+      const listed = (subject) => d.otherCommits.find((o) => o.commits.some((c) => c.subject === subject));
+      ok('a commit made after a detach at a branch\'s name is listed, with no branch', () => assert.equal(listed('OPS-4 made with main detached')?.branch, null));
+      ok('also when a branch was made on it later', () => assert.equal(listed('OPS-5 made detached, then kept')?.branch, null));
+    }
+    {
       // One folder and branch with a very long day.
       const lines = [];
       const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0).getTime();
@@ -3429,6 +3440,30 @@ try {
       a = c.end();
       c.make('after the abort');
       ok('a commit made after a rebase that was given up is new work', () => assert.deepEqual(c.subjects(a), ['after the abort']));
+
+      // "git checkout --detach main" writes "checkout: moving from main to main", as a plain checkout of main does.
+      const d = history('watch-detach-named');
+      const found = (from, to) => d.since(from, to)?.map((x) => [x.subject, x.branch]) ?? null;
+      d.run('branch', 'topic');
+      d.run('checkout', '-q', '--detach', 'main'); a = d.end(); d.make('detached at main');
+      ok('work made after a detach at a branch\'s name is new work, with no branch', () => assert.deepEqual(found(a), [['detached at main', null]]));
+      d.run('checkout', '-q', 'main'); d.run('switch', '-q', '--detach', 'topic'); a = d.end(); d.make('detached at topic');
+      ok('also when the detach names another branch than the one left', () => assert.deepEqual(found(a), [['detached at topic', null]]));
+      a = d.end(); d.make('then kept'); d.run('switch', '-q', '-c', 'keep');
+      ok('and when a new branch is made on it afterwards', () => assert.deepEqual(found(a), [['then kept', null]]));
+      d.run('checkout', '-q', '--detach', 'main'); a = d.end(); d.make('left behind'); d.run('checkout', '-q', 'main');
+      ok('a detached commit left behind with a checkout is not new work', () => assert.deepEqual(found(a), []));
+      d.run('checkout', '-q', '--detach', 'main'); a = d.end(); d.make('reset away'); d.run('reset', '-q', '--hard', 'HEAD~1');
+      ok('nor is a detached commit reset away', () => assert.deepEqual(found(a), []));
+      d.run('checkout', '-q', 'main'); d.run('checkout', '-q', 'main'); a = d.end(); d.make('on main');
+      ok('a checkout of the branch already checked out keeps its name', () => assert.deepEqual(found(a), [['on main', 'main']]));
+      // A rebase stopped by a conflict leaves HEAD detached with no checkout line: earlier work keeps its branch.
+      d.run('checkout', '-q', '-b', 'clash'); d.make('clash edit', 'same.txt');
+      d.run('checkout', '-q', 'main'); d.make('main side', 'same.txt'); d.run('checkout', '-q', 'clash');
+      a = d.end(); d.make('clash work');
+      assert.equal(d.run('rebase', '-q', 'main'), false);
+      ok('during a rebase stopped by a conflict, work made before it keeps its branch', () => assert.deepEqual(found(a), [['clash work', 'clash']]));
+      assert.ok(d.run('rebase', '--abort'));
 
       const empty = path.join(tmp, 'repos', 'watch-empty');
       fs.mkdirSync(empty); sh(empty, 'init', '-q', '-b', 'main'); identify(empty);

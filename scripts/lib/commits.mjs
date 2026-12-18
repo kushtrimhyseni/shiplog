@@ -4,6 +4,7 @@ import { redact } from './redact.mjs';
 import { ticketInfo } from './tickets.mjs';
 import { gitState, git, gitOk, safeBranch, rootName } from './git.mjs';
 
+const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const OWN_WORK = /^(commit(?: \((?:amend|initial|cherry-pick|revert)\))?|cherry-pick|revert): /;
 
 /** Reflog of a ref, oldest first: [{hash, time, message}]. The reflog records what was done on this machine. */
@@ -222,13 +223,25 @@ function headHistory(root) {
   const current = new Array(entries.length).fill(null);
   const first = entries.find((e) => /^checkout: moving from \S+ to /.test(e.message));
   let cur = first ? /^checkout: moving from (\S+) to /.exec(first.message)[1] : null;
+  // "git checkout --detach main" writes "moving from X to main", as a checkout of main does. Only the way HEAD is
+  // left tells them apart: a detached HEAD is left "from" a full commit id. Work in such a stretch is named by that
+  // id, as work after a checkout of a commit id is. A stretch starts at a checkout and ends at a rebase line.
+  let since = 0, rebasing = false;
+  const detached = (to, id) => { for (let k = since; k < to; k++) if (current[k] === cur) current[k] = id; };
   entries.forEach((e, i) => {
-    const moved = /^checkout: moving from \S+ to (\S+)$/.exec(e.message);
+    const moved = /^checkout: moving from (\S+) to (\S+)$/.exec(e.message);
     // "git rebase main topic" ends on topic without a checkout line of its own.
     const rebased = /^rebase[^:]*: returning to refs\/heads\/(\S+)$/.exec(e.message) || /^rebase: checkout (\S+)$/.exec(e.message);
     const renamed = /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\/(\S+)$/.exec(e.message);
-    if (moved) cur = moved[1];
-    else if (rebased) cur = rebased[1];
+    if (/^(?:rebase|pull)/.test(e.message)) {
+      since = i;
+      const step = /^(?:rebase|pull)[^()]*\((start|finish|abort)\): /.exec(e.message);
+      if (step) rebasing = step[1] === 'start';
+    }
+    if (moved) {
+      if (FULL_ID.test(moved[1])) detached(i, moved[1]);
+      cur = moved[2]; since = i; rebasing = false;
+    } else if (rebased) cur = rebased[1];
     else if (renamed) {
       // The branch is the same branch under a new name: what was done under the old name belongs to it.
       for (let k = 0; k < i; k++) if (current[k] === renamed[1]) current[k] = renamed[2];
@@ -236,6 +249,9 @@ function headHistory(root) {
     }
     current[i] = cur;
   });
+  // The stretch HEAD is still in: detached now, outside a rebase, means it was detached at its checkout.
+  if (cur !== null && !FULL_ID.test(cur) && !rebasing && git(root, ['symbolic-ref', '--short', '-q', 'HEAD']) === null
+    && git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']) !== null) detached(entries.length, entries[entries.length - 1].hash);
   return { entries, current };
 }
 
