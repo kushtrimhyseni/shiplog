@@ -90,7 +90,8 @@ export function readPrivate(file) {
  * A live process keeps its lock even when paused. The lock holds a token of the run that
  * made it: a run gives back only a lock that still holds its own, and looks at it before every write.
  */
-const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, endedMs: 1000, stepMs: 25 };
+// guardMs: under waitMs, so that the first run after a killed one still gets through; well over the moment a guard is held.
+const LOCK = { name: '.lock', waitMs: 3000, staleMs: 30000, endedMs: 1000, guardMs: 2000, stepMs: 25 };
 let lockHeld = null;   // { file, token } while this run holds the lock
 function lockIsOurs() { try { return readChecked(lockHeld.file) === lockHeld.token; } catch { return false; } }
 function releaseLock() {
@@ -128,7 +129,7 @@ export function withLock(dataDir, fn) {
   const file = path.join(dataDir, LOCK.name);
   const token = process.pid + '-' + randomBytes(8).toString('hex');
   const started = Date.now();
-  let denied = null, unknownOwner = false;
+  let denied = null, unknownOwner = false, stuckGuard = null;
   for (;;) {
     try { fs.writeFileSync(file, token, { flag: 'wx', mode: PRIVATE.file }); break; } catch (e) {
       // Windows answers EPERM, not EEXIST, while another run is deleting its lock: wait for that one too.
@@ -138,6 +139,7 @@ export function withLock(dataDir, fn) {
     // Checked before every new try, so that a lock that cannot be read cannot keep a run going.
     if (Date.now() - started > LOCK.waitMs) {
       // The CLI reports the error and exits. A monitor can retry on its next tick.
+      if (stuckGuard) throw new Error(`A shiplog command that was stopped left ${stuckGuard.guard} behind, and it could not be removed (${stuckGuard.code}). Nothing was changed. If no shiplog command is running, remove it and run this again.`);
       if (unknownOwner) throw new Error(`The data folder is locked by a process of another account, or one this run may not look at, so it cannot tell whether a shiplog command is still running. Nothing was changed. If none is running, remove ${file} and run this again.`);
       throw new Error(denied ? `The data folder ${dataDir} could not be locked: ${denied.message}` : 'Another shiplog command is changing the settings, the queue or the notes right now. Nothing was changed. Run this again in a moment.');
     }
@@ -153,7 +155,17 @@ export function withLock(dataDir, fn) {
       // Serialize stale-owner checks so a second waiter cannot remove a
       // successor's lock. A live or unreadable owner never loses the lock.
       const guard = file + '.reclaim';
-      try { fs.mkdirSync(guard, { mode: PRIVATE.dir }); } catch { pause(LOCK.stepMs); continue; }
+      try { fs.mkdirSync(guard, { mode: PRIVATE.dir }); } catch (e) {
+        // A guard is held for moments. An old one was left by a run killed while it held it, and is removed.
+        // shortcut: two runs that both find it old can both remove it, and the second can remove the first one's
+        // new guard; then both check the lock at once. Use a system lock when Node has one.
+        let left = false;
+        try { left = e.code === 'EEXIST' && Date.now() - fs.lstatSync(guard).mtimeMs > LOCK.guardMs; } catch { /* gone */ }
+        if (left) {
+          try { fs.rmdirSync(guard); stuckGuard = null; continue; } catch (err) { if (err.code === 'ENOENT') continue; stuckGuard = { guard, code: err.code }; }
+        }
+        pause(LOCK.stepMs); continue;
+      }
       try {
         const current = fs.lstatSync(file);
         const owner = current.isSymbolicLink() ? null : lockOwner(file, true);
@@ -162,7 +174,7 @@ export function withLock(dataDir, fn) {
         fs.unlinkSync(file);
       } catch (err) {
         if (err.code !== 'ENOENT') denied = err;
-      } finally { fs.rmdirSync(guard); }
+      } finally { try { fs.rmdirSync(guard); } catch (e) { if (e.code !== 'ENOENT') throw e; } }
       continue;
     }
     pause(LOCK.stepMs);
