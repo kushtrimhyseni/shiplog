@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { entryKey, cleanEntry, pageLine, rebuildPage, standupFrom, redact } from '../scripts/digest.mjs';
 import { samePage } from '../scripts/lib/page.mjs';
 import { removePrivate } from '../scripts/lib/data-folder.mjs';
@@ -548,6 +548,75 @@ test('a lock left by a run that has ended is taken over without the long wait', 
     assert.equal(json('--set','standupDays=mon').config.standupDays, 'mon');
     assert.ok(!fs.existsSync(lock));
   }
+});
+/* ---- finding 15 of the 1.6.2 review: a guard left by a run killed while it took over a lock ---- */
+const guardOf = (lock) => lock + '.reclaim';
+const envOf = (lock) => ({ ...process.env, TZ: 'UTC', CLAUDE_CONFIG_DIR: path.dirname(lock) });
+const aged = (file, ms) => { const t = new Date(Date.now() - ms); fs.utimesSync(file, t, t); };
+test('a run killed while taking over a lock does not block the runs after it', async () => {
+  const { put, cli } = fixture();
+  const lock = put('.lock', '');
+  aged(lock, 120000);
+  // Killed right after it made the guard, before it could remove the old lock or the guard.
+  const kill = put('kill-at-guard.cjs', `const fs = require('node:fs'), mkdir = fs.mkdirSync;
+fs.mkdirSync = function (p, ...rest) {
+  const made = mkdir.call(this, p, ...rest);
+  if (String(p).endsWith('.lock.reclaim')) process.kill(process.pid, 'SIGKILL');
+  return made;
+};`);
+  const killed = spawnSync(process.execPath, ['--require', kill, script, '--data-dir', path.dirname(lock), '--set', 'standupDays=mon'], { encoding: 'utf8', timeout: 10000, env: envOf(lock) });
+  assert.equal(killed.signal ?? 'SIGKILL', 'SIGKILL');
+  assert.ok(fs.existsSync(guardOf(lock)) && fs.existsSync(lock), 'the killed run left its guard and the old lock');
+  // Two writers at once: both wait for the guard to be judged left behind, and both records are kept.
+  const write = (id, title) => new Promise((done) => {
+    const p = spawn(process.execPath, [script, '--data-dir', path.dirname(lock), '--queue-entries',
+      put('approved-' + id + '.json', [{ ...row, title }])], { stdio: ['ignore', 'pipe', 'pipe'], env: envOf(lock) });
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (status) => done({ status, err }));
+  });
+  const results = await Promise.all([write('aaaaaaaaaaaa', 'first writer'), write('bbbbbbbbbbbb', 'second writer')]);
+  for (const r of results) assert.equal(r.status, 0, r.err);
+  const queued = fs.readFileSync(path.join(path.dirname(lock), 'pending.jsonl'), 'utf8');
+  assert.match(queued, /first writer/);
+  assert.match(queued, /second writer/);
+  assert.ok(!fs.existsSync(guardOf(lock)) && !fs.existsSync(lock));
+});
+test('a guard left behind, just now or long ago, gives way to the next run', () => {
+  const { put, json } = fixture();
+  for (const guardAge of [0, 60000]) {
+    const lock = put('.lock', '');
+    aged(lock, 120000);
+    fs.mkdirSync(guardOf(lock));
+    aged(guardOf(lock), guardAge);
+    assert.equal(json('--set', 'standupDays=mon').config.standupDays, 'mon');
+    assert.ok(!fs.existsSync(guardOf(lock)) && !fs.existsSync(lock));
+  }
+});
+test('a live owner keeps an aged lock when an old guard is there too', () => {
+  const { put, cli } = fixture();
+  const owner = process.pid + '-1234567890abcdef';
+  const lock = put('.lock', owner);
+  aged(lock, 120000);
+  fs.mkdirSync(guardOf(lock));
+  aged(guardOf(lock), 60000);
+  const r = cli('--set', 'standupDays=mon');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Another shiplog command/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), owner);
+});
+test('a guard that cannot be removed is named in the error, with what to do', () => {
+  const { put, cli } = fixture();
+  const lock = put('.lock', '');
+  aged(lock, 120000);
+  fs.mkdirSync(guardOf(lock));
+  fs.writeFileSync(path.join(guardOf(lock), 'not empty'), '');
+  aged(guardOf(lock), 60000);
+  const r = cli('--set', 'standupDays=mon');
+  assert.equal(r.status, 2);
+  assert.ok(r.stderr.includes(guardOf(lock)), r.stderr);
+  assert.match(r.stderr, /Nothing was changed\..*remove it/);
+  assert.ok(fs.existsSync(lock));
 });
 test('a lock whose owner cannot be checked is kept, and the reason names the file',
     {skip: process.platform === 'win32' || process.getuid() === 0}, () => {

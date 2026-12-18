@@ -493,7 +493,8 @@ MCP server names included, and the folder it read.
   local lock. An active writer keeps its lock while paused. A competing
   command times out after three seconds. A lock whose writer has ended is
   reclaimed after a second. One that names no writer is reclaimed after 30
-  seconds.
+  seconds. A command killed while it reclaims a lock leaves a short-lived
+  marker, which the next command removes after two seconds.
 - CI runs the digest tests on Linux, macOS and Windows with Node 18,
   22 and current LTS. Some POSIX permission and Git wrapper checks skip
   Windows. The install and browser checks run on Linux.
