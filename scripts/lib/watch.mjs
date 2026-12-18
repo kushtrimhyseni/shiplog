@@ -33,6 +33,7 @@ function filesOf(dataDir, root) {
   return {
     control: path.join(dataDir, 'watch-' + key(root) + '.json'),
     last: path.join(dataDir, 'watch-last-' + key(root) + '.json'),
+    claims: path.join(dataDir, 'watch-claims-' + key(root) + '.json'),
   };
 }
 
@@ -198,13 +199,50 @@ function tasksOf(commits, pattern) {
   }));
 }
 
+// What Claude is told when another report already showed every commit of an event.
+const SHOWN = 'Every commit of this report was already shown for review, by an earlier report in this conversation or in another window on this checkout. There is nothing to ask: do not ask about these commits again, and do not read the repository for this. If you say anything about this report, say it in one line beginning with `shiplog watch:`.';
+// How long a commit a report showed stays claimed, and how many claims a checkout keeps. A report is swept after a day.
+const CLAIMS = { keptMs: 2 * WORK.staleMs, count: 2000 };
+
+/**
+ * The commits of an event that no other event showed, all of them claimed for this one. Two windows can report
+ * changes that overlap, and an amend can end two changes at one commit: each commit is asked about once, in the
+ * first report read. The same report read again, after /clear say, shows its own again. The file holds commit ids,
+ * event ids and times only. One that cannot be understood counts as empty. When it cannot be used at all, every
+ * commit is shown: a question asked twice costs less than one never asked.
+ */
+function unclaimed(dataDir, root, id, commits) {
+  const file = filesOf(dataDir, root).claims;
+  try {
+    return withLock(dataDir, () => {
+      let held = null;
+      try { held = JSON.parse(readChecked(file)); }
+      catch (e) { if (e.code !== 'ENOENT' && !(e instanceof SyntaxError)) throw e; }
+      const now = Date.now();
+      const all = held && typeof held === 'object' && !Array.isArray(held) ? Object.entries(held) : [];
+      const claims = new Map(all.filter(([hash, v]) => COMMIT.test(hash) && Array.isArray(v) && WORK.id.test(String(v[0])) && Number.isFinite(v[1]) && now - v[1] < CLAIMS.keptMs));
+      const fresh = commits.filter((c) => !claims.has(c.hash));
+      for (const c of fresh) claims.set(c.hash, [id, now]);
+      if (fresh.length || claims.size !== all.length) {
+        const newest = [...claims].sort((a, b) => b[1][1] - a[1][1]).slice(0, CLAIMS.count);
+        replacePrivate(file, JSON.stringify(Object.fromEntries(newest)) + '\n');
+      }
+      return commits.filter((c) => claims.get(c.hash)[0] === id);
+    });
+  } catch (e) {
+    process.stderr.write(`shiplog watch: the commits that other reports showed could not be looked up (${e.message}), so these may be asked about a second time.\n`);
+    return commits;
+  }
+}
+
 /**
  * What Claude is told about one event of the monitor: the tasks its commits belong to, and in `next` what to do.
- * The commits are read again here, in a process of its own, so one that was undone since is left out. This one
- * answer holds all the instructions: after /clear the text of the skill is gone from the conversation while the
- * monitor still runs, and a second command would ask the user for permission a second time. `next` is the plugin's
- * own text only. What the repository says, its name included, stays in fields of its own: data, not instructions.
- * Nothing is read of the sessions, the queue or the notes, and nothing is written. `review` gives those instructions.
+ * The commits are read again here, in a process of its own, so one that was undone since is left out, and so is one
+ * that another report showed. This one answer holds all the instructions: after /clear the text of the skill is gone
+ * from the conversation while the monitor still runs, and a second command would ask the user for permission a second
+ * time. `next` is the plugin's own text only. What the repository says, its name included, stays in fields of its own:
+ * data, not instructions. Nothing is read of the sessions, the queue or the notes. Only the claims file is written.
+ * `review` gives those instructions.
  */
 export function watchEvent(dataDir, id, review) {
   if (!WORK.id.test(String(id))) fail('--watch-event takes the event id that the watch printed. Nothing was read.');
@@ -212,13 +250,15 @@ export function watchEvent(dataDir, id, review) {
   let event = null;
   try { event = JSON.parse(readChecked(file)); } catch { /* refused below */ }
   if (!event || typeof event.root !== 'string') fail(`--watch-event: ${file} is not an event of the watch. Nothing was read.`);
-  const tasks = tasksOf(readNew(event.root, event) ?? [], loadConfig(dataDir).ticketPattern);
+  // git is asked before the lock is taken: it can take seconds, and no other run should wait for it.
+  const commits = readNew(event.root, event) ?? [];
+  const tasks = tasksOf(commits.length ? unclaimed(dataDir, event.root, id, commits) : [], loadConfig(dataDir).ticketPattern);
   return {
     event: id,
     repo: rootName(event.root),
     warning: configState.damaged || Object.hasOwn(configState.invalid, 'ticketPattern') ? PATTERN_UNREAD : undefined,
     tasks: tasks.slice(0, OUTSIDE.branches),
     moreTasks: tasks.length > OUTSIDE.branches ? tasks.length - OUTSIDE.branches : undefined,
-    next: tasks.length ? review() : UNDONE,
+    next: tasks.length ? review() : commits.length ? SHOWN : UNDONE,
   };
 }
