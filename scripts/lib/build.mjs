@@ -47,6 +47,7 @@ function insideRepo(cwd, root) {
 }
 
 // A warning about one branch's repository is { repo, text }, so that a standup for one project can keep its own.
+// `missing` marks one about a folder that is gone: its repo is only the folder's old name.
 export function buildGroups(rawGroups, day, opts, warnings) {
   const merged = new Map();
   for (const g of rawGroups.values()) {
@@ -108,7 +109,7 @@ export function buildGroups(rawGroups, day, opts, warnings) {
     else if (gitState.missing) item.evidence = 'git-unavailable';
     else if (!m.folderExists) {
       item.evidence = 'folder-missing';
-      warnings.push({ repo: item.repo, text: `${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.` });
+      warnings.push({ repo: item.repo, missing: true, text: `${item.repo}: the folder ${m.cwd} no longer exists (a removed worktree?), so its commits could not be checked.` });
     } else if (!m.isRepo) item.evidence = 'not-a-repository';
     else {
       const before = gitState.failures;

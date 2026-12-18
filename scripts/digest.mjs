@@ -608,9 +608,14 @@ async function main() {
   if (keep) {
     // What was said in a session can name any client: a run of /shiplog:today covers every project, and what follows the
     // user's first answer is kept under the folder the session is in. So no prompt and no closing note is printed.
-    shown = built.filter((g) => keep(g.repo)).map((g) => ({ ...g, prompts: [], closingNotes: [] }));
+    // A folder that is gone is named by its old folder name only, and a folder named Wren can have held another
+    // client's checkout. So its sessions cannot be told for the project's, and are counted, not shown.
+    const gone = built.filter((g) => g.evidence === 'folder-missing' && keep(g.repo));
+    shown = built.filter((g) => keep(g.repo) && !gone.includes(g)).map((g) => ({ ...g, prompts: [], closingNotes: [] }));
     shownNotes = notes.filter((n) => keep(n.repo));
-    aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo));
+    aboutFolders = perItem.filter((w) => typeof w === 'object' && keep(w.repo) && !w.missing);
+    const goneSessions = gone.reduce((n, g) => n + g.sessions, 0);
+    if (goneSessions) warnings.push(`${goneSessions} session(s) in folders that no longer exist were left out: a folder's name can differ from its repository's, so their project cannot be checked. A digest without --repos-file shows them.`);
     const left = perItem.length - aboutFolders.length;
     if (left) warnings.push(`${left} warning(s) naming folders were left out, as a standup for one project was asked for. A digest without --repos-file shows them.`);
     // Said without the names that were left out: they can be another project's.

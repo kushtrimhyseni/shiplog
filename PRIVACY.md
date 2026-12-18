@@ -56,7 +56,10 @@ update is shown to you only.
 With a project name, the script prints only that project's sessions, commits,
 notes and warnings: the standup writes the project's repository names to a
 working file of the run, which the script reads and Claude deletes after. The
-script then prints none of your prompts and none of Claude's closing notes, since they can be about another project. The
+script then prints none of your prompts and none of Claude's closing notes, since they can be about another project. It
+also leaves out, and only counts, sessions in folders that no longer exist: such a folder is known only by its name, and a
+folder's name can differ from its repository's. With git missing, or with `--no-git`, every folder is known only by its
+name, and this check is not possible. The
 page's settings are still read into the conversation. If you consent to a manual copy, the data block of every project
 also enters the conversation. In
 Claude Code, a downloaded page is saved as a file, and Claude does not read it
