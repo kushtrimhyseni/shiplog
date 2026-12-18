@@ -119,7 +119,11 @@ never deletes those two files: delete them once you have read them. While
 entries are being queued, a copy of them, after redaction, is kept in
 `unqueued-<run>.json` in the same folder. It is removed once they are queued.
 When queueing fails it stays, and is never removed by the plugin, so that the
-entries you reviewed are not lost: queue it, or delete it. Entries already on the Work Log page are passed through it
+entries you reviewed are not lost: queue it, or delete it. It stays too, holding
+only those entries, when the queue holds another version of an entry, saved by
+another window since this run read the queue: that version is not replaced
+until you choose. To tell, a run keeps a copy of the queued entries it was
+shown in `queue-shown-<run>.json`, a working file that is removed a day later. Entries already on the Work Log page are passed through it
 when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.

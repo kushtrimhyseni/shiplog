@@ -333,6 +333,7 @@ test('a queue-only run, refused publish and retry retain the approved text', () 
   put('standup-page-'+run+'.html',page(row));
   json('--queue-entries',approved);
   assert.equal(standup().pendingCount,0);
+  waiting(); // the other window was shown the queue before it queued its change
   json('--queue-entries',put('approved-'+run+'.json',[{...row,fix:'changed in another window'}]));
   json('--queue-drop',done);
   assert.equal(JSON.parse(waiting()[0]).fix,'changed in another window');

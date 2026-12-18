@@ -139,11 +139,12 @@ In those steps, for this post:
 - Before you queue, also when a post failed, look at what is queued:
 
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-pending
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-pending --shown <run>
   ```
 
   Queueing replaces a queued entry of the same day and ticket without a word (for
-  `#12` also the same `repo`, without a ticket the same `repo` and `entryId`). If
+  `#12` also the same `repo`, without a ticket the same `repo` and `entryId`), when
+  it is still the one this command printed. If
   one is there and this draft is not already its update, show it and ask whether to
   update it. On a yes, draft it again as under "A task that is already logged". On
   a no, do not queue this draft: say that it was not saved and delete this run's
@@ -166,9 +167,13 @@ In those steps, for this post:
 
 - When an entry was posted and verified, and this conversation had queued it or an
   earlier version of it, that one is still in the queue and could be posted over the
-  new one. Take it out: print the queue with the command above, write the line of
-  that entry exactly as printed, as a JSON array with that one object, to
-  `${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and run:
+  new one. Take it out: write the line of that entry exactly as this conversation
+  queued it, as the formatting command printed it then, as a JSON array with that
+  one object, to `${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json`, and run the command
+  below. Never write a line printed after the post: another window may have queued
+  a newer version since, and that one must stay. If this conversation no longer
+  shows the line it queued, skip this, and say that `/shiplog:today` offers the
+  queued version and finds the posted one on the page.
 
   ```bash
   node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"
