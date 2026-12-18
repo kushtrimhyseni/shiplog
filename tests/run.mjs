@@ -2262,11 +2262,24 @@ try {
     const review = today.indexOf('## 4. Show the draft and wait');
     const runs = [...today.matchAll(/^node .*--format-pending\s*$/gm)].map((m) => m.index);
     ok('the queued entries are read once, before the user reviews them, so what is posted is what was shown', () => { assert.ok(review > 0); assert.equal(runs.length, 1); assert.ok(runs[0] < review); });
-    // A stop between writing the approved entries and posting them must queue them first: a later run removes
-    // approved-<run>.json after a day, and the queue is the only place the next run reads.
-    const posting = today.slice(today.indexOf('### Write the approved entries to a file'), today.indexOf('### If the post cannot be made'));
+    // After the final yes, a stop before the post is verified must queue the entries first: a later run removes
+    // approved-<run>.json after a day, and the queue is the only place the next run reads. Before that yes the
+    // user has chosen drafts only, so nothing there may queue them without a yes to queueing.
+    const finalYes = today.indexOf('Ask for a final yes');
+    const choosing = today.slice(today.indexOf('### Write the approved entries to a file'), finalYes).replace(/\s+/g, ' ');
+    const posting = today.slice(finalYes, today.indexOf('### If the post cannot be made'));
     const stops = posting.split(/\n\s*\n|\n(?=\s*(?:\d+\.|-) )/).filter((part) => /\bstop\b/.test(part));
-    ok('every place where the post stops early queues the approved entries first', () => { assert.ok(stops.length >= 5, String(stops.length)); for (const part of stops) assert.match(part, /\bqueue\b/, part.trim().slice(0, 80)); });
+    ok('every place where the post stops after the final yes queues the approved entries first', () => { assert.ok(finalYes > 0); assert.ok(stops.length >= 5, String(stops.length)); for (const part of stops) assert.match(part, /\bqueue\b/, part.trim().slice(0, 80)); });
+    const has = (re) => assert.match(choosing, re, String(re));
+    ok('a blank page that is refused or not created queues nothing until the user says yes to queueing', () => {
+      assert.doesNotMatch(choosing, /\bqueue (?:the |what was )?approved\b/i, 'a queue before the final yes');
+      has(/When the user does not want a page created, or it was not created, nothing can be posted/);
+      has(/never queue them on that choice/);
+      has(/Queue them as described below only when the user's next message says yes to queueing/);
+      has(/Without that yes, queue nothing/);
+    });
+    ok('a stop before the final yes is no reason to queue: only a yes to posting or queueing is', () => assert.match(today.slice(today.indexOf('### If the post cannot be made')).replace(/\s+/g, ' '), /This holds only once the user said yes to posting or queueing this text.*Before that yes, queue nothing/));
+    ok('text the formatter changed is shown again, and neither posted nor queued without a new yes', () => has(/wait for a yes before you post or queue it/));
     ok('the skill queues on any stop before the entries are posted and verified', () => assert.match(today.slice(today.indexOf('### If the post cannot be made')).replace(/\s+/g, ' '), /stops for any other reason before the approved entries are posted and verified/));
     // The page's settings: only the owner may write them, and nothing but the database is asked for.
     const settingsStep = today.slice(today.indexOf('### Page settings'), today.indexOf('## 6. Report'));
@@ -3610,6 +3623,9 @@ try {
         assert.match(text, /show it and ask whether to update it/);
         assert.match(text, /On a no, do not queue this draft/);
         assert.match(text, /Only when a post of it had failed, keep `approved-<run>\.json`/);
+      });
+      ok('a draft to queue whose text the formatter changed is shown again and queued only on a new yes', () => {
+        assert.match(text, /The user chose to queue the draft as it was shown\. When formatting changed it.*show the line as it now reads and ask whether to queue it\. Queue it only when the user's next message says yes/);
       });
       ok('an approved update is no duplicate, and a posted one takes its earlier version out of the queue', () => {
         assert.match(text, /the earlier entry on the page is no reason to leave it out\. It is not the final yes/);

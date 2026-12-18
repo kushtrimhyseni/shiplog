@@ -268,9 +268,9 @@ shiplog works in Claude Code only. It reads Claude Code's session files and
 posts to a claude.ai artifact, so it does not work in other coding agents such
 as Codex, even where they can install a Claude Code plugin.
 
-If artifacts are unavailable in a session, approved entries are queued on the
-machine and offered again on the next run. If the queue cannot be written
-either, Claude names the file in the plugin's data folder that keeps them, with
+If artifacts are unavailable in a session, Claude offers to queue the entries on
+the machine, queues them only on your yes, and the next run offers them again.
+If the queue cannot be written either, Claude names the file in the plugin's data folder that keeps them, with
 secrets hidden, until you ask Claude to queue them. Standup can summarize just the
 local queue with your consent. If database tools are unavailable, page
 settings may be unavailable and standup falls back to repository names.

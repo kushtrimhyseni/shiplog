@@ -152,7 +152,7 @@ Then ask what to include. This is a draft selection only. The user may edit, dro
 done outside Claude Code such as reviews. For work the user adds, ask for its
 ticket as in step 2, and which repository it belongs to, before you draft it.
 
-Do not post anything until the user says yes in this conversation.
+Do not post or queue anything until the user says yes in this conversation.
 
 ## 5. Post to the Work Log artifact
 

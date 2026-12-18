@@ -26,7 +26,7 @@ secret redaction once more. If it also prints a line that starts with
 `shiplog: redaction changed entry`, a text the user approved was changed, and
 `[redacted]` now stands in it. The number in that line counts the entries in
 the file from 1. Show the user each of those entries as its
-line now reads, and wait for a yes before you post. If an entry lost its
+line now reads, and wait for a yes before you post or queue it. If an entry lost its
 meaning, the user can word it again: write the file again and run the command
 again. Never post the wording from before the redaction. If the user declines
 an entry instead, write the file again without it and run the command again,
@@ -65,9 +65,16 @@ folder as `directory`. Publish that file with the artifact tool
 The tool refuses files in the plugin's own folder, so never publish from
 there, and never type the page out into another tool. Delete that folder and
 the transfer request once the tool has answered, also when it fails. If the
-page was not created, tell the user what the tool said and queue the approved
-entries as described below. Otherwise confirm its address before saving.
-Follow `--doc settings` for address changes.
+page was not created, tell the user what the tool said. Otherwise confirm its
+address before saving. Follow `--doc settings` for address changes.
+
+When the user does not want a page created, or it was not created, nothing can
+be posted. So far the user has chosen drafts only: never queue them on that
+choice. Offer to queue them on this machine instead, show all formatted fields
+of every line as described below, and ask. Queue them as described below only
+when the user's next message says yes to queueing. Without that yes, queue
+nothing. On a no, delete `approved-<run>.json` and say that nothing was posted
+or queued.
 
 Resolve the exact saved URL with `get_artifact`. Check the artifact id,
 owner, current audience (private, shared, public or unknown), and edit access.
@@ -142,8 +149,10 @@ After an upgrade, repeat the final review for the new revision.
 
 When artifacts are not available in this session, publishing is refused, the
 verification fails, or this step stops for any other reason before the
-approved entries are posted and verified, do not lose the work. Queue what
-was approved:
+approved entries are posted and verified, do not lose the work. This holds
+only once the user said yes to posting or queueing this text: the final yes
+above, or a yes to queueing. Before that yes, queue nothing: offer to queue,
+and queue only on a yes to that. Queue what was approved:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --queue-entries "${CLAUDE_PLUGIN_DATA}/approved-<run>.json"
