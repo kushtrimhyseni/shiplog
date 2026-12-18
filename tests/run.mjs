@@ -1019,18 +1019,31 @@ try {
     const note = (dir) => { fs.writeFileSync(work(dir, 'note-draft'), 'a call about the launch'); return ['--add-note', work(dir, 'note-draft'), '--no-git']; };
     const set = () => ['--set', 'recordSessionTime=true'];
     // One line that names the file, with no stack after it: the run stopped at the read, not at a write that went wrong.
-    const stopped = (r, name) => { assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /^shiplog: .+ could not be read .*Nothing was changed\.\n$/); assert.ok(r.stderr.includes(name), r.stderr); };
+    // A run that was to queue entries adds one line: where it kept them.
+    const queues = (args) => args[0] === '--queue-entries';
+    const stopped = (r, name, args) => {
+      assert.equal(r.status, 2, r.stderr);
+      const [first, ...more] = r.stderr.split('\n').filter(Boolean);
+      assert.match(first + '\n', /^shiplog: .+ could not be read .*Nothing was changed\.\n$/); assert.ok(first.includes(name), r.stderr);
+      assert.deepEqual(more.map((line) => /^shiplog: The entries were not queued\. They are kept, with secrets hidden, in .+unqueued-[0-9a-f]{12}\.json /.test(line)), queues(args) ? [true] : []);
+    };
     // `others` are commands that write another file and only report this one.
     for (const [name, write, others] of [['pending.jsonl', queue, [set]], ['notes.jsonl', note, []], ['config.json', set, [queue]]]) {
       const dir = path.join(tmp, 'unreadable-' + name);
       fs.mkdirSync(path.join(dir, name), { recursive: true });
       const own = write(dir), rest = others.map((other) => other(dir));
-      // Nothing is added to the data folder: no new file beside the old one, no half-written one, no lock.
+      // Nothing is added to the data folder: no new file beside the old one, no half-written one, no lock. Only the
+      // copy of entries that were to be queued, which is then removed here for the next command.
       const before = fs.readdirSync(dir).sort();
-      const same = () => { assert.deepEqual(fs.readdirSync(dir).sort(), before); assert.ok(fs.statSync(path.join(dir, name)).isDirectory()); };
-      ok(`${name} that cannot be read stops the command that writes it, and nothing is written`, () => { stopped(run(dir, own), name); same(); });
-      for (const args of rest) ok(`it also stops ${args[0]}, before that command has saved anything`, () => { stopped(run(dir, args), name); same(); });
-      ok('and it stops a digest, which would have shown the file as empty', () => { stopped(run(dir, ['--root', path.join(tmp, 'none')]), name); same(); });
+      const same = (args) => {
+        const kept = queues(args) ? [path.basename(args[1]).replace(/^approved-/, 'unqueued-')] : [];
+        assert.deepEqual(fs.readdirSync(dir).sort(), [...before, ...kept].sort()); assert.ok(fs.statSync(path.join(dir, name)).isDirectory());
+        for (const file of kept) fs.rmSync(path.join(dir, file));
+      };
+      ok(`${name} that cannot be read stops the command that writes it, and nothing is written`, () => { stopped(run(dir, own), name, own); same(own); });
+      for (const args of rest) ok(`it also stops ${args[0]}, before that command has saved anything`, () => { stopped(run(dir, args), name, args); same(args); });
+      const digestArgs = ['--root', path.join(tmp, 'none')];
+      ok('and it stops a digest, which would have shown the file as empty', () => { stopped(run(dir, digestArgs), name, digestArgs); same(digestArgs); });
       fs.rmdirSync(path.join(dir, name));
       ok('once it is gone the file reads as empty again, and the command works', () => { const r = run(dir, own); assert.equal(r.status, 0, r.stderr); assert.ok(fs.statSync(path.join(dir, name)).isFile()); });
     }
@@ -1039,8 +1052,8 @@ try {
       const dir = path.join(tmp, 'unreadable-link'); fs.mkdirSync(dir);
       const link = path.join(dir, 'pending.jsonl');
       fs.symlinkSync(link, link);
-      const r = run(dir, queue(dir));
-      ok('a queue that is a link to itself is left as it is', () => { stopped(r, 'pending.jsonl'); assert.ok(fs.lstatSync(link).isSymbolicLink()); });
+      const args = queue(dir), r = run(dir, args);
+      ok('a queue that is a link to itself is left as it is', () => { stopped(r, 'pending.jsonl', args); assert.ok(fs.lstatSync(link).isSymbolicLink()); });
     }
   }
 
@@ -2391,7 +2404,7 @@ try {
       const stale = [...oldNames.map((name) => make(name)), ...Object.keys(WORK_EXT).map((kind) => make(path.basename(work(sd, kind, 7))))];
       const fresh = [...Object.keys(WORK_EXT).map((kind) => work(sd, kind, 8)), ...['approved-2026-12-02-zz99zz.json', 'queue-done-zz99zz.json', 'declaration-zz99zz.json'].map((name) => path.join(sd, name))];
       for (const f of fresh) fs.writeFileSync(f, 'of a run that is open');
-      const kept = ['config.json', 'notes.jsonl', 'pending.jsonl', 'notes-unreadable.txt', 'pending-unreadable.txt', '.lock',
+      const kept = ['config.json', 'notes.jsonl', 'pending.jsonl', 'notes-unreadable.txt', 'pending-unreadable.txt', '.lock', 'unqueued-000000000007.json',
         'note-draft-backup.txt', 'note-draft-0000000000007.txt', 'note-draft-00000000000G.txt', 'standup-page-000000000007.htm', 'my-note-draft-000000000007.txt',
         'approved.json', 'queue-done.json', 'declaration.json', 'approved-2026-12-01-ab12cde.json', 'approved-2026-12-01-XY12ZW.json', 'approved-20261201-ab12cd.json', 'queue-done-ab12c.json', 'declaration-ab12cd.txt', 'page-old.htm', 'page-older.html',
       ].map((name) => make(name, name === 'config.json' ? '{}' : 'kept'));

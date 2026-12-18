@@ -109,7 +109,11 @@ command that rewrites them: queueing, posting or dropping an entry, or
 clearing notes. A line of the queue or of the notes that cannot be read is
 moved to `pending-unreadable.txt` or `notes-unreadable.txt` in the same
 folder, as it was and without redaction, so that nothing is lost. The plugin
-never deletes those two files: delete them once you have read them. Entries already on the Work Log page are passed through it
+never deletes those two files: delete them once you have read them. While
+entries are being queued, a copy of them, after redaction, is kept in
+`unqueued-<run>.json` in the same folder. It is removed once they are queued.
+When queueing fails it stays, and is never removed by the plugin, so that the
+entries you reviewed are not lost: queue it, or delete it. Entries already on the Work Log page are passed through it
 when the page is rebuilt and when a standup reads them; until then the page
 keeps them as they were posted. Redaction is best effort and can miss a
 secret or a piece of personal data.

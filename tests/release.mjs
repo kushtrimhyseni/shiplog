@@ -876,3 +876,52 @@ test('a name that differs only in inner spaces still takes the last line', () =>
   assert.deepEqual([fixes(onPage(r.html)), fixes(standupFrom(html, '2026-12-11').entries)], [['third'], ['third']]);
   assert.deepEqual([r.entries, r.superseded.length, r.linesIn], [1, 2, 3]);
 });
+
+/* ---- finding 14 of the 1.6.2 review: a failed queue keeps the reviewed entries ---- */
+const keptOf = (dir, id = run) => path.join(dir, 'unqueued-' + id + '.json');
+const dayOld = (file) => { const t = new Date(Date.now() - 25 * 60 * 60 * 1000); fs.utimesSync(file, t, t); };
+const secretRow = { ...row, title: 'Rotate password=Fake909 for the API' };
+test('a queue that cannot be written keeps the entries, secrets hidden, past the cleanup a day later', () => {
+  const { dir, put, cli, json } = fixture();
+  const approved = put('approved-' + run + '.json', [secretRow]);
+  fs.mkdirSync(path.join(dir, 'pending.jsonl'));          // a queue that cannot be read or written
+  const failed = cli('--queue-entries', approved);
+  assert.equal(failed.status, 2);
+  assert.ok(failed.stderr.includes(keptOf(dir)), failed.stderr);
+  assert.doesNotMatch(failed.stderr, /Fake909/);
+  const kept = fs.readFileSync(keptOf(dir), 'utf8');
+  assert.doesNotMatch(kept, /Fake909/);
+  assert.match(kept, /Rotate password=\[redacted\]/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(keptOf(dir)).mode & 0o077, 0);
+  // The queue is repaired. A day later any command removes the working files of that run, and keeps the copy.
+  fs.rmdirSync(path.join(dir, 'pending.jsonl'));
+  dayOld(approved); dayOld(keptOf(dir));
+  assert.equal(cli('--settings').status, 0);
+  assert.ok(!fs.existsSync(approved));
+  assert.ok(fs.existsSync(keptOf(dir)));
+  // Queued later from the copy: the same line as a direct queue, and the copy is gone.
+  const later = json('--queue-entries', keptOf(dir));
+  assert.equal(later.pendingCount, 1);
+  assert.equal(later.redactedEntries, undefined);
+  assert.ok(!fs.existsSync(keptOf(dir)));
+  const direct = fixture();
+  direct.json('--queue-entries', direct.put('approved-' + run + '.json', [secretRow]));
+  assert.equal(fs.readFileSync(path.join(dir, 'pending.jsonl'), 'utf8'), fs.readFileSync(path.join(direct.dir, 'pending.jsonl'), 'utf8'));
+});
+test('a queue that works, or a file that is refused, leaves no kept copy', () => {
+  const { dir, put, cli, json } = fixture();
+  json('--queue-entries', put('approved-' + run + '.json', [row]));
+  assert.ok(!fs.existsSync(keptOf(dir)));
+  const bad = cli('--queue-entries', put('approved-' + run + '.json', '[{"date":"not-a-date","title":"x"}]'));
+  assert.equal(bad.status, 2);
+  assert.ok(!fs.existsSync(keptOf(dir)));
+  assert.doesNotMatch(bad.stderr, /unqueued-/);
+});
+test('a kept copy is queued only under its own name', () => {
+  const { dir, put, cli } = fixture();
+  for (const name of ['unqueued.json', 'unqueued-' + run + '.txt', 'unqueued-XYZ.json']) {
+    const r = cli('--queue-entries', put(name, [row]));
+    assert.equal(r.status, 2, name);
+    assert.ok(!fs.existsSync(path.join(dir, 'pending.jsonl')), name);
+  }
+});

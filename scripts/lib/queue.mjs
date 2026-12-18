@@ -7,6 +7,14 @@ import { entryKey, historicalReader } from './entries.mjs';
 function pendingFile(dataDir) { return path.join(dataDir, 'pending.jsonl'); }
 
 /**
+ * The copy of the entries a run is about to queue, with secrets hidden: written before the queue is read, removed
+ * once the entries are queued. A queue that cannot be written leaves it for the user. Its name is not a working
+ * file's, so the cleanup of a day later leaves it alone.
+ */
+export const keptCopy = (dataDir, run) => path.join(dataDir, 'unqueued-' + run + '.json');
+export const keptRun = (file) => /^unqueued-([0-9a-f]{12})\.json$/.exec(path.basename(String(file)))?.[1] ?? null;
+
+/**
  * Queued entries, redacted as they would be today: one queued by an earlier version was saved before redaction,
  * or under older rules. The file is not written here; every command that rewrites it stores what was read.
  * Lines that cannot be read are returned apart, as `damaged`, so that nothing is lost unseen.
