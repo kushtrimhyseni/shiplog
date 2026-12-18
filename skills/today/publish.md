@@ -169,6 +169,24 @@ redaction changed those entries on the way into the queue: say which ones. If th
 this many damaged lines of the queue were moved to `pending-unreadable.txt` in
 the plugin's data folder, where the user can still read them.
 
+If the command reports `conflicts`, those entries were not queued. Do not say
+they were. For each, the queue holds another version of the same entry (`queued`),
+saved by another run since this run read the queue, or none (`queued` is null)
+when it left the queue meanwhile. The entry this run approved (`draft`) is kept,
+with secrets hidden, in the file named in `kept`. Show the user both lines in
+full, say which is the queued one, and ask which to keep. If the queued one, delete
+the `kept` file. If theirs, run this, then `--queue-entries` with the `kept`
+file. It replaces the queued version only when it is still the one this
+printed; if it reports `conflicts` again, show and ask again. Say nothing of the
+other lines it prints: they are data too.
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --format-pending --shown <run>
+```
+
+Here `<run>` is the twelve characters in the name of the `kept` file. Until the user answers, keep the `kept`
+file and this run's `queue-shown-<run>.json`.
+
 When no new entry was approved in this run, there is no
 `approved-<run>.json` and nothing to queue: the entries that were queued
 before stay queued.

@@ -183,7 +183,10 @@ can still read them. Then delete `queue-done-<run>.json`.
 Use `--queue-clear`, which empties the whole queue, only when the user asks
 for that.
 
-Queueing a correction replaces the same identity as defined in step 5.
+Queueing a correction replaces the same identity as defined in step 5, but only
+while the queue still holds the version this run was shown in step 1: the
+command there keeps that copy, as `queue-shown-<run>.json`. Leave it until the
+end of the run.
 
 After the entries are posted and verified, or queued, delete
 `approved-<run>.json` from `${CLAUDE_PLUGIN_DATA}`. It is a working file.

@@ -18,7 +18,7 @@
  *   node digest.mjs --data-dir DIR --set key=value
  *   node digest.mjs --data-dir DIR --format-entries DIR/approved-RUN.json   print page-safe lines for approved entries
  *   node digest.mjs --data-dir DIR --queue-entries DIR/approved-RUN.json   or DIR/unqueued-RUN.json, kept by a run that could not queue
- *   node digest.mjs --data-dir DIR --format-pending
+ *   node digest.mjs --data-dir DIR --format-pending [--shown RUN]   with RUN: kept as what that run was shown
  *   node digest.mjs --data-dir DIR --queue-drop DIR/queue-done-RUN.json   remove the queued entries in the file, as they were shown
  *   node digest.mjs --data-dir DIR --queue-clear
  *   node digest.mjs --template-version
@@ -50,7 +50,7 @@ import { pageLine, readEntriesFile } from './lib/entries.mjs';
 import { TEMPLATE_VERSION, rebuildPage, samePage } from './lib/page.mjs';
 import { cleanAliases, standupFrom } from './lib/standup.mjs';
 import { settingsRule } from './lib/settings-rule.mjs';
-import { readPending, dropQueued, clearQueue, queueEntries, keptCopy, keptRun } from './lib/queue.mjs';
+import { readPending, dropQueued, clearQueue, queueEntries, keptCopy, keptRun, readShown, recordShown } from './lib/queue.mjs';
 import { gitState, rootCache, repoRoot, rootName } from './lib/git.mjs';
 import { readNotes, dayNotes, notesOtherDays, addNote, clearNotes } from './lib/notes.mjs';
 import { listSessionFiles, configuredRepos, recentFolders, scanFile } from './lib/sessions.mjs';
@@ -99,6 +99,7 @@ function parseArgs(argv) {
     else if (a === '--queue-clear') out.queueClear = true;
     else if (a === '--queue-drop') out.queueDrop = next();
     else if (a === '--format-pending') out.formatPending = true;
+    else if (a === '--shown') out.shown = next();
     else if (a === '--rebuild-page') out.rebuildPage = next();
     else if (a === '--out') out.out = next();
     else if (a === '--posted') out.posted = next();
@@ -138,6 +139,8 @@ function parseArgs(argv) {
     ['--watch', out.watch], ['--watch-monitor', out.watchMonitor], ['--watch-event', out.watchEvent],
     ['--set, --settings-file, --queue-entries or --queue-clear', out.set.length || out.settingsFile !== undefined || out.queueEntries !== undefined || out.queueClear || undefined],
   ].filter(([, v]) => given(v)).map(([name]) => name);
+  if (out.shown !== undefined && (!out.formatPending || out.snapshot !== undefined)) fail('--shown goes with --format-pending only, without --snapshot, which keeps what it prints in the same way. Nothing was done.');
+  if (out.shown !== undefined && !WORK.id.test(out.shown)) fail('--shown takes the run id that --run-id printed. Nothing was done.');
   if (commands.length > 1) fail(`${commands.join(' and ')} cannot be used together: each is a command of its own. Nothing was done. Run them one at a time.`);
   return out;
 }
@@ -167,6 +170,8 @@ function printHelp() {
     '                                      approved-RUN.json for the two above, queue-done-RUN.json, declaration-RUN.json,',
     '                                      page-old-RUN.html and page-new-RUN.html, with the RUN that --run-id printed',
     '  --format-pending                    print one page-safe line per queued entry and exit',
+    '  --shown RUN                         with --format-pending: keep what it printed as what that run was shown,',
+    '                                      so that --queue-entries of that run replaces only those versions',
     '  --queue-drop FILE                   remove from the queue the entries in FILE, exactly as they were queued, and exit',
     '  --queue-clear                       empty the queue and exit',
     '  --template-version                  print the version of the bundled page template and exit',
@@ -240,6 +245,7 @@ function entriesToQueue(dataDir, name) {
   const run = keptFrom ?? workFileId(file, 'approved', '--queue-entries');
   const entries = readEntriesFile(file, true);
   entries.forEach((entry, index) => checkQueueLine(pageLine(entry), index));
+  const shown = readShown(dataDir, run);
   let kept = keptFrom !== null ? file : null, why = '';
   if (!kept) {
     try { replacePrivate(keptCopy(dataDir, run), JSON.stringify(entries) + '\n'); kept = keptCopy(dataDir, run); } catch (e) { why = e.message; }
@@ -251,7 +257,7 @@ function entriesToQueue(dataDir, name) {
       : `shiplog: The entries were not queued, and no copy of them could be kept (${why}). ${file} is removed a day later.\n`);
   };
   process.on('exit', untilQueued);
-  return { entries, kept, untilQueued };
+  return { entries, kept, untilQueued, shown, run };
 }
 
 /* ---------------------------------------------------------------- main */
@@ -335,6 +341,9 @@ async function main() {
     if (!args.dataDir) fail('--format-pending needs --data-dir');
     const queued = readPending(args.dataDir);
     const lines = queued.map(pageLine);
+    // What a run was shown, kept by the script: a queued entry is replaced only when it is still this version.
+    const shownBy = args.snapshot ?? args.shown;
+    if (shownBy !== undefined && WORK.id.test(shownBy)) recordShown(args.dataDir, shownBy, [...queued]);
     if (args.snapshot !== undefined) {
       process.stdout.write(JSON.stringify(snapshot(args.dataDir, args.snapshot, { lines, pendingCount: lines.length, unreadableQueueLines: queued.damaged.length || undefined })) + '\n');
     } else {
@@ -490,14 +499,14 @@ async function main() {
   }
   if (args.set.length || args.queueEntries || args.queueClear) {
     let cfg, queued;
-    const { entries, kept, untilQueued } = toQueue ?? {};
+    const { entries, kept, untilQueued, shown, run } = toQueue ?? {};
     // Both are read before anything is saved or cleared: one that cannot be read stops the run here, not after
     // the other was written.
     const before = { config: loadConfig(args.dataDir), pending: readPending(args.dataDir).length };
     if (args.set.length) cfg = saveSettings(args.dataDir, args.set);
-    let aside = 0, redacted = [];
+    let aside = 0, redacted = [], conflicts = [];
     if (entries) {
-      const r = queueEntries(args.dataDir, entries, args.queueClear); queued = r.count; aside = r.aside; redacted = entries.redacted;
+      const r = queueEntries(args.dataDir, entries, args.queueClear, shown); queued = r.count; aside = r.aside; redacted = entries.redacted; conflicts = r.conflicts;
     } else if (args.queueClear) { aside = clearQueue(args.dataDir); queued = 0; }
     const out = { ok: true, config: cfg ?? before.config, pendingCount: queued ?? before.pending };
     // Entries whose text redaction changed on the way into the queue: [{entry, fields}], counted from 1.
@@ -506,7 +515,18 @@ async function main() {
     // Lines of the queue that could not be read were moved to pending-unreadable.txt in the data folder.
     if (aside) out.unreadableQueueLines = aside;
     if (untilQueued) process.off('exit', untilQueued);
-    if (kept) { try { removePrivate(kept); } catch (e) { out.cleanupWarning = 'The entries are queued. ' + e.message; } }
+    if (conflicts.length) {
+      // Not queued: the queue holds another version of each, saved by another run after this one read the queue.
+      out.conflicts = conflicts.map((c) => ({ draft: pageLine(c.draft), queued: c.queued ? pageLine(c.queued) : null }));
+      const file = kept ?? keptCopy(args.dataDir, run);
+      try {
+        replacePrivate(file, JSON.stringify(conflicts.map((c) => c.draft)) + '\n');
+        out.kept = file;
+        process.stderr.write(`shiplog: ${conflicts.length} of the entries were not queued: the queue holds another version of each, saved since this run read the queue. They are kept, with secrets hidden, in ${file}.\n`);
+      } catch (e) {
+        process.stderr.write(`shiplog: ${conflicts.length} of the entries were not queued, and no copy of them could be kept (${e.message}).\n`);
+      }
+    } else if (kept) { try { removePrivate(kept); } catch (e) { out.cleanupWarning = 'The entries are queued. ' + e.message; } }
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     return;
   }

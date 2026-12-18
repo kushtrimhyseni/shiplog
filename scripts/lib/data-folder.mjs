@@ -287,6 +287,8 @@ export const WORK = {
     'watch-last': '.json',
     // The commits each report of the watch showed, so that another report does not ask about them again.
     'watch-claims': '.json',
+    // The queued entries a run was shown, written by --format-pending for --queue-entries of the same run.
+    'queue-shown': '.json',
   },
   // The names these files had before: one for every run, or with six characters that Claude picked.
   old: [

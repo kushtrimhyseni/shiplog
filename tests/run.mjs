@@ -62,7 +62,7 @@ const sh = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodin
 const node = (args, opts = {}) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts });
 const digest = (root, ...args) => JSON.parse(node(['--root', root, ...args]));
 // A working file of one run: <kind>-<run><ext>, as the skills name it with the id that --run-id prints.
-const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json', 'watch-event': '.json', 'watch-claims': '.json' };
+const WORK_EXT = { review: '.json', observed: '.json', settings: '.json', transfer: '.json', snapshot: '.json', 'note-draft': '.txt', 'standup-page': '.html', 'standup-aliases': '.json', 'standup-project': '.txt', 'standup-repos': '.json', approved: '.json', 'queue-done': '.json', declaration: '.json', 'page-old': '.html', 'page-new': '.html', posted: '.json', 'watch-event': '.json', 'watch-claims': '.json', 'queue-shown': '.json' };
 const runOf = (n) => n.toString(16).padStart(12, '0');
 const work = (dir, kind, n = 1) => path.join(dir, `${kind}-${runOf(n)}${WORK_EXT[kind]}`);
 // Tests that replace the environment still pass on the time zone, so "today" means the same day in the
@@ -1957,7 +1957,7 @@ try {
       fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'ACME-9', title: 'Removed </script> & <!-- <script>', type: 'bug', why: 'APPEND-NEW-ENTRIES-ABOVE' }]));
       const printed = node(['--data-dir', hostileData, '--format-entries', hostileFile]);
       node(['--data-dir', hostileData, '--queue-entries', hostileFile]);
-      const queued = node(['--data-dir', hostileData, '--format-pending']);
+      const queued = node(['--data-dir', hostileData, '--format-pending', '--shown', runOf(1)]);
       ok('format-entries and format-pending print escaped lines', () => { for (const out of [printed, queued]) { assert.ok(!/[<>&]/.test(out)); assert.ok(!out.includes('APPEND-NEW-ENTRIES-ABOVE')); assert.equal(JSON.parse(out).title, 'Removed </script> & <!-- <script>'); } });
       fs.writeFileSync(hostileFile, JSON.stringify([{ date: '2026-12-03', ticket: 'acme-9', title: 'Corrected wording', type: 'bug' }]));
       const after = JSON.parse(node(['--data-dir', hostileData, '--queue-entries', hostileFile]));
@@ -1988,6 +1988,7 @@ try {
       const reviewed = node(['--data-dir', data, '--format-pending']).trim().split('\n').map((l) => JSON.parse(l));
       const changed = { ...reviewed[0], title: 'A newer wording' };
       fs.writeFileSync(file, JSON.stringify([{ date: '2026-12-04', ticket: 'ACME-900', title: 'queued meanwhile' }, changed]));
+      node(['--data-dir', data, '--format-pending', '--shown', runOf(1)]);              // the other run was shown the queue
       node(['--data-dir', data, '--queue-entries', file]);
       const done = work(data, 'queue-done');
       fs.writeFileSync(done, JSON.stringify(reviewed));
@@ -1997,6 +1998,75 @@ try {
       const again = JSON.parse(node(['--data-dir', data, '--queue-drop', done]));
       ok('dropping them a second time drops nothing', () => { assert.equal(again.dropped, 0); assert.equal(again.pendingCount, 2); });
       ok('the list of posted entries must be in the data folder too', () => assert.throws(() => node(['--data-dir', data, '--queue-drop', work(tmp, 'queue-done')])));
+    }
+    {
+      // Two runs can queue the same work. A run replaces a queued version only when it is the one it was shown: a retry
+      // with an older draft never overwrites a newer wording, and the draft is kept and offered, not lost.
+      const cd = path.join(tmp, 'queue-conflict'); fs.mkdirSync(cd, { mode: 0o700 });
+      const entry = (title, ticket = 'ACME-77') => ({ date: '2026-12-05', ticket, title });
+      const queueAs = (n, entries, file = work(cd, 'approved', n)) => {
+        if (entries) fs.writeFileSync(file, JSON.stringify(entries));
+        const r = spawnSync(process.execPath, [script, '--data-dir', cd, '--queue-entries', file], { encoding: 'utf8' });
+        assert.equal(r.status, 0, r.stderr);
+        return { ...JSON.parse(r.stdout), stderr: r.stderr };
+      };
+      const shownTo = (n) => node(['--data-dir', cd, '--format-pending', '--shown', runOf(n)]);
+      const titles = () => node(['--data-dir', cd, '--format-pending']).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l).title).sort();
+      const line = (e) => node(['--data-dir', cd, '--format-entries', (fs.writeFileSync(work(cd, 'approved', 99), JSON.stringify([e])), work(cd, 'approved', 99))]).trim();
+      const kept = (n) => path.join(cd, 'unqueued-' + runOf(n) + '.json');
+      const refused = (args) => { try { node(args); return null; } catch (e) { return String(e.stderr || e.message); } };
+      queueAs(1, [entry('v1')]);
+      shownTo(2); shownTo(3);
+      ok('a run shown the queued version replaces it with its own', () => {
+        const r = queueAs(3, [entry('v2')]);
+        assert.equal(r.conflicts, undefined);
+        assert.deepEqual(titles(), ['v2']);
+      });
+      ok('a run shown an older version does not overwrite the newer one: its draft is kept, and the rest is queued', () => {
+        const r = queueAs(2, [entry('stale retry'), entry('other', 'ACME-78')]);
+        assert.deepEqual(r.conflicts, [{ draft: line(entry('stale retry')), queued: line(entry('v2')) }]);
+        assert.deepEqual(titles(), ['other', 'v2']);
+        assert.equal(r.kept, kept(2));
+        assert.deepEqual(JSON.parse(fs.readFileSync(kept(2), 'utf8')).map((e) => e.title), ['stale retry']);
+        assert.match(r.stderr, /not queued/);
+      });
+      ok('the same draft queued again, blind, conflicts again', () => {
+        assert.equal(queueAs(2, [entry('stale retry')]).conflicts.length, 1);
+        assert.equal(queueAs(2, null, kept(2)).conflicts.length, 1);
+        assert.deepEqual(titles(), ['other', 'v2']);
+      });
+      ok('the kept draft, queued after the queue was shown again, replaces the version shown', () => {
+        shownTo(2);
+        const r = queueAs(2, null, kept(2));
+        assert.equal(r.conflicts, undefined);
+        assert.deepEqual(titles(), ['other', 'stale retry']);
+        assert.ok(!fs.existsSync(kept(2)));
+      });
+      ok('a run that was not shown the queue does not replace a queued entry', () => {
+        const r = queueAs(4, [entry('blind')]);
+        assert.deepEqual(r.conflicts, [{ draft: line(entry('blind')), queued: line(entry('stale retry')) }]);
+        assert.deepEqual(titles(), ['other', 'stale retry']);
+      });
+      ok('a draft the run did not change leaves a newer version alone, and an identical one changes nothing', () => {
+        shownTo(5); shownTo(6);
+        queueAs(6, [entry('v3')]);
+        const r = queueAs(5, [entry('stale retry'), entry('other', 'ACME-78')]);
+        assert.equal(r.conflicts, undefined);
+        assert.deepEqual(titles(), ['other', 'v3']);
+      });
+      ok('an entry taken out of the queue meanwhile is a conflict for a changed draft', () => {
+        shownTo(7);
+        fs.writeFileSync(work(cd, 'queue-done', 7), JSON.stringify([JSON.parse(line(entry('v3')))]));
+        node(['--data-dir', cd, '--queue-drop', work(cd, 'queue-done', 7)]);
+        const r = queueAs(7, [entry('v4')]);
+        assert.deepEqual(r.conflicts, [{ draft: line(entry('v4')), queued: null }]);
+        assert.deepEqual(titles(), ['other']);
+      });
+      ok('the shown copy holds the queued entries of that run, and only in the data folder', () => {
+        assert.ok(fs.existsSync(work(cd, 'queue-shown', 5)));
+        assert.match(refused(['--data-dir', cd, '--format-pending', '--shown', '../x']), /--shown/);
+        assert.match(refused(['--data-dir', cd, '--shown', runOf(5)]), /--shown/);
+      });
     }
     node(['--data-dir', data, '--queue-clear']);
     ok('empties the queue', () => assert.equal(digest(path.join(tmp, 'none'), '--data-dir', data).pending.length, 0));
@@ -2870,6 +2940,7 @@ try {
     {
       seed();
       const was = shown();
+      node(['--data-dir', qd, '--format-pending', '--shown', runOf(1)]);                // the other run was shown it
       queue([{ date: old.date, ticket: old.ticket, repo: old.repo, title: 'A newer wording' }]);
       const r = drop(was);
       ok('a newer wording of it, queued meanwhile, stays', () => { assert.equal(r.dropped, 0); assert.deepEqual(shown().map((e) => e.title), ['A newer wording']); });
@@ -3749,7 +3820,7 @@ try {
       ok('the review stands alone: its commands have the folders written in, and no command comes before the draft', () => {
         assert.doesNotMatch(plain().next, /\$\{CLAUDE_/);
         const commands = raw.split('\n').map((l) => l.trim()).filter((l) => l.includes('digest.mjs'));
-        assert.deepEqual(commands, ['--run-id', '--settings', '--doc publish', '--format-pending', '--queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"'].map((c) => 'node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" ' + c));
+        assert.deepEqual(commands, ['--run-id', '--settings', '--doc publish', '--format-pending --shown <run>', '--queue-drop "${CLAUDE_PLUGIN_DATA}/queue-done-<run>.json"'].map((c) => 'node "${CLAUDE_PLUGIN_ROOT}/scripts/digest.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" ' + c));
         const [draft, post, command] = [/^## Draft$/m, /^## Post$/m, /digest\.mjs/].map((re) => raw.search(re));
         assert.ok(draft >= 0 && draft < post && post < command);
         assert.match(text, /Until the user chooses what to do with the draft, run no other command/);
@@ -3785,6 +3856,21 @@ try {
       ok('an approved update is no duplicate, and a posted one takes its earlier version out of the queue', () => {
         assert.match(text, /the earlier entry on the page is no reason to leave it out\. It is not the final yes/);
         assert.match(text, /this conversation had queued it or an earlier version of it.*Take it out/);
+      });
+      ok('the drop takes out the line as this conversation queued it, never one printed after the post', () => {
+        assert.match(text, /write the line of that entry exactly as this conversation queued it, as the formatting command printed it then/);
+        assert.match(text, /Never write a line printed after the post: another window may have queued a newer version since/);
+        assert.doesNotMatch(text, /print the queue with the command above/);
+        assert.match(text, /replaces a queued entry .* when it is still the one this command printed/);
+      });
+      ok('a queue conflict is said, shown and asked about, never reported as queued', () => {
+        const publish = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'publish.md'), 'utf8').replace(/\s+/g, ' ');
+        assert.match(publish, /If the command reports `conflicts`, those entries were not queued\. Do not say they were\./);
+        assert.match(publish, /Show the user both lines in full, say which is the queued one, and ask which to keep/);
+        assert.match(publish, /If theirs, run this, then `--queue-entries` with the `kept` file/);
+        assert.match(publish, /--format-pending --shown <run>/);
+        const today = fs.readFileSync(path.join(here, '..', 'skills', 'today', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+        assert.match(today, /only while the queue still holds the version this run was shown in step 1/);
       });
       ok('the review asks one thing at a time, after the work in hand, and never works out hours', () => {
         assert.match(text, /finish that first and ask at the end of that turn/);
