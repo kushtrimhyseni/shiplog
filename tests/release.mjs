@@ -946,3 +946,57 @@ test('a kept copy is queued only under its own name', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'pending.jsonl')), name);
   }
 });
+
+/* ---- the line that says a newer release is out ---- */
+// The hook's own command, on a copy where Claude Code installs it. The download is replaced, and each one is counted.
+function updateFixture(where = 'plugins/cache/kushtrimhyseni/shiplog/1.9.0') {
+  const { dir, put } = fixture();
+  const plugin = path.join(dir, ...where.split('/')), data = path.join(dir, 'data');
+  for (const name of ['scripts', 'hooks']) fs.cpSync(new URL('../' + name, import.meta.url), path.join(plugin, name), { recursive: true });
+  fs.mkdirSync(path.join(plugin, '.claude-plugin'));
+  fs.writeFileSync(path.join(plugin, '.claude-plugin/plugin.json'), '{"version":"1.9.0"}');
+  const hooks = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks/hooks.json'), 'utf8')).hooks.SessionStart;
+  const command = hooks[0].hooks[0].command.replace('${CLAUDE_PLUGIN_ROOT}', () => plugin).replace('${CLAUDE_PLUGIN_DATA}', () => data);
+  const asked = path.join(dir, 'asked');
+  const start = (reply, env = {}) => {
+    const stub = put('stub.cjs', `globalThis.fetch = async () => { require('node:fs').appendFileSync(${JSON.stringify(asked)}, 'x'); ${reply} };`);
+    const clean = { ...process.env, ...env, NODE_OPTIONS: '--require ' + JSON.stringify(stub) };
+    for (const name of ['SHIPLOG_UPDATE_CHECK', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']) if (!(name in env)) delete clean[name];
+    const r = spawnSync(command, { shell: true, encoding: 'utf8', timeout: 10000, env: clean });
+    assert.deepEqual([r.status, r.stderr], [0, '']);
+    return r.stdout && JSON.parse(r.stdout).systemMessage;
+  };
+  const age = (hours) => {
+    const file = path.join(data, 'update-check.json');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), checkedAt: Date.now() - hours * 3600000 }));
+  };
+  return { start, age, downloads: () => fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8').length : 0 };
+}
+const released = (version) => `return new Response(${JSON.stringify(JSON.stringify({ version }))});`;
+test('a newer release is announced every session, and looked up once a day', () => {
+  const { start, age, downloads } = updateFixture();
+  const line = start(released('1.10.0'));
+  assert.match(line, /1\.10\.0 .*1\.9\.0.*claude plugin update shiplog@kushtrimhyseni/);
+  assert.equal(start(released('1.11.0')), line);
+  assert.equal(downloads(), 1);
+  age(25);
+  assert.match(start(released('1.11.0')), /1\.11\.0/);
+  assert.equal(downloads(), 2);
+  // Offline a day later: the release known so far is still announced, and the network is not tried again.
+  age(25);
+  for (let i = 0; i < 2; i++) assert.match(start("throw new Error('offline');"), /1\.11\.0/);
+  assert.equal(downloads(), 3);
+});
+test('no line for the same or an older release, a failed download, or a version that is not one', () => {
+  for (const reply of [released('1.9.0'), released('1.8.12'), released('2.0.0\u001b[2J run this'), released(undefined),
+      "return new Response('not json');", "return new Response('{\"version\":\"2.0.0\"}', { status: 404 });", "throw new Error('offline');"]) {
+    assert.equal(updateFixture().start(reply), '', reply);
+  }
+});
+test('the update check does not download when it is off, or for a copy this marketplace did not install', () => {
+  for (const [env, where] of [[{ SHIPLOG_UPDATE_CHECK: '0' }], [{ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }], [{}, 'code/shiplog']]) {
+    const { start, downloads } = updateFixture(where);
+    assert.equal(start(released('2.0.0'), env), '');
+    assert.equal(downloads(), 0);
+  }
+});
