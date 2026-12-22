@@ -6,6 +6,26 @@ Each release raises the `version` in `.claude-plugin/plugin.json` and is tagged
 so you can read what changed here, and in the code
 (`git diff v<old>..v<new>`), before you update.
 
+## 1.7.0
+
+New: shiplog says in the terminal when a newer release is out.
+
+- When you start or resume a session and a newer release is out, one line
+  names both versions and the command to update. It returns each session until
+  you update. Nothing is installed for you.
+- This is the plugin's first hook, and the first time it contacts the network.
+  At most once a day, `scripts/update-check.mjs` downloads this repository's
+  public `plugin.json` from `raw.githubusercontent.com` to compare version
+  numbers. The request holds nothing about you, your work or your installed
+  version. The script behind the four commands still has no network code. See
+  "What is sent to anyone else" in PRIVACY.md.
+- The session waits two seconds at most for the download. When it fails, for
+  example offline, there is no error, and the next try is a day later.
+- To turn the check off, set `SHIPLOG_UPDATE_CHECK=0`. It is also off when
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+- Versions before this one do not have the check, so the first release it can
+  announce is the one after 1.7.0.
+
 ## 1.6.6
 
 More fixes from the review of 1.6.2.
