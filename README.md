@@ -321,6 +321,13 @@ for example `git diff v1.0.0..v1.1.0` in a clone of this repository.
 Auto-update is off for this marketplace unless you turn it on, so nothing
 changes on your machine until you run the update yourself.
 
+When you start or resume a session and a newer release is out, shiplog says so
+in the terminal, with the command to run. It looks at most once a day, so a new
+release can take a day to show, and the line returns each session until you update. To
+turn this off, set `SHIPLOG_UPDATE_CHECK=0` in your environment, or under `env`
+in `~/.claude/settings.json`. It is also off when
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+
 On the first run the command asks whether to create a new Work Log artifact from
 the bundled template or to use one you already have. A new artifact starts private in
 your own claude.ai account. The plugin's author has no
@@ -328,7 +335,12 @@ access to it.
 
 ## What the plugin runs
 
-The plugin has four commands and no hooks or MCP servers. Three of the commands start no background
+The plugin has four commands, one hook and no MCP servers. The hook runs `scripts/update-check.mjs` when a session
+starts or resumes. At most once a day it downloads this repository's public `plugin.json` from
+`raw.githubusercontent.com` to compare version numbers, waiting two seconds at most. It is the only part of the
+plugin that contacts the network, it sends none of your data, and it installs nothing.
+
+Three of the commands start no background
 process. `/shiplog:watch` starts one: a monitor that Claude Code runs outside its sandbox, with your
 permissions, until the session ends. While the watch is on, the monitor runs `git rev-parse` in the watched
 checkout every two seconds to read which commit `HEAD` names. When that has changed and then stayed the same
@@ -577,6 +589,8 @@ skills/watch/SKILL.md             the /shiplog:watch command
 skills/watch/review.md            what Claude does when the watch reports commits
 scripts/digest.mjs                reads sessions and git, prints redacted JSON
 scripts/lib/                      the script's modules, one per area
+scripts/update-check.mjs          says when a newer release is out
+hooks/hooks.json                  runs the update check when a session starts
 templates/work-log.html           the Work Log artifact page
 PRIVACY.md                        privacy policy
 CHANGELOG.md                      what each release changed

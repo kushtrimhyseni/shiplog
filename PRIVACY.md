@@ -1,10 +1,12 @@
 # Privacy policy for the shiplog plugin
 
-Last updated: 18 December 2026 (version 1.6.6)
+Last updated: 22 December 2026 (version 1.7.0)
 
 The shiplog plugin runs entirely on your computer and inside your own Claude
-Code session. Its author runs no server, receives no data from the plugin, and
-has no access to your Work Log.
+Code session. Apart from a daily check for a newer version, described under
+"What is sent to anyone else", it contacts no other server itself. Its author
+runs no server, receives no data from the plugin, and has no access to your
+Work Log.
 
 ## What the plugin reads
 
@@ -76,7 +78,8 @@ That includes commit messages and, to recognise a commit you rewrote, the
 changes a commit makes. It saves and prints none of that. It opens no file of
 the project. After `/shiplog:watch stop` it reads nothing of the checkout.
 
-The script has no network code. It does not read any other file.
+The script has no network code. It does not read any other file. The check for
+a newer version is a separate script, `scripts/update-check.mjs`.
 
 ## What reaches Claude
 
@@ -212,6 +215,8 @@ agreement with Anthropic, not by this policy.
   report's ID and the time, for at most two days, so that each commit is asked
   about once. These files contain no commit messages. The cleanup sweep removes
   event, duplicate-check and claims files older than a day.
+  The check for a newer version keeps `update-check.json` in the plugin's data
+  folder. It holds the time of the last check and the latest version number.
 - **In your claude.ai account:** the entries you approve are published to a
   Work Log artifact. A new page starts private. An existing page can
   have other owners or viewers, including the public. Review the destination
@@ -246,8 +251,16 @@ beyond whether the viewer is its owner, to show the Settings button.
 
 ## What is sent to anyone else
 
-Nothing. The plugin does not send data to its author or to any third party,
-and it includes no analytics or telemetry.
+None of your data. The plugin does not send data to its author or to any third
+party, and it includes no analytics or telemetry.
+
+It makes one kind of request. When you start or resume a Claude Code session, and
+at most once a day, it downloads the plugin's public `plugin.json` from GitHub
+(`raw.githubusercontent.com`) to see whether a newer version is out. The request
+holds nothing about you, your work or your installed version. As with any
+download, GitHub sees your IP address. The author does not. To turn the check off, set the
+environment variable `SHIPLOG_UPDATE_CHECK=0`. It is also off when
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
 
 When you set ticket links, clicking a ticket id on the page opens your
 tracker's address with that ticket id in it, in a new tab. The link is opened
